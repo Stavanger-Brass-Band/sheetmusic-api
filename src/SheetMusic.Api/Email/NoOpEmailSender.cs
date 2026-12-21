@@ -12,7 +12,7 @@ namespace SheetMusic.Api.Email;
 /// </summary>
 public class NoOpEmailSender(ILogger<NoOpEmailSender> logger) : IEmailSender
 {
-    public Task SendPasswordResetAsync(string toEmail, string displayName, string resetToken, CancellationToken cancellationToken = default)
+    public Task SendPasswordResetAsync(string toEmail, string displayName, string resetToken, string? organizationName, CancellationToken cancellationToken = default)
     {
         logger.LogInformation(
             "Password reset email to {Email} was not sent: no email provider is configured (Resend:ApiKey is absent).",
