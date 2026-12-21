@@ -609,6 +609,9 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         var userClient = CreateV2ClientWithTestToken(user);
 
+        // PartsController only exposes API version 1.0 (default); the v2 client would get 400 UnsupportedApiVersion.
+        (await factory.CreateClientWithTestToken(user).GetAsync("parts")).StatusCode.Should().Be(HttpStatusCode.OK);
+
         using var me = JsonDocument.Parse(await (await userClient.GetAsync("users/me")).Content.ReadAsStringAsync());
         me.RootElement.GetProperty("roles").EnumerateArray().Select(role => role.GetString())
             .Should().BeEquivalentTo([Roles.Musikant, Roles.Noteansvarlig, Roles.PlatformAdmin]);
