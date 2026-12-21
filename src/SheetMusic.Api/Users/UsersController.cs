@@ -32,7 +32,7 @@ namespace SheetMusic.Api.Users;
 [Authorize]
 [ApiController]
 [Produces("application/json")]
-public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db) : ControllerBase
+public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db, IAuthorizationService authorizationService) : ControllerBase
 {
     /// <summary>
     /// Authenticate using Identity and receive a JWT access token and refresh token. Supports two
@@ -214,6 +214,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpGet("users")]
     public async Task<IActionResult> GetAll()
     {
+        if (await AuthorizeUserAdministrationAsync() is { } denied)
+            return denied;
+
         var users = await mediator.Send(new GetUserCollection());
 
         return Ok(users.Select(u => new ApiUserDetail(u.User, u.Roles, u.Parts)));
@@ -270,6 +273,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpPut("users/{id}/parts")]
     public async Task<IActionResult> AssignPartsAsync(Guid id, [FromBody] AssignPartsToUserRequest request)
     {
+        if (await AuthorizeUserAdministrationAsync() is { } denied)
+            return denied;
+
         await mediator.Send(new AssignPartsToUser(id, request.PartIds));
         return Ok();
     }
@@ -287,6 +293,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpPut("users/{id}/activate")]
     public async Task<IActionResult> ActivateUserAsync(Guid id)
     {
+        if (await AuthorizeUserAdministrationAsync() is { } denied)
+            return denied;
+
         await mediator.Send(new ActivateUser(id));
         return Ok();
     }
@@ -304,6 +313,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpPut("users/{id}/deactivate")]
     public async Task<IActionResult> DeactivateUserAsync(Guid id)
     {
+        if (await AuthorizeUserAdministrationAsync() is { } denied)
+            return denied;
+
         await mediator.Send(new DeactivateUser(id));
         return Ok();
     }
@@ -323,6 +335,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpPut("users/{id}/roles")]
     public async Task<IActionResult> AssignRoleAsync(Guid id, [FromBody] AssignRoleRequest request)
     {
+        if (await AuthorizeUserAdministrationAsync() is { } denied)
+            return denied;
+
         await mediator.Send(new AssignRole(id, request.RoleName));
         return Ok();
     }
@@ -342,6 +357,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpDelete("users/{id}/roles/{roleName}")]
     public async Task<IActionResult> RemoveRoleAsync(Guid id, string roleName)
     {
+        if (await AuthorizeUserAdministrationAsync() is { } denied)
+            return denied;
+
         await mediator.Send(new RemoveRole(id, roleName));
         return NoContent();
     }
@@ -360,6 +378,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpDelete("users/{id}")]
     public async Task<IActionResult> DeleteUserAsync(Guid id, [FromQuery] bool hardDelete = false)
     {
+        if (await AuthorizeUserAdministrationAsync() is { } denied)
+            return denied;
+
         await mediator.Send(new DeleteUser(id, hardDelete));
         return NoContent();
     }
@@ -391,5 +412,14 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     {
         await mediator.Send(new ResetPassword(request.Email, request.Token, request.NewPassword));
         return Ok();
+    }
+
+    // Users are not tenant-scoped yet, so user administration is authorized as Admin in Stavanger Brass Band, the
+    // organization every user currently belongs to.
+    private async Task<ActionResult?> AuthorizeUserAdministrationAsync()
+    {
+        var result = await authorizationService.AuthorizeAsync(User, OrganizationResource.StavangerBrassBand, TenantRoleRequirement.Admin);
+
+        return result.Succeeded ? null : Forbid();
     }
 }

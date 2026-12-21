@@ -310,6 +310,135 @@ public class CatalogPartAccessTests
         (await client.GetAsync($"sheetmusic/sets/{namedPartiturSet.Id}/parts/{namedPartitur.Id}")).StatusCode.Should().NotBe(HttpStatusCode.OK);
     }
 
+    [Fact]
+    public async Task GetCatalogue_ShouldHideSetsOnlyOnOtherBandsProjects_WhenMusikantBelongsToOneBand()
+    {
+        using var factory = new SheetMusicWebAppFactory();
+        _ = factory.CreateClient();
+        var cornet = Part("Cornet", InstrumentGroup.Kornett, indexable: false);
+        var sbbSet = Set(1201, "SBB set");
+        var ungOnlySet = Set(1202, "SBB Ung only set");
+
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            var sbbProject = Project("SBB active", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1), TenantSeed.SbbBandId);
+            var ungProject = Project("Ung active", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1), TenantSeed.SbbUngBandId);
+            db.Memberships.Add(Membership(TestUser.Musikant, TenantSeed.SbbBandId, Roles.Musikant));
+            db.MusicParts.Add(cornet);
+            db.SheetMusicSets.AddRange(sbbSet, ungOnlySet);
+            db.Projects.AddRange(sbbProject, ungProject);
+            db.SheetMusicParts.AddRange(SetPart(sbbSet, cornet), SetPart(ungOnlySet, cornet));
+            db.ProjectSheetMusicSets.AddRange(Connection(sbbProject, sbbSet), Connection(ungProject, ungOnlySet));
+            db.Set<MusicianMusicPart>().Add(Assignment(TestUser.Musikant.Identifier, cornet.Id));
+            await db.SaveChangesAsync();
+        }
+
+        var client = factory.CreateClientWithTestToken(TestUser.Musikant);
+
+        var sets = await client.GetFromJsonAsync<List<ApiSet>>("sheetmusic/sets?$expand=parts", JsonDefaults.Options);
+        sets!.Single(set => set.Id == sbbSet.Id).Parts!.Select(part => part.MusicPartId).Should().Equal(cornet.Id);
+        sets!.Single(set => set.Id == ungOnlySet.Id).Parts.Should().NotBeNull().And.BeEmpty();
+        (await client.GetAsync($"sheetmusic/sets/{sbbSet.Id}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.GetAsync($"sheetmusic/sets/{ungOnlySet.Id}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    [Fact]
+    public async Task GetCatalogue_ShouldResolvePartsPerBand_WhenMusicianPlaysDifferentPartsInTwoBands()
+    {
+        using var factory = new SheetMusicWebAppFactory();
+        _ = factory.CreateClient();
+        var cornet = Part("Cornet", InstrumentGroup.Kornett, indexable: false);
+        var horn = Part("Horn", InstrumentGroup.HornOgFlygelhorn, indexable: false);
+        var tuba = Part("Tuba", InstrumentGroup.Tuba, indexable: false);
+        var sbbSet = Set(1301, "SBB only set");
+        var ungSet = Set(1302, "SBB Ung only set");
+        var sharedSet = Set(1303, "Shared set");
+
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            var sbbProject = Project("SBB active", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1), TenantSeed.SbbBandId);
+            var ungProject = Project("Ung active", DateTime.UtcNow.AddDays(-1), DateTime.UtcNow.AddDays(1), TenantSeed.SbbUngBandId);
+            var ungMusician = new Musician
+            {
+                Id = Guid.NewGuid(),
+                Name = "Ung musician",
+                BandId = TenantSeed.SbbUngBandId,
+                ApplicationUserId = TestUser.Musikant.Identifier
+            };
+            db.Memberships.AddRange(
+                Membership(TestUser.Musikant, TenantSeed.SbbBandId, Roles.Musikant),
+                Membership(TestUser.Musikant, TenantSeed.SbbUngBandId, Roles.Musikant));
+            db.MusicParts.AddRange(cornet, horn, tuba);
+            db.SheetMusicSets.AddRange(sbbSet, ungSet, sharedSet);
+            db.Projects.AddRange(sbbProject, ungProject);
+            db.Musicians.Add(ungMusician);
+            foreach (var set in new[] { sbbSet, ungSet, sharedSet })
+                db.SheetMusicParts.AddRange(SetPart(set, cornet), SetPart(set, horn), SetPart(set, tuba));
+            db.ProjectSheetMusicSets.AddRange(
+                Connection(sbbProject, sbbSet),
+                Connection(ungProject, ungSet),
+                Connection(sbbProject, sharedSet),
+                Connection(ungProject, sharedSet));
+            db.Set<MusicianMusicPart>().AddRange(
+                Assignment(TestUser.Musikant.Identifier, cornet.Id),
+                Assignment(ungMusician.Id, horn.Id));
+            await db.SaveChangesAsync();
+        }
+
+        var client = factory.CreateClientWithTestToken(TestUser.Musikant);
+
+        var sets = await client.GetFromJsonAsync<List<ApiSet>>("sheetmusic/sets?$expand=parts", JsonDefaults.Options);
+        PartIds(sets!, sbbSet).Should().BeEquivalentTo([cornet.Id]);
+        PartIds(sets!, ungSet).Should().BeEquivalentTo([horn.Id]);
+        PartIds(sets!, sharedSet).Should().BeEquivalentTo([cornet.Id, horn.Id]);
+
+        static IEnumerable<Guid> PartIds(IEnumerable<ApiSet> sets, SheetMusicSet set) =>
+            sets.Single(item => item.Id == set.Id).Parts!.Select(part => part.MusicPartId);
+    }
+
+    [Fact]
+    public async Task GetCatalogue_ShouldNotExposeOtherOrganizationsArchive_WhenUserHasOrganizationWideRole()
+    {
+        using var factory = new SheetMusicWebAppFactory();
+        _ = factory.CreateClient();
+        var otherOrganization = new Organization
+        {
+            Id = Guid.NewGuid(),
+            Name = "Other band",
+            ShortName = "OB",
+            Slug = "other-band"
+        };
+        var ownSet = Set(1401, "Own organization set");
+        var otherSet = Set(1402, "Other organization set");
+        otherSet.OrganizationId = otherOrganization.Id;
+        var otherScore = new MusicPart { Id = Guid.NewGuid(), Name = $"Score {Guid.NewGuid():N}", SortOrder = 1, IsScore = true };
+        var ownPart = Part("Cornet", InstrumentGroup.Kornett, indexable: false);
+
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Organizations.Add(otherOrganization);
+            db.MusicParts.AddRange(otherScore, ownPart);
+            db.SheetMusicSets.AddRange(ownSet, otherSet);
+            db.SheetMusicParts.AddRange(SetPart(ownSet, ownPart), SetPart(otherSet, otherScore), SetPart(otherSet, ownPart));
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var user in new[] { TestUser.Arkivleser, TestUser.Noteansvarlig, TestUser.Administrator })
+        {
+            var client = factory.CreateClientWithTestToken(user);
+
+            var sets = await client.GetFromJsonAsync<List<ApiSet>>("sheetmusic/sets?$expand=parts", JsonDefaults.Options);
+            sets!.Single(set => set.Id == ownSet.Id).Parts!.Select(part => part.MusicPartId).Should().Equal(ownPart.Id);
+            sets!.Should().NotContain(set => set.Id == otherSet.Id);
+            (await client.GetAsync($"sheetmusic/sets/{ownSet.Id}")).StatusCode.Should().Be(HttpStatusCode.OK);
+            (await client.GetAsync($"sheetmusic/sets/{otherSet.Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await client.GetAsync($"sheetmusic/sets/{otherSet.Id}/parts/{otherScore.Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        }
+    }
+
     public enum TestUserKind
     {
         Prosjektleder,
@@ -414,12 +543,13 @@ public class CatalogPartAccessTests
     private static SheetMusicSet Set(int archiveNumber, string title) =>
         new(archiveNumber, $"{title} {Guid.NewGuid():N}") { OrganizationId = TenantSeed.StavangerBrassBandOrganizationId };
 
-    private static Project Project(string name, DateTime startDate, DateTime endDate) => new()
+    private static Project Project(string name, DateTime startDate, DateTime endDate, Guid? bandId = null) => new()
     {
         Id = Guid.NewGuid(),
         Name = $"{name} {Guid.NewGuid():N}",
         StartDate = startDate,
-        EndDate = endDate
+        EndDate = endDate,
+        BandId = bandId ?? TenantSeed.SbbBandId
     };
 
     private static SheetMusicPart SetPart(SheetMusicSet set, MusicPart part) => new()
@@ -434,6 +564,15 @@ public class CatalogPartAccessTests
         Id = Guid.NewGuid(),
         ProjectId = project.Id,
         SheetMusicSetId = set.Id
+    };
+
+    private static Membership Membership(TestUser user, Guid bandId, string role) => new()
+    {
+        Id = Guid.NewGuid(),
+        UserId = user.Identifier,
+        OrganizationId = TenantSeed.StavangerBrassBandOrganizationId,
+        BandId = bandId,
+        Role = role
     };
 
     private static MusicianMusicPart Assignment(Guid musicianId, Guid partId) => new()

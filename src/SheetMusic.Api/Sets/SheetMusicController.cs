@@ -1,4 +1,4 @@
-﻿using Asp.Versioning;
+using Asp.Versioning;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
@@ -26,14 +26,15 @@ namespace SheetMusic.Api.Sets;
 /// This controller contains endpoints for managing sheet music Set resources, including the parts (PDF files)
 /// assigned to a set and the categories assigned to a set.
 ///
-/// PS! Creating, updating and deleting sets, categories on a set and part content require Administrator privileges.
+/// PS! Creating, updating and deleting sets, categories on a set and part content require Noteansvarlig or
+/// Administrator in the set's organization.
 /// </summary>
 [Authorize]
 [ApiController]
 [Route("sheetmusic")]
 [ApiVersion("1.0", Deprecated = true)]
 [ApiVersion("2.0")]
-public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCache, IMediator mediator, CatalogAccessService catalogAccess, SheetMusicAgent agent, AuthResolver authResolver, ITenantContext tenantContext) : ControllerBase
+public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCache, IMediator mediator, CatalogAccessService catalogAccess, SheetMusicAgent agent, AuthResolver authResolver, ITenantContext tenantContext, IAuthorizationService authorizationService) : ControllerBase
 {
     private const long MaxFileSize = 300000000L; //300 MB
 
@@ -101,7 +102,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
                     : null,
                 Projects = expandProjects
                     ? s.ProjectConnections
-                        .Where(connection => catalogAccess.CanAccessProject(connection.Project.StartDate, connection.Project.EndDate))
+                        .Where(connection => catalogAccess.CanAccessProject(connection.Project.BandId, connection.Project.StartDate, connection.Project.EndDate))
                         .Select(connection => new ApiProjectSummary(connection.Project))
                         .ToList()
                     : null
@@ -274,8 +275,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="400">If provided input is invalid. Should include a body with ProblemDetails-formatted errors.</response>
     /// <response code="404">Set not found</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">The caller cannot access the requested set</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the set's organization</response>
     [Produces("application/json", Type = typeof(ApiSet))]
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpPut("sets/{setIdentifier}")]
@@ -285,6 +285,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
 
         if (set is null)
             return NotFound(new ProblemDetails { Detail = $"Set '{setIdentifier}' was not found" });
+
+        if (await AuthorizeManageSetAsync(set, setIdentifier) is { } denied)
+            return denied;
 
         await mediator.Send(new UpdateSetMetadata(set.Id, request));
 
@@ -334,12 +337,15 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="404">Set or category not found</response>
     /// <response code="409">The category is already assigned to the set</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Produces("application/json", Type = typeof(List<ApiCategory>))]
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpPost("sets/{setIdentifier}/categories")]
     public async Task<IActionResult> AssignCategoryToSet(string setIdentifier, AssignCategoryRequest request)
     {
+        if (await AuthorizeManageSetAsync(setIdentifier) is { } denied)
+            return denied;
+
         await mediator.Send(new AssignCategoryToSet(setIdentifier, request.CategoryIdentifier));
 
         var set = await mediator.Send(new GetSet(setIdentifier));
@@ -361,11 +367,14 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="204">Category was removed from the set successfully</response>
     /// <response code="404">Set, category, or the assignment was not found</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpDelete("sets/{setIdentifier}/categories/{categoryIdentifier}")]
     public async Task<ActionResult> RemoveCategoryFromSet(string setIdentifier, string categoryIdentifier)
     {
+        if (await AuthorizeManageSetAsync(setIdentifier) is { } denied)
+            return denied;
+
         await mediator.Send(new RemoveCategoryFromSet(setIdentifier, categoryIdentifier));
 
         return NoContent();
@@ -489,11 +498,14 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="404">Set not found</response>
     /// <response code="409">A part in the zip file is already assigned to the set</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpPost("sets/{identifier}")]
     public async Task<IActionResult> UploadPartsForSets(string identifier, IFormFile file, CancellationToken cancellationToken)
     {
+        if (await AuthorizeManageSetAsync(identifier) is { } denied)
+            return denied;
+
         await blobClient.EnsureContainerExistsAsync();
 
         using (var stream = file.OpenReadStream())
@@ -515,13 +527,16 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="404">Set or part not found</response>
     /// <response code="409">The part is already added to the set</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpPost("sets/{setIdentifier}/parts/{partIdentifier}/content")]
     [MapToApiVersion("1.0")]
     [Obsolete("Use version 2.0 of endpoint instead")]
     public async Task<IActionResult> AddPartContent(string setIdentifier, string partIdentifier, IFormFile file)
     {
+        if (await AuthorizeManageSetAsync(setIdentifier) is { } denied)
+            return denied;
+
         using var stream = file.OpenReadStream();
         await mediator.Send(new AddPartOnSet(setIdentifier, partIdentifier, stream));
 
@@ -539,7 +554,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="404">Set or part not found</response>
     /// <response code="409">The part is already added to the set</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [DisableFormValueModelBinding]
     [RequestSizeLimit(MaxFileSize)]
@@ -549,6 +564,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [MapToApiVersion("2.0")]
     public async Task<IActionResult> AddPartContent(string setIdentifier, string partIdentifier)
     {
+        if (await AuthorizeManageSetAsync(setIdentifier) is { } denied)
+            return denied;
+
         try
         {
             using var fileStream = await MultipartRequestHelper.ExtractSingleFileStreamFromRequestAsync(Request);
@@ -574,13 +592,16 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="404">Set, current part, replacement part, or the relationship between them was not found.</response>
     /// <response code="409">The replacement part is already assigned to the set.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator).</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization.</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [Produces("application/json", Type = typeof(ApiSheetMusicPart))]
     [HttpPut("sets/{setIdentifier}/parts/{partIdentifier}")]
     [MapToApiVersion("2.0")]
     public async Task<ActionResult<ApiSheetMusicPart>> ChangePart(string setIdentifier, string partIdentifier, ChangePartRequest request)
     {
+        if (await AuthorizeManageSetAsync(setIdentifier) is { } denied)
+            return denied;
+
         await mediator.Send(new ChangePartOnSet(setIdentifier, partIdentifier, request.PartIdentifier));
         var changedPart = await mediator.Send(new GetPartOnSet(setIdentifier, request.PartIdentifier));
 
@@ -596,7 +617,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="200">The set and its recognized parts were created.</response>
     /// <response code="400">The uploaded file is missing or invalid.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator).</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization.</response>
     /// <response code="422">A set title could not be extracted from the PDF.</response>
     /// <response code="503">Document Intelligence OCR is not configured.</response>
     [Authorize(AuthPolicy.ManageMusic)]
@@ -608,6 +629,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [MapToApiVersion("2.0")]
     public async Task<ActionResult<ApiSet>> CreateSetFromPdf(CancellationToken cancellationToken)
     {
+        if (await AuthorizeCreateSetAsync() is { } denied)
+            return denied;
+
         try
         {
             using var pdfContent = await MultipartRequestHelper.ExtractSingleFileStreamFromRequestAsync(Request);
@@ -627,7 +651,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="204">Recognized parts were added to the set.</response>
     /// <response code="400">The uploaded file is missing or invalid.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator).</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization.</response>
     /// <response code="404">The set was not found.</response>
     /// <response code="503">Document Intelligence OCR is unavailable.</response>
     [Authorize(AuthPolicy.ManageMusic)]
@@ -639,6 +663,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [MapToApiVersion("2.0")]
     public async Task<ActionResult> AddPartsFromPdf(Guid setId, CancellationToken cancellationToken)
     {
+        if (await AuthorizeManageSetAsync(setId.ToString()) is { } denied)
+            return denied;
+
         try
         {
             using var pdfContent = await MultipartRequestHelper.ExtractSingleFileStreamFromRequestAsync(Request);
@@ -660,11 +687,14 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="204">Part content and relationship were deleted successfully</response>
     /// <response code="404">The relationship between the set and part was not found</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpDelete("sets/{setIdentifier}/parts/{partIdentifier}")]
     public async Task<ActionResult> DeletePart(string setIdentifier, string partIdentifier)
     {
+        if (await AuthorizeManageSetAsync(setIdentifier) is { } denied)
+            return denied;
+
         await mediator.Send(new DeletePartOnSet(setIdentifier, partIdentifier));
 
         return NoContent();
@@ -680,7 +710,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="400">If provided input is invalid. Should include a body with ProblemDetails-formatted errors.</response>
     /// <response code="409">The requested archive number is already in use</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Produces("application/json", Type = typeof(ApiSet))]
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpPost("sets")]
@@ -688,6 +718,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     {
         if (request == null)
             return new BadRequestObjectResult("Please provide set information when creating a new set");
+
+        if (await AuthorizeCreateSetAsync() is { } denied)
+            return denied;
 
         await mediator.Send(new AddSet(request));
 
@@ -707,15 +740,36 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="200">Set was deleted successfully</response>
     /// <response code="404">Set not found</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpDelete("sets/{setIdentifier}")]
     public async Task<IActionResult> DeleteSet(string setIdentifier)
     {
+        if (await AuthorizeManageSetAsync(setIdentifier) is { } denied)
+            return denied;
+
         await mediator.Send(new DeleteSet(setIdentifier));
 
         return new OkResult();
     }
+
+    /// <summary>
+    /// Authorizes managing the set identified by <paramref name="setIdentifier"/> in the set's organization. An unknown
+    /// set is let through so the command reports its usual 404.
+    /// </summary>
+    private async Task<ActionResult?> AuthorizeManageSetAsync(string setIdentifier)
+    {
+        var set = await mediator.Send(new GetSet(setIdentifier));
+
+        return set is null ? null : await AuthorizeManageSetAsync(set, setIdentifier);
+    }
+
+    private Task<ActionResult?> AuthorizeManageSetAsync(Database.Entities.SheetMusicSet set, string setIdentifier) =>
+        this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(set.OrganizationId), TenantRoleRequirement.ManageMusic, $"sets/{setIdentifier}");
+
+    // Sets are created in Stavanger Brass Band (see AddSet and CreateSetFromPdf).
+    private Task<ActionResult?> AuthorizeCreateSetAsync() =>
+        this.AuthorizeTenantAsync(authorizationService, OrganizationResource.StavangerBrassBand, TenantRoleRequirement.ManageMusic, "sets");
 
     private string BaseUrl => $"{Request.Scheme}://{Request.Host}/sheetmusic";
 

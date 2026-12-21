@@ -70,7 +70,8 @@ public class TenantContextPipelineTests
 
     /// <summary>
     /// Uses the real JWT bearer handler (see <see cref="JwtRoleClaimTests"/>) and wraps the pipeline in a
-    /// middleware that captures the request-scoped <see cref="ITenantContext"/>.
+    /// middleware that captures the request-scoped <see cref="ITenantContext"/>. The SBB organization and bands are
+    /// seeded by <see cref="SheetMusicWebAppFactory"/>.
     /// </summary>
     private static WebApplicationFactory<Program> CreateFactory(TenantContextCapture capture) =>
         new SheetMusicWebAppFactory().WithWebHostBuilder(builder =>

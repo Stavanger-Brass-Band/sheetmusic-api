@@ -26,7 +26,7 @@ namespace SheetMusic.Api.Parts;
 [ApiController]
 [Authorize(AuthPolicy.ManageMusic)]
 [Produces("application/json")]
-public class PartsController(IMediator mediator) : ControllerBase
+public class PartsController(IMediator mediator, IAuthorizationService authorizationService) : ControllerBase
 {
     private const string SupportedPartExpand = "aliases";
 
@@ -43,6 +43,10 @@ public class PartsController(IMediator mediator) : ControllerBase
     [HttpPost("parts/index")]
     public async Task<ActionResult> BuildPartIndex()
     {
+        // The part index covers Stavanger Brass Band's parts (see AddPart).
+        if (await this.AuthorizeTenantAsync(authorizationService, OrganizationResource.StavangerBrassBand, TenantRoleRequirement.Admin, "parts/index") is { } denied)
+            return denied;
+
         await mediator.Send(new BuildPartIndex());
 
         return NoContent();
@@ -51,13 +55,13 @@ public class PartsController(IMediator mediator) : ControllerBase
     /// <summary>
     /// Gets a list of all Parts. OData filtering is supported, e.g. $filter=name eq 'partitur'.
     /// Use $expand=aliases to include the enabled aliases of each part.
-    /// Requires Noteansvarlig or Administrator privileges.
+    /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="queryParams">The OData query paramateres specified</param>
     /// <response code="200">A list of parts matching filter, or all parts. Empty list if no matching results</response>
     /// <response code="400">If an unsupported $expand value is provided</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpGet("parts")]
     public async Task<ActionResult<List<ApiPart>>> GetPartList([FromQuery] ODataQueryParams queryParams)
     {
@@ -76,34 +80,41 @@ public class PartsController(IMediator mediator) : ControllerBase
 
     /// <summary>
     /// Search for a part through the Part index.
-    /// Requires Noteansvarlig or Administrator privileges.
+    /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="searchTerm">The search term to use when searching</param>
     /// <response code="200">The best match for the part</response>
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpGet("parts/index")]
     public async Task<ActionResult<ApiPart>> SearchForPartInIndex(string searchTerm)
     {
         var part = await mediator.Send(new SearchForPart(searchTerm));
         if (part == null) return NotFound();
 
+        if (await AuthorizeManagePartAsync(part, searchTerm) is { } denied)
+            return denied;
+
         return new ApiPart(part);
     }
 
     /// <summary>
     /// Add a new part.
-    /// Requires Noteansvarlig or Administrator privileges.
+    /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="request">Details about the new part</param>
     /// <response code="200">Details about the newly created part</response>
     /// <response code="400">If provided input is invalid. Should include a body with ProplemDetails-formatted errors.</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpPost("parts")]
     public async Task<ActionResult<ApiPart>> AddNewPart(PartRequest request)
     {
+        // Parts are created in Stavanger Brass Band (see AddPart).
+        if (await this.AuthorizeTenantAsync(authorizationService, OrganizationResource.StavangerBrassBand, TenantRoleRequirement.ManageMusic, "parts") is { } denied)
+            return denied;
+
         var command = new AddPart(request.Name, request.SortOrder, request.Indexable ?? false, request.AlwaysDisplay ?? false, request.IsScore ?? false, request.InstrumentGroup);
         var part = await mediator.Send(command);
 
@@ -115,13 +126,13 @@ public class PartsController(IMediator mediator) : ControllerBase
 
     /// <summary>
     /// Gets details about part identified by <paramref name="partIdentifier"/>. 
-    /// Requires Noteansvarlig or Administrator privileges.
+    /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="partIdentifier">Identifier (name, alias or Guid) of the part</param>
     /// <response code="200">Part information including list of aliases</response>
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpGet("parts/{partIdentifier}")]
     public async Task<ActionResult<ApiPart>> GetPart(string partIdentifier)
     {
@@ -130,19 +141,22 @@ public class PartsController(IMediator mediator) : ControllerBase
         if (part is null)
             return NotFound(new ProblemDetails { Detail = $"Part '{partIdentifier}' was not found" });
 
+        if (await AuthorizeManagePartAsync(part, partIdentifier) is { } denied)
+            return denied;
+
         return new ApiPart(part);
     }
 
     /// <summary>
     /// Updates information about part identified by <paramref name="partIdentifier"/> PS! Provide all values, those not provided will be set to null.
-    /// Requires Noteansvarlig or Administrator privileges.
+    /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="partIdentifier">Identifier (name, alias or Guid) of the part</param>
     /// <param name="request">Request body containing all properties</param>
     /// <response code="200">Updated part information including list of aliases</response>
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpPut("parts/{partIdentifier}")]
     public async Task<ActionResult<ApiPart>> UpdatePart(string partIdentifier, PartRequest request)
     {
@@ -150,6 +164,9 @@ public class PartsController(IMediator mediator) : ControllerBase
 
         if (part is null)
             return NotFound(new ProblemDetails { Detail = $"Part '{partIdentifier}' not found" });
+
+        if (await AuthorizeManagePartAsync(part, partIdentifier) is { } denied)
+            return denied;
 
         var command = new UpdatePart(part.Id, request.Name, request.SortOrder, request.Indexable.GetValueOrDefault(false), request.AlwaysDisplay ?? part.AlwaysDisplay, request.IsScore ?? part.IsScore, request.InstrumentGroup);
         await mediator.Send(command);
@@ -164,13 +181,13 @@ public class PartsController(IMediator mediator) : ControllerBase
 
     /// <summary>
     /// Deletes part identified by <paramref name="partIdentifier"/> permanently. 
-    /// Requires Noteansvarlig or Administrator privileges.
+    /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="partIdentifier">Identifier (name, alias or Guid) of the part. Case insensitive for part names.</param>
     /// <response code="204">Part and connected aliases are deleted</response>
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpDelete("parts/{partIdentifier}")]
     public async Task<ActionResult> DeletePart(string partIdentifier)
     {
@@ -179,6 +196,9 @@ public class PartsController(IMediator mediator) : ControllerBase
         if (part is null)
             return NotFound(new ProblemDetails { Detail = $"Part '{partIdentifier}' was not found" });
 
+        if (await AuthorizeManagePartAsync(part, partIdentifier) is { } denied)
+            return denied;
+
         await mediator.Send(new DeletePart(part.Id));
 
         return NoContent();
@@ -186,14 +206,14 @@ public class PartsController(IMediator mediator) : ControllerBase
 
     /// <summary>
     /// Adds <paramref name="alias"/> to part identified by <paramref name="partIdentifier"/>.
-    /// Requires Noteansvarlig or Administrator privileges.
+    /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="partIdentifier">Identifier (name, alias or Guid) of the part</param>
     /// <param name="alias">An alias the part is also known as</param>
     /// <response code="200">Updated part information including list of aliases</response>
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpPost("parts/{partIdentifier}/aliases")]
     public async Task<ActionResult<ApiPart>> AddAlias(string partIdentifier, string alias)
     {
@@ -201,6 +221,9 @@ public class PartsController(IMediator mediator) : ControllerBase
 
         if (part is null)
             return NotFound(new ProblemDetails { Detail = $"Part '{partIdentifier}' was not found" });
+
+        if (await AuthorizeManagePartAsync(part, partIdentifier) is { } denied)
+            return denied;
 
         try
         {
@@ -221,14 +244,14 @@ public class PartsController(IMediator mediator) : ControllerBase
 
     /// <summary>
     /// Delete <paramref name="alias"/> from part identified by <paramref name="partIdentifier"/>.
-    /// Requires Noteansvarlig or Administrator privileges.
+    /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="partIdentifier">Identifier (name, alias or Guid) of the part</param>
     /// <param name="alias">An alias the part is also known as</param>
     /// <response code="200">Updated part information including list of aliases</response>
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpDelete("parts/{partIdentifier}/aliases/{alias}")]
     public async Task<ActionResult<ApiPart>> DeleteAliasFromPart(string partIdentifier, string alias)
     {
@@ -236,6 +259,9 @@ public class PartsController(IMediator mediator) : ControllerBase
 
         if (part is null)
             return NotFound(new ProblemDetails { Detail = $"Part '{partIdentifier}' was not found" });
+
+        if (await AuthorizeManagePartAsync(part, partIdentifier) is { } denied)
+            return denied;
 
         await mediator.Send(new RemoveAliasFromPart(part.Id, alias));
 
@@ -246,4 +272,7 @@ public class PartsController(IMediator mediator) : ControllerBase
 
         return new ApiPart(part);
     }
+
+    private Task<ActionResult?> AuthorizeManagePartAsync(Database.Entities.MusicPart part, string partIdentifier) =>
+        this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(part.OrganizationId), TenantRoleRequirement.ManageMusic, $"parts/{partIdentifier}");
 }
