@@ -6,6 +6,7 @@ using SheetMusic.Api.OData;
 using SheetMusic.Api.OData.Expression;
 using SheetMusic.Api.OData.Extensions;
 using SheetMusic.Api.OData.MVC;
+using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -18,7 +19,7 @@ public class GetProjectCollection(ODataQueryParams? queryParams) : IRequest<List
 {
     public ODataQueryParams? QueryParams { get; } = queryParams;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<GetProjectCollection, List<Project>>
+    public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<GetProjectCollection, List<Project>>
     {
         private static readonly Action<ODataFieldMapping<Project>> FieldMapping = m =>
         {
@@ -30,6 +31,8 @@ public class GetProjectCollection(ODataQueryParams? queryParams) : IRequest<List
         public async Task<List<Project>> Handle(GetProjectCollection request, CancellationToken cancellationToken)
         {
             var query = db.Projects.AsQueryable();
+            if (bandScope.GetListScope().BandId is { } bandId)
+                query = query.Where(p => p.BandId == bandId);
 
             if (request.QueryParams != null && request.QueryParams.HasFilter)
                 query = query.ApplyODataFilters(request.QueryParams, FieldMapping);
