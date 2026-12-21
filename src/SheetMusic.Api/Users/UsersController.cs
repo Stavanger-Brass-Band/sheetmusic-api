@@ -33,7 +33,7 @@ namespace SheetMusic.Api.Users;
 [Authorize]
 [ApiController]
 [Produces("application/json")]
-public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db, IAuthorizationService authorizationService, UserAdministrationAccess access) : ControllerBase
+public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db, IAuthorizationService authorizationService, UserAdministrationAccess access, ActiveBandScope bandScope) : ControllerBase
 {
     /// <summary>
     /// Authenticate using Identity and receive a JWT access token and refresh token. Supports two
@@ -286,31 +286,38 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// </summary>
     /// <param name="id">The guid of the user to assign parts to</param>
     /// <param name="request">The identifiers of the parts to assign</param>
-    /// <param name="bandId">The band; falls back to the <c>X-Band-Id</c> header, then Stavanger Brass Band</param>
-    /// <param name="bandHeader">The <c>X-Band-Id</c> header, used when <paramref name="bandId"/> is missing</param>
+    /// <param name="bandId">The band; falls back to the active band (<c>X-Band-Id</c> header, or the caller's only band)</param>
     /// <response code="200">Parts were assigned successfully</response>
-    /// <response code="400">The supplied part identifiers are invalid</response>
+    /// <response code="400">The supplied part identifiers are invalid, or X-Band-Id is required to pick the band</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">The band, user or one or more parts were not found in the band's organization</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPut("users/{id}/parts")]
-    public async Task<IActionResult> AssignPartsAsync(Guid id, [FromBody] AssignPartsToUserRequest request, [FromQuery] Guid? bandId,
-        [FromHeader(Name = ActiveBandScope.HeaderName)] string? bandHeader)
+    public async Task<IActionResult> AssignPartsAsync(Guid id, [FromBody] AssignPartsToUserRequest request, [FromQuery] Guid? bandId)
     {
+        // The musician lives in the requested band (bandId query), else the active band (X-Band-Id, or the caller's
+        // only band): the caller must be Admin in that band's organization and the user must be administrable by the caller.
         Guid targetBandId;
+        Guid organizationId;
         if (bandId is { } queryBand)
+        {
             targetBandId = queryBand;
-        else if (string.IsNullOrWhiteSpace(bandHeader))
-            targetBandId = TenantSeed.SbbBandId; // clients predating #509 send no band
-        else if (!Guid.TryParse(bandHeader, out targetBandId))
-            throw new NotFoundError($"bands/{bandHeader}");
-
-        var bandDefaulted = bandId is null && string.IsNullOrWhiteSpace(bandHeader);
-        // The caller never sent the defaulted band's id, so a denial must not reveal it.
-        var (organizationId, denied) = await AuthorizeRoleScopeAsync(targetBandId, null, bandDefaulted ? "bands" : null);
-        if (denied is not null)
-            return denied;
+            var (resolvedOrganizationId, denied) = await AuthorizeRoleScopeAsync(queryBand, null);
+            if (denied is not null)
+                return denied;
+            organizationId = resolvedOrganizationId;
+        }
+        else
+        {
+            var band = await bandScope.GetWriteBandAsync(HttpContext.RequestAborted);
+            targetBandId = band.BandId!.Value;
+            organizationId = band.OrganizationId!.Value;
+            if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(organizationId), TenantRoleRequirement.Admin, $"bands/{targetBandId}") is { } denied)
+                return denied;
+        }
+        if (await AuthorizeTargetUserAsync(id, UserAccessLevel.Administer) is { } targetDenied)
+            return targetDenied;
 
         await mediator.Send(new AssignPartsToUser(id, targetBandId, organizationId, request.PartIds));
         return Ok();

@@ -35,7 +35,7 @@ namespace SheetMusic.Api.Sets;
 [ApiVersion("1.0", Deprecated = true)]
 [ApiVersion("2.0")]
 [SheetMusic.Api.Versioning.IncludeOwnerIdsInV2]
-public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCache, IMediator mediator, CatalogAccessService catalogAccess, SheetMusicAgent agent, AuthResolver authResolver, ITenantContext tenantContext, IAuthorizationService authorizationService) : ControllerBase
+public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCache, IMediator mediator, CatalogAccessService catalogAccess, SheetMusicAgent agent, AuthResolver authResolver, ITenantContext tenantContext, IAuthorizationService authorizationService, ActiveBandScope bandScope) : ControllerBase
 {
     private const long MaxFileSize = 300000000L; //300 MB
 
@@ -768,9 +768,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     private Task<ActionResult?> AuthorizeManageSetAsync(Database.Entities.SheetMusicSet set, string setIdentifier) =>
         this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(set.OrganizationId), TenantRoleRequirement.ManageMusic, $"sets/{setIdentifier}");
 
-    // Sets are created in Stavanger Brass Band (see AddSet and CreateSetFromPdf).
+    // Sets are created in the active band's organization or the user's only one (see AddSet and CreateSetFromPdf).
     private Task<ActionResult?> AuthorizeCreateSetAsync() =>
-        this.AuthorizeTenantAsync(authorizationService, OrganizationResource.StavangerBrassBand, TenantRoleRequirement.ManageMusic, "sets");
+        this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(bandScope.GetWriteOrganizationId()), TenantRoleRequirement.ManageMusic, "sets");
 
     private string BaseUrl => $"{Request.Scheme}://{Request.Host}/sheetmusic";
 

@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Errors;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -24,6 +25,23 @@ public class AssignSetsToProject(Guid projectId, IReadOnlyList<Guid> setIds) : I
     {
         public async Task Handle(AssignSetsToProject request, CancellationToken cancellationToken)
         {
+            var organizationId = await db.Projects
+                .Where(p => p.Id == request.ProjectId)
+                .Join(db.Bands, p => p.BandId, b => b.Id, (p, b) => (Guid?)b.OrganizationId)
+                .SingleOrDefaultAsync(cancellationToken)
+                ?? throw new NotFoundError($"projects/{request.ProjectId}", "Project was not found");
+
+            // A project only takes sets from its own organization's archive (#503).
+            var distinctSetIds = request.SetIds.Distinct().ToList();
+            var sameOrganizationSetIds = await db.SheetMusicSets
+                .Where(s => distinctSetIds.Contains(s.Id) && s.OrganizationId == organizationId)
+                .Select(s => s.Id)
+                .ToListAsync(cancellationToken);
+
+            var foreignSetIds = distinctSetIds.Except(sameOrganizationSetIds).ToList();
+            if (foreignSetIds.Count > 0)
+                throw new NotFoundError($"sets/{foreignSetIds[0]}", "Set was not found");
+
             var connections = await db.ProjectSheetMusicSets
                 .Where(c => c.ProjectId == request.ProjectId)
                 .ToListAsync(cancellationToken);

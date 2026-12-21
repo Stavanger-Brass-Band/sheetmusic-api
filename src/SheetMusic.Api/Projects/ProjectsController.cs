@@ -31,7 +31,7 @@ namespace SheetMusic.Api.Projects;
 [ApiVersion("1.0", Deprecated = true)]
 [ApiVersion("2.0")]
 [IncludeOwnerIdsInV2]
-public class ProjectsController(IMediator mediator, CatalogAccessService catalogAccess, IAuthorizationService authorizationService) : ControllerBase
+public class ProjectsController(IMediator mediator, CatalogAccessService catalogAccess, IAuthorizationService authorizationService, ActiveBandScope bandScope) : ControllerBase
 {
     /// <summary>
     /// Gets a list of all projects. OData filtering is supported, e.g. $filter=name eq 'Christmas concert'.
@@ -98,11 +98,12 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     [HttpPost("projects")]
     public async Task<ActionResult<ApiProject>> CreateNewProject([FromBody] NewProjectRequest request)
     {
-        // Projects are created in the SBB band (see AddProject), so that is the band the user must manage.
-        if (await this.AuthorizeTenantAsync(authorizationService, BandResource.Sbb, TenantRoleRequirement.ManageProjects, "projects") is { } denied)
+        // Projects are created in the active band (X-Band-Id, or the user's only band), so that is the band the user must manage.
+        var bandId = (await bandScope.GetWriteBandAsync(HttpContext.RequestAborted)).BandId!.Value;
+        if (await this.AuthorizeTenantAsync(authorizationService, new BandResource(bandId), TenantRoleRequirement.ManageProjects, "projects") is { } denied)
             return denied;
 
-        var project = await mediator.Send(new AddProject(request));
+        var project = await mediator.Send(new AddProject(request, bandId));
 
         return new ApiProject(project);
     }

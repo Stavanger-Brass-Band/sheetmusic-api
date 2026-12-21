@@ -43,6 +43,7 @@ public class AssignPartsToUser(Guid userId, Guid bandId, Guid organizationId, IR
                 await db.Musicians.AddAsync(musician, cancellationToken);
             }
 
+            // A musician only gets parts from its band's organization's catalog (#503).
             var existingPartIds = await db.MusicParts
                 .Where(part => part.OrganizationId == request.OrganizationId && request.PartIds.Contains(part.Id))
                 .Select(part => part.Id)

@@ -51,17 +51,7 @@ public sealed class TenantRoleRequirement : IAuthorizationRequirement
 }
 
 /// <summary>An organization-level resource: something owned by, or to be created in, the organization.</summary>
-public sealed record OrganizationResource(Guid OrganizationId)
-{
-    /// <summary>
-    /// Stavanger Brass Band, the organization every catalogue resource is created in until tenant selection exists.
-    /// </summary>
-    public static OrganizationResource StavangerBrassBand { get; } = new(Database.TenantSeed.StavangerBrassBandOrganizationId);
-}
+public sealed record OrganizationResource(Guid OrganizationId);
 
 /// <summary>A band-level resource: something owned by, or to be created in, the band (e.g. a project).</summary>
-public sealed record BandResource(Guid BandId)
-{
-    /// <summary>The SBB band, where every project is created until tenant selection exists.</summary>
-    public static BandResource Sbb { get; } = new(Database.TenantSeed.SbbBandId);
-}
+public sealed record BandResource(Guid BandId);

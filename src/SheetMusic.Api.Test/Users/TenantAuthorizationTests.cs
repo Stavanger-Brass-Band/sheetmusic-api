@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
@@ -138,13 +139,17 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
     }
 
     [Fact]
-    public async Task ProsjektlederInSbbUng_ShouldNotCreateProject_SinceProjectsAreCreatedInSbb()
+    public async Task ProsjektlederInSbbUng_ShouldCreateProjectInSbbUng_SinceThatIsTheirOnlyBand()
     {
         var client = await CreateClientAsync((Roles.Prosjektleder, SbbUng));
 
         var response = await client.PostAsJsonAsync("projects", new { Name = $"Ung create {Guid.NewGuid():N}", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) });
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var created = await response.Content.ReadFromJsonAsync<SheetMusic.Api.Projects.ViewModels.ApiProject>();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.Projects.IgnoreQueryFilters().Single(p => p.Id == created!.Id).BandId.Should().Be(TenantSeed.SbbUngBandId);
     }
 
     [Fact]

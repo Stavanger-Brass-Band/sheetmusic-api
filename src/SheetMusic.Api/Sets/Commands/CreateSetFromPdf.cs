@@ -5,6 +5,7 @@ using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Sets.Errors;
 using SheetMusic.Api.Sets.Services;
+using SheetMusic.Api.Users.Authorization;
 
 namespace SheetMusic.Api.Sets.Commands;
 
@@ -17,7 +18,7 @@ public sealed class CreateSetFromPdf(Stream pdfContent) : IRequest<SheetMusicSet
     public Stream PdfContent { get; } = pdfContent;
 
     /// <summary>Handles metadata extraction, archive allocation, and part import.</summary>
-    public sealed class Handler(SheetMusicContext db, IBlobClient blobClient, PdfPartSplitter splitter, IPdfSetMetadataExtractor metadataExtractor, PdfPartsImportService importer) : IRequestHandler<CreateSetFromPdf, SheetMusicSet>
+    public sealed class Handler(SheetMusicContext db, IBlobClient blobClient, PdfPartSplitter splitter, IPdfSetMetadataExtractor metadataExtractor, PdfPartsImportService importer, ActiveBandScope bandScope) : IRequestHandler<CreateSetFromPdf, SheetMusicSet>
     {
         /// <inheritdoc />
         public async Task<SheetMusicSet> Handle(CreateSetFromPdf request, CancellationToken cancellationToken)
@@ -35,7 +36,7 @@ public sealed class CreateSetFromPdf(Stream pdfContent) : IRequest<SheetMusicSet
             {
                 Composer = metadata.Composer,
                 Arranger = metadata.Arranger,
-                OrganizationId = TenantSeed.StavangerBrassBandOrganizationId
+                OrganizationId = bandScope.GetWriteOrganizationId()
             };
             await ArchiveNumberAllocator.AddWithNextArchiveNumberAsync(db, set, cancellationToken);
             try

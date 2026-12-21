@@ -29,7 +29,7 @@ namespace SheetMusic.Api.Sets;
 [ApiVersion("1.0", Deprecated = true)]
 [ApiVersion("2.0")]
 [IncludeOwnerIdsInV2]
-public class CategoriesController(IMediator mediator, IAuthorizationService authorizationService) : ControllerBase
+public class CategoriesController(IMediator mediator, IAuthorizationService authorizationService, ActiveBandScope bandScope) : ControllerBase
 {
     /// <summary>
     /// Gets a list of all available categories. OData filtering is supported, e.g. $filter=name eq 'march'.
@@ -78,7 +78,7 @@ public class CategoriesController(IMediator mediator, IAuthorizationService auth
     public async Task<ActionResult<ApiCategory>> AddNewCategory(CategoryRequest request)
     {
         // Categories are created in Stavanger Brass Band (see AddCategory).
-        if (await this.AuthorizeTenantAsync(authorizationService, OrganizationResource.StavangerBrassBand, TenantRoleRequirement.ManageMusic, "categories") is { } denied)
+        if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(bandScope.GetWriteOrganizationId()), TenantRoleRequirement.ManageMusic, "categories") is { } denied)
             return denied;
 
         var category = await mediator.Send(new AddCategory(request.Name, request.Inactive ?? false));
