@@ -5,6 +5,7 @@ using SheetMusic.Api.Errors;
 using SheetMusic.Api.Parts.Errors;
 using SheetMusic.Api.Sets.Errors;
 using SheetMusic.Api.Test.Infrastructure;
+using SheetMusic.Api.Users.Errors;
 using System;
 using System.IO;
 using System.Threading.Tasks;
@@ -19,6 +20,7 @@ public class ErrorHandlerMiddlewareTests
         { new NotFoundError("sets/123/parts/456.pdf"), LogLevel.Information, StatusCodes.Status404NotFound },
         { new PartAlreadyExistsError("Cornet 1"), LogLevel.Warning, StatusCodes.Status409Conflict },
         { new MissingInputError("Title"), LogLevel.Warning, StatusCodes.Status400BadRequest },
+        { new RoleNotMappedError("Dirigent"), LogLevel.Error, StatusCodes.Status409Conflict },
         { new BlobInteractionError("storage down", new IOException()), LogLevel.Error, StatusCodes.Status424FailedDependency },
         { new OcrConfigurationError(), LogLevel.Error, StatusCodes.Status503ServiceUnavailable },
         { new InvalidOperationException("boom"), LogLevel.Error, StatusCodes.Status500InternalServerError },
