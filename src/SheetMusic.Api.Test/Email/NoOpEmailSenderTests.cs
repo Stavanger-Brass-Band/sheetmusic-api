@@ -51,7 +51,7 @@ public class NoOpEmailSenderTests
     {
         var sender = new NoOpEmailSender(new LoggerFactory().CreateLogger<NoOpEmailSender>());
 
-        var act = () => sender.SendPasswordResetAsync("member@example.com", "Test Member", "reset-token");
+        var act = () => sender.SendPasswordResetAsync("member@example.com", "Test Member", "reset-token", null);
 
         await act.Should().NotThrowAsync();
     }

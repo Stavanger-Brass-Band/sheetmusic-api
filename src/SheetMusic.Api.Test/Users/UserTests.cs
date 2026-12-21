@@ -1307,6 +1307,119 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     [Fact]
+    public async Task ForgotPassword_ShouldSendNorwegianEmailWithOrganizationName_WhenUserBelongsToOneOrganization()
+    {
+        var client = CreateV2Client();
+        var email = await CreateActiveUserForPasswordResetAsync(client);
+        var organizationName = $"Sølvsmed & Ærfugl Brass {Guid.NewGuid():N}";
+        var organization = await CreateOrganizationAsync(organizationName);
+        await AddMembershipsAsync(email, (organization.Id, null, Roles.Musikant), (organization.Id, organization.Bands[0].Id, Roles.Musikant));
+        factory.FakeEmail.Clear();
+
+        var response = await client.PostAsJsonAsync("users/forgot-password", new { Email = email });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var sent = factory.FakeEmail.SentEmails.Should().ContainSingle().Subject;
+        sent.Subject.Should().Be($"Tilbakestill passordet ditt for {organizationName}");
+        sent.TextBody.Should().Contain($"Vi har mottatt en forespørsel om å tilbakestille passordet ditt i notearkivet til {organizationName}.");
+        sent.TextBody.Should().Contain("Lenken er gyldig i 1 time.");
+        sent.HtmlBody.Should().Contain(System.Net.WebUtility.HtmlEncode(organizationName));
+        sent.HtmlBody.Should().NotContain(organizationName, "the organization name must be HTML-encoded");
+    }
+
+    [Fact]
+    public async Task ForgotPassword_ShouldSendNeutralNorwegianEmail_WhenUserHasNoOrganization()
+    {
+        var client = CreateV2Client();
+        var email = await CreateActiveUserForPasswordResetAsync(client);
+        factory.FakeEmail.Clear();
+
+        var response = await client.PostAsJsonAsync("users/forgot-password", new { Email = email });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var sent = factory.FakeEmail.SentEmails.Should().ContainSingle().Subject;
+        sent.OrganizationName.Should().BeNull();
+        sent.Subject.Should().Be("Tilbakestill passordet ditt");
+        sent.TextBody.Should().Contain("Vi har mottatt en forespørsel om å tilbakestille passordet ditt i notearkivet.");
+    }
+
+    [Fact]
+    public async Task ForgotPassword_ShouldSendNeutralNorwegianEmail_WhenUserBelongsToSeveralOrganizations()
+    {
+        var client = CreateV2Client();
+        var email = await CreateActiveUserForPasswordResetAsync(client);
+        var first = await CreateOrganizationAsync($"Første Korps {Guid.NewGuid():N}");
+        var second = await CreateOrganizationAsync($"Andre Korps {Guid.NewGuid():N}");
+        await AddMembershipsAsync(email, (first.Id, null, Roles.Musikant), (second.Id, null, Roles.Musikant));
+        factory.FakeEmail.Clear();
+
+        var response = await client.PostAsJsonAsync("users/forgot-password", new { Email = email });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var sent = factory.FakeEmail.SentEmails.Should().ContainSingle().Subject;
+        sent.OrganizationName.Should().BeNull();
+        sent.Subject.Should().Be("Tilbakestill passordet ditt");
+        sent.TextBody.Should().Contain("Vi har mottatt en forespørsel om å tilbakestille passordet ditt i notearkivet.");
+        sent.TextBody.Should().NotContain(first.Name).And.NotContain(second.Name);
+        sent.HtmlBody.Should().NotContain(first.Name).And.NotContain(second.Name);
+    }
+
+    private async Task<string> CreateActiveUserForPasswordResetAsync(HttpClient client)
+    {
+        var email = $"pw-org-{Guid.NewGuid():N}@user.com";
+        await client.PostAsJsonAsync("users/register", new
+        {
+            Id = Guid.NewGuid(),
+            Name = "Org Reset User",
+            Email = email,
+            Password = "Original123!"
+        });
+
+        using var scope = factory.Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var appUser = await userManager.FindByEmailAsync(email);
+        appUser!.Inactive = false;
+        await userManager.UpdateAsync(appUser);
+        return email;
+    }
+
+    private async Task<Organization> CreateOrganizationAsync(string name)
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        var organization = new Organization
+        {
+            Id = Guid.NewGuid(),
+            Name = name,
+            ShortName = suffix[..8],
+            Slug = $"org-{suffix}",
+            Bands = [new Band { Id = Guid.NewGuid(), Name = $"{name} band", ShortName = suffix[..8] }]
+        };
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.Organizations.Add(organization);
+        await db.SaveChangesAsync();
+        return organization;
+    }
+
+    private async Task AddMembershipsAsync(string email, params (Guid OrganizationId, Guid? BandId, string Role)[] memberships)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var user = await userManager.FindByEmailAsync(email);
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.Memberships.AddRange(memberships.Select(m => new Membership
+        {
+            Id = Guid.NewGuid(),
+            UserId = user!.Id,
+            OrganizationId = m.OrganizationId,
+            BandId = m.BandId,
+            Role = m.Role
+        }));
+        await db.SaveChangesAsync();
+    }
+
+    [Fact]
     public async Task ForgotPassword_ShouldReturn200AndSendNoEmail_WhenEmailDoesNotExist()
     {
         var client = CreateV2Client();
