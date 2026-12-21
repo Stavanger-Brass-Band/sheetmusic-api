@@ -34,7 +34,7 @@ namespace SheetMusic.Api.Sets;
 [Route("sheetmusic")]
 [ApiVersion("1.0", Deprecated = true)]
 [ApiVersion("2.0")]
-public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCache, IMediator mediator, CatalogAccessService catalogAccess, SheetMusicAgent agent, IAuthorizationService authorizationService) : ControllerBase
+public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCache, IMediator mediator, CatalogAccessService catalogAccess, SheetMusicAgent agent, AuthResolver authResolver, ITenantContext tenantContext, IAuthorizationService authorizationService) : ControllerBase
 {
     private const long MaxFileSize = 300000000L; //300 MB
 
@@ -192,6 +192,8 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [HttpGet("sets/{setIdentifier}/parts/{partIdentifier}/pdf")]
     public async Task<IActionResult> GetSinglePartFile(string setIdentifier, string partIdentifier, string downloadToken, CancellationToken cancellationToken)
     {
+        await ResolveTenantFromDownloadTokenAsync(downloadToken);
+
         var partOnSet = await mediator.Send(new GetPartOnSet(setIdentifier, partIdentifier), cancellationToken);
 
         if (partOnSet == null)
@@ -426,6 +428,8 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [HttpGet("sets/{setIdentifier}/zip")]
     public async Task<IActionResult> GetPartsForSetAzZip(string setIdentifier, string downloadToken, CancellationToken cancellationToken)
     {
+        await ResolveTenantFromDownloadTokenAsync(downloadToken);
+
         var set = await mediator.Send(new GetSet(setIdentifier), cancellationToken);
 
         if (set is null)
@@ -772,6 +776,20 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     private static string DownloadTokenCacheKey(string token) => $"Download_{token}";
 
     private sealed record DownloadAuthorization(Guid SetId, Guid UserId);
+
+    /// <summary>
+    /// The anonymous download endpoints carry no bearer token, so the tenant context is empty and the tenant query
+    /// filters (#498) would hide every set. Scope the request to the organizations of the user the download token
+    /// was issued to, so membership stays the boundary. The token is only peeked here; it is consumed later.
+    /// </summary>
+    private async Task ResolveTenantFromDownloadTokenAsync(string? downloadToken)
+    {
+        if (tenantContext.IsAuthenticated || string.IsNullOrEmpty(downloadToken))
+            return;
+
+        if (memoryCache.TryGetValue(DownloadTokenCacheKey(downloadToken), out DownloadAuthorization? authorization) && authorization is not null)
+            await authResolver.ResolveAsync(authorization.UserId);
+    }
 
     private bool TryGetDownloadAuthorization(Guid setId, string providedToken, out DownloadAuthorization authorization)
     {

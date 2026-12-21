@@ -7,6 +7,7 @@ using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Parts.Queries;
 using SheetMusic.Api.Sets;
 using SheetMusic.Api.Sets.Queries;
+using SheetMusic.Api.Test.Infrastructure;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -39,7 +40,7 @@ public class PartRelatedToSetTests
         var options = new DbContextOptionsBuilder<SheetMusicContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options;
         var organizationId = Guid.NewGuid();
         var set = new SheetMusicSet(1, "Set") { Id = Guid.NewGuid(), OrganizationId = organizationId };
-        var part = new MusicPart { Id = Guid.NewGuid(), Name = "Cornet" };
+        var part = new MusicPart { Id = Guid.NewGuid(), Name = "Cornet", OrganizationId = organizationId };
         await using (var seedDb = new SheetMusicContext(options))
         {
             seedDb.SheetMusicSets.Add(set);
@@ -49,7 +50,7 @@ public class PartRelatedToSetTests
         }
 
         // Fresh context + mediator returning detached copies: nothing is tracked, so Set can only come from the query's Include.
-        await using var db = new SheetMusicContext(options);
+        await using var db = new SheetMusicContext(options, TestTenant.For(organizationId));
         var mediator = new Mock<IMediator>();
         mediator.Setup(m => m.Send(It.IsAny<GetSet>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new SheetMusicSet(1, "Set") { Id = set.Id, OrganizationId = organizationId });
