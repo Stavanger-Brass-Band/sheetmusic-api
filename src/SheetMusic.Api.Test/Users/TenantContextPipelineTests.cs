@@ -35,7 +35,6 @@ public class TenantContextPipelineTests
     {
         var capture = new TenantContextCapture();
         using var factory = CreateFactory(capture);
-        await SeedStavangerBrassBandAsync(factory);
         using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", CreateToken(TestUser.Musikant.Identifier));
         client.DefaultRequestHeaders.Add("x-api-version", "2.0");
@@ -81,29 +80,6 @@ public class TenantContextPipelineTests
                 services.PostConfigureAll<JwtBearerOptions>(o => o.ForwardAuthenticate = null);
                 services.AddSingleton<IStartupFilter>(new CaptureTenantContextStartupFilter(capture));
             }));
-
-    /// <summary>
-    /// The in-memory database doesn't run the migration that seeds the SBB organization and bands, and
-    /// <see cref="AuthResolver"/> only lets users reach existing, active tenants.
-    /// </summary>
-    private static async Task SeedStavangerBrassBandAsync(WebApplicationFactory<Program> factory)
-    {
-        using var scope = factory.Services.CreateScope();
-        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
-        db.Organizations.Add(new Organization
-        {
-            Id = TenantSeed.StavangerBrassBandOrganizationId,
-            Name = "Stavanger Brass Band",
-            ShortName = "SBB",
-            Slug = "sbb",
-            Bands =
-            [
-                new Band { Id = TenantSeed.SbbBandId, Name = "Stavanger Brass Band", ShortName = "SBB" },
-                new Band { Id = TenantSeed.SbbUngBandId, Name = "SBB Ung", ShortName = "SBB Ung", SortOrder = 1 }
-            ]
-        });
-        await db.SaveChangesAsync();
-    }
 
     private static string CreateToken(Guid userId)
     {
