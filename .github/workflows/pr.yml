@@ -14,7 +14,7 @@ jobs:
       SixLaborsLicenseKey: ${{ secrets.SIXLABORS_LICENSE_KEY }}
 
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7
 
       - name: Setup .NET 11.0
         uses: actions/setup-dotnet@v6
