@@ -162,6 +162,8 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
         roleManager.CreateAsync(new IdentityRole<Guid> { Name = Roles.Arkivleser }).GetAwaiter().GetResult();
         roleManager.CreateAsync(new IdentityRole<Guid> { Name = Roles.Prosjektleder }).GetAwaiter().GetResult();
 
+        SeedStavangerBrassBand(db);
+
         SeedUser(userManager, db, TestUser.Testesen, Roles.Musikant);
         var testesen = userManager.FindByIdAsync(TestUser.Testesen.Identifier.ToString()).GetAwaiter().GetResult();
         userManager.AddToRoleAsync(testesen!, Roles.Arkivleser).GetAwaiter().GetResult();
@@ -174,6 +176,26 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
         db.SaveChanges();
     }
 
+    /// <summary>
+    /// The in-memory database doesn't run the <c>AddOrganizationBandMembership</c> migration, so mirror its
+    /// seeded SBB organization and bands here; <see cref="Musician.BandId"/> is required and must reference one.
+    /// </summary>
+    private static void SeedStavangerBrassBand(SheetMusicContext db)
+    {
+        db.Organizations.Add(new Organization
+        {
+            Id = TenantSeed.StavangerBrassBandOrganizationId,
+            Name = "Stavanger Brass Band",
+            ShortName = "SBB",
+            Slug = "sbb",
+            Bands =
+            [
+                new Band { Id = TenantSeed.SbbBandId, Name = "SBB", ShortName = "SBB", SortOrder = 1 },
+                new Band { Id = TenantSeed.SbbUngBandId, Name = "SBB Ung", ShortName = "SBB Ung", SortOrder = 2 }
+            ]
+        });
+    }
+
     private static void SeedUser(UserManager<ApplicationUser> userManager, SheetMusicContext db, TestUser testUser, string role)
     {
         var appUser = testUser.AsApplicationUser();
@@ -184,6 +206,7 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
         {
             Id = testUser.Identifier,
             Name = testUser.Name,
+            BandId = TenantSeed.SbbBandId,
             ApplicationUserId = appUser.Id
         });
     }
