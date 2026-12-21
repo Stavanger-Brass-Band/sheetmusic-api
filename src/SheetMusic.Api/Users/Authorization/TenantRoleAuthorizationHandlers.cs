@@ -26,7 +26,7 @@ public sealed class OrganizationRoleAuthorizationHandler(ITenantContext tenant)
             return Task.CompletedTask;
         }
 
-        if (requirement.OrganizationRoles.Any(role => tenant.HasOrgRole(resource.OrganizationId, role)))
+        if (requirement.AnyMembership || requirement.OrganizationRoles.Any(role => tenant.HasOrgRole(resource.OrganizationId, role)))
             context.Succeed(requirement);
 
         return Task.CompletedTask;

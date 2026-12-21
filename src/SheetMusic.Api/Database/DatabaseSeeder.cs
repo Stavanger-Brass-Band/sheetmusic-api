@@ -22,7 +22,7 @@ public static class DatabaseSeeder
     {
         var roleManager = services.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
 
-        foreach (var roleName in Roles.All)
+        foreach (var roleName in Roles.All.Append(Roles.PlatformAdmin))
         {
             if (!await roleManager.RoleExistsAsync(roleName))
             {

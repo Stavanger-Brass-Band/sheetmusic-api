@@ -144,6 +144,47 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         (await db.Projects.IgnoreQueryFilters().AnyAsync(p => p.Id == orgA.ProjectId)).Should().BeTrue();
     }
 
+    [Fact]
+    public async Task OrganizationEndpoints_ShouldBeNotFound_ForOtherOrganization_AndChangeNothing()
+    {
+        var orgAClient = OrganizationsClient(TestUser.Administrator);
+        var orgBClient = OrganizationsClient(orgBAdmin);
+        var orgAPath = $"organizations/{orgA.OrganizationId}";
+        var orgBPath = $"organizations/{orgB.OrganizationId}";
+
+        (await orgAClient.GetAsync(orgAPath)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await orgBClient.GetAsync(orgBPath)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await orgAClient.GetAsync(orgBPath)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.GetAsync(orgAPath)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.GetAsync($"{orgAPath}/logo")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.PutAsJsonAsync(orgAPath, new { Name = "Hijacked", ShortName = "HJ" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        using (var logo = new MultipartFormDataContent { { new ByteArrayContent([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), "file", "logo.png" } })
+            (await orgBClient.PutAsync($"{orgAPath}/logo", logo)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.DeleteAsync($"{orgAPath}/logo")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await db.Organizations.SingleAsync(o => o.Id == orgA.OrganizationId)).Name.Should().NotBe("Hijacked");
+    }
+
+    [Fact]
+    public async Task UpdateOrganization_ShouldBeForbidden_ForSameOrganizationNonAdmin()
+    {
+        var musikant = OrganizationsClient(TestUser.Musikant);
+
+        (await musikant.GetAsync($"organizations/{orgA.OrganizationId}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await musikant.PutAsJsonAsync($"organizations/{orgA.OrganizationId}", new { Name = "Changed", ShortName = "CH" }))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    private HttpClient OrganizationsClient(TestUser user)
+    {
+        var client = factory.CreateClientWithTestToken(user);
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+        return client;
+    }
+
     // Secondary resources in a write's body (follow-up from #500): the primary resource is the caller's own, the
     // referenced one belongs to the other organization and must be not found, not attached.
 
