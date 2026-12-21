@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Errors;
 using SheetMusic.Api.Parts.Errors;
 using System;
 using System.Linq;
@@ -23,8 +24,14 @@ public class AddAliasToPart(Guid partId, string alias) : IRequest
                 .Include(p => p.Aliases)
                 .FirstOrDefaultAsync(p => p.Id == request.PartId, cancellationToken: cancellationToken);
 
-            if (part?.Aliases.Any(a => a.Alias.ToLower() == request.Alias.ToLower()) ?? false)
+            if (part is null)
+                throw new NotFoundError(request.PartId.ToString(), "Part not found");
+
+            if (part.Aliases.Any(a => a.Alias.ToLower() == request.Alias.ToLower()))
                 throw new AliasAlreadyAddedError(request.Alias, part.Name);
+
+            if (await PartIdentifierConflicts.IsUsedByOtherPartAsync(db, part.OrganizationId, part.Id, request.Alias, cancellationToken))
+                throw new AliasInUseError(request.Alias);
 
             var alias = new MusicPartAlias
             {

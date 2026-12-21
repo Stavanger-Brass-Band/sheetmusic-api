@@ -30,7 +30,7 @@ public class UpdatePart(Guid partId, string name, int sortOrder, bool indexable,
             if (existingPart == null)
                 throw new NotFoundError(request.PartId.ToString(), "Part not found");
 
-            if (await db.MusicParts.AnyAsync(p => p.Id != existingPart.Id && p.OrganizationId == existingPart.OrganizationId && p.Name.ToLower() == request.Name.ToLower(), cancellationToken))
+            if (await PartIdentifierConflicts.IsUsedByOtherPartAsync(db, existingPart.OrganizationId, existingPart.Id, request.Name, cancellationToken))
                 throw new PartAlreadyExistsError(request.Name);
 
             existingPart.Name = request.Name;
