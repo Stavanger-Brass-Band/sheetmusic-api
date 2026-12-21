@@ -320,6 +320,25 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
     }
 
     [Fact]
+    public async Task AddMember_ShouldMakeUserWithoutMembershipsManageableAgain()
+    {
+        // #561: removing the last membership hides the user (404), so roles can't be granted back by id.
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+        var target = await CreateUserAsync((Roles.Musikant, Sbb));
+
+        (await admin.DeleteAsync($"users/{target.Identifier}/roles/{Roles.Musikant}?{RoleQuery(Sbb)}")).IsSuccessStatusCode.Should().BeTrue();
+        MembershipsOf(target.Identifier).Should().BeEmpty();
+        (await admin.GetAsync($"users/{target.Identifier}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await admin.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(Roles.Prosjektleder, Sbb))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        (await admin.PostAsJsonAsync("users/memberships", new { target.Email, BandId = TenantSeed.SbbBandId })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await admin.GetAsync($"users/{target.Identifier}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await admin.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(Roles.Prosjektleder, Sbb))).IsSuccessStatusCode.Should().BeTrue();
+        MembershipsOf(target.Identifier).Should().Contain(m => m.Role == Roles.Prosjektleder && m.BandId == TenantSeed.SbbBandId);
+    }
+
+    [Fact]
     public async Task AddMember_ShouldBeIdempotent_WhenAlreadyMemberOfTheBand()
     {
         var admin = await CreateV2ClientAsync((Roles.Admin, Org));
