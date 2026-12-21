@@ -202,6 +202,8 @@ public static class IServiceCollectionExtensions
         });
         services.AddHttpContextAccessor();
         services.AddScoped<AuthResolver>();
+        services.AddScoped<TenantContext>();
+        services.AddScoped<ITenantContext>(provider => provider.GetRequiredService<TenantContext>());
         services.AddScoped<CatalogAccessService>();
 
         return services;

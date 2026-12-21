@@ -29,6 +29,9 @@ public static class RoleMembershipMapping
         [Roles.Admin] = new(Roles.Admin, TenantSeed.StavangerBrassBandOrganizationId, null),
     };
 
+    /// <summary>The organizations any mapped role lands in.</summary>
+    public static readonly IReadOnlyList<Guid> OrganizationIds = [.. Scopes.Values.Select(scope => scope.OrganizationId).Distinct()];
+
     public static bool TryGetScope(string roleName, [NotNullWhen(true)] out RoleMembershipScope? scope) =>
         Scopes.TryGetValue(roleName, out scope);
 

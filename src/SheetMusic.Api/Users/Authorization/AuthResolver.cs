@@ -1,38 +1,100 @@
-using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Users.Authorization;
 
 /// <summary>
-/// Resolves the <see cref="ApplicationUser"/> behind a JWT "sub"/Name claim.
+/// Resolves the <see cref="ApplicationUser"/> behind a JWT "sub"/Name claim, together with its roles and
+/// tenant memberships, and fills the request's <see cref="TenantContext"/>.
 ///
-/// The resolved identity carries its role names, so authentication can enrich the principal with
-/// role claims without a second round-trip. Roles are resolved per request rather than minted into
-/// the token, so a role change takes effect immediately without re-issuing a token.
+/// Roles and memberships are resolved per request rather than minted into the token, so a change takes effect
+/// immediately without re-issuing a token. User, roles, memberships and the bands of the user's organizations
+/// are loaded in a single database query.
 /// </summary>
-public class AuthResolver(UserManager<ApplicationUser> userManager)
+public class AuthResolver(SheetMusicContext db, TenantContext tenantContext, ILogger<AuthResolver> logger)
 {
     /// <summary>
-    /// Resolves the <see cref="ApplicationUser"/> matching <paramref name="claimUserId"/> and its
-    /// current roles, or <c>null</c> if no such user exists.
+    /// Resolves the <see cref="ApplicationUser"/> matching <paramref name="claimUserId"/>, its current roles and
+    /// memberships, or <c>null</c> if no such user exists. For an active user the request's
+    /// <see cref="TenantContext"/> is filled; otherwise it stays empty.
     /// </summary>
     public async Task<ResolvedIdentity?> ResolveAsync(Guid claimUserId)
     {
-        var user = await userManager.FindByIdAsync(claimUserId.ToString());
-        if (user == null)
+        var fallbackOrganizationIds = RoleMembershipMapping.OrganizationIds;
+
+        // No query splitting is configured, so EF loads the user and all three collections in one SQL statement.
+        var loaded = await db.Users
+            .Where(user => user.Id == claimUserId)
+            .Select(user => new
+            {
+                User = user,
+                Roles = db.Roles
+                    .Where(role => role.Name != null && db.UserRoles.Any(userRole => userRole.UserId == user.Id && userRole.RoleId == role.Id))
+                    .Select(role => new { Name = role.Name! })
+                    .ToList(),
+                Memberships = db.Memberships
+                    .Where(membership => membership.UserId == user.Id)
+                    .Select(membership => new { membership.OrganizationId, membership.BandId, membership.Role })
+                    .ToList(),
+                // Bands of the user's organizations, so organization-wide roles can reach them. Without any
+                // membership the fallback derives memberships from roles, so load the mapped organizations' bands.
+                Bands = db.Bands
+                    .Where(band => db.Memberships.Any(membership => membership.UserId == user.Id && membership.OrganizationId == band.OrganizationId)
+                        || (fallbackOrganizationIds.Contains(band.OrganizationId) && !db.Memberships.Any(membership => membership.UserId == user.Id)))
+                    .Select(band => new { band.Id, band.OrganizationId })
+                    .ToList()
+            })
+            .FirstOrDefaultAsync();
+
+        if (loaded is null)
             return null;
 
-        return new ResolvedIdentity(user, [.. await userManager.GetRolesAsync(user)]);
+        IReadOnlyList<string> roles = [.. loaded.Roles.Select(role => role.Name)];
+        IReadOnlyList<TenantMembership> memberships = loaded.Memberships.Count > 0
+            ? [.. loaded.Memberships.Select(m => new TenantMembership(m.OrganizationId, m.BandId, m.Role))]
+            : DeriveMembershipsFromRoles(loaded.User.Id, roles);
+
+        if (!loaded.User.Inactive)
+            tenantContext.Initialize(loaded.User.Id, memberships, loaded.Bands.ToDictionary(band => band.Id, band => band.OrganizationId));
+
+        return new ResolvedIdentity(loaded.User, roles, memberships);
+    }
+
+    /// <summary>
+    /// Fallback until #515: a user whose <c>AspNetUserRoles</c> were never copied into <c>Memberships</c> gets
+    /// memberships derived with the #493 <see cref="RoleMembershipMapping"/>.
+    /// </summary>
+    private List<TenantMembership> DeriveMembershipsFromRoles(Guid userId, IReadOnlyList<string> roles)
+    {
+        if (roles.Count == 0)
+            return [];
+
+        var memberships = new List<TenantMembership>();
+        foreach (var role in roles)
+        {
+            if (RoleMembershipMapping.TryGetScope(role, out var scope))
+                memberships.Add(new TenantMembership(scope.OrganizationId, scope.BandId, scope.Role));
+            else
+                logger.LogWarning("User {UserId} has role {Role} with no Membership mapping; it reaches no tenant.", userId, role);
+        }
+
+        logger.LogWarning(
+            "User {UserId} has roles {Roles} but no Membership rows; derived memberships from AspNetUserRoles. Backfill Memberships (#493) before #515 removes this fallback.",
+            userId, roles);
+
+        return memberships;
     }
 }
 
-/// <summary>An <see cref="ApplicationUser"/> together with its currently assigned role names.</summary>
-public record ResolvedIdentity(ApplicationUser User, IReadOnlyList<string> Roles)
+/// <summary>An <see cref="ApplicationUser"/> together with its currently assigned role names and tenant memberships.</summary>
+public record ResolvedIdentity(ApplicationUser User, IReadOnlyList<string> Roles, IReadOnlyList<TenantMembership> Memberships)
 {
     /// <summary>Whether the resolved user is currently inactive and should be denied access.</summary>
     public bool IsInactive => User.Inactive;
 }
-
