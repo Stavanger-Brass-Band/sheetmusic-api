@@ -1,4 +1,4 @@
-﻿using FluentAssertions;
+using FluentAssertions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -210,6 +210,36 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{testSet.ArchiveNumber}", inputSet);
         var body = response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task UpdateSet_ShouldReturnUpdatedSet_WhenArchiveNumberIdentifierIsChanged()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var newArchiveNumber = await UnusedArchiveNumberAsync();
+
+        var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{testSet.ArchiveNumber}", new { testSet.Title, ArchiveNumber = newArchiveNumber });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+        apiSet!.Id.Should().Be(testSet.Id);
+        apiSet.ArchiveNumber.Should().Be(newArchiveNumber);
+    }
+
+    [Fact]
+    public async Task UpdateSet_ShouldReturnUpdatedSet_WhenTitleIdentifierIsChanged()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var newTitle = $"Renamed set - {Guid.NewGuid()}";
+
+        var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{Uri.EscapeDataString(testSet.Title!)}", new { Title = newTitle, testSet.ArchiveNumber });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+        apiSet!.Id.Should().Be(testSet.Id);
+        apiSet.Title.Should().Be(newTitle);
     }
 
     [Fact]
