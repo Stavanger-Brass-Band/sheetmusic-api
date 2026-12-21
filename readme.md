@@ -68,6 +68,13 @@ Set any of these via `dotnet user-secrets set Parameters:<parameter-name> <value
 
 See [ConfigKeys.cs](src/SheetMusic.Api/Configuration/ConfigKeys.cs) for the full list of configuration keys, including rate limiting overrides.
 
+### Six Labors (ImageSharp) license key
+
+[SixLabors.ImageSharp](https://sixlabors.com/products/imagesharp/) (profile picture processing) validates a license key at build time. Debug builds only warn without one, but **Release builds (including `aspire deploy`/container publishing) fail**. Never commit the key.
+
+- **Locally:** set a user environment variable `SixLaborsLicenseKey` (e.g. `[Environment]::SetEnvironmentVariable('SixLaborsLicenseKey', '<key>', 'User')`, then restart your shell/IDE), or place the key in a `sixlabors.lic` file in `src/SheetMusic.Api/` (it's gitignored).
+- **CI:** the workflows read the key from the `SIXLABORS_LICENSE_KEY` repository secret (`gh secret set SIXLABORS_LICENSE_KEY`) and pass it to the build as the `SixLaborsLicenseKey` environment variable.
+
 ### API documentation
 
 Once running, browse to **`/scalar`** for the interactive API reference (powered by [Scalar](https://scalar.com/)), or fetch the raw OpenAPI document at `/openapi/{version}.json` (e.g. `/openapi/2.0.json`). Two API versions are currently supported: `1.0` (deprecated) and `2.0`.
