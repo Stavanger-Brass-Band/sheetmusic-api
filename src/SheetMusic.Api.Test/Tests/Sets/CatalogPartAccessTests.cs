@@ -540,10 +540,8 @@ public class CatalogPartAccessTests
         Indexable = indexable
     };
 
-    private static SheetMusicSet Set(int archiveNumber, string title) => new(archiveNumber, $"{title} {Guid.NewGuid():N}")
-    {
-        OrganizationId = TenantSeed.StavangerBrassBandOrganizationId
-    };
+    private static SheetMusicSet Set(int archiveNumber, string title) =>
+        new(archiveNumber, $"{title} {Guid.NewGuid():N}") { OrganizationId = TenantSeed.StavangerBrassBandOrganizationId };
 
     private static Project Project(string name, DateTime startDate, DateTime endDate, Guid? bandId = null) => new()
     {

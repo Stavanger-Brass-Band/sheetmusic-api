@@ -25,7 +25,7 @@ public class AddPart(string name, int sortOrder, bool indexable, bool alwaysDisp
         {
             var organizationId = TenantSeed.StavangerBrassBandOrganizationId;
 
-            if (await db.MusicParts.AnyAsync(p => p.OrganizationId == organizationId && p.Name.ToLower() == request.Name.ToLower(), cancellationToken))
+            if (await PartIdentifierConflicts.IsUsedByOtherPartAsync(db, organizationId, Guid.Empty, request.Name, cancellationToken))
                 throw new PartAlreadyExistsError(request.Name);
 
             var part = new MusicPart

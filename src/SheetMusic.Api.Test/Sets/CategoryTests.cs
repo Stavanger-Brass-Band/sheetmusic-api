@@ -375,6 +375,20 @@ public class CategoryTests(SheetMusicWebAppFactory factory) : IClassFixture<Shee
     }
 
     [Fact]
+    public async Task GetCategory_ShouldResolveOwnCategoryByName_WhenSameNameExistsInAnotherOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var own = await SeedCategoryAsync();
+        // Created first so an unscoped lookup could pick it
+        var other = await SeedCategoryAsync(Guid.NewGuid(), own.Name);
+
+        var response = await adminClient.GetAsync($"categories/{Uri.EscapeDataString(own.Name!)}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadFromJsonAsync<ApiCategory>(JsonDefaults.Options))!.Id.Should().Be(own.Id).And.NotBe(other.Id);
+    }
+
+    [Fact]
     public async Task AddNewCategory_ShouldReturnBadRequest_WhenNameIsLongerThan200Characters()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
@@ -514,7 +528,7 @@ public class CategoryTests(SheetMusicWebAppFactory factory) : IClassFixture<Shee
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
-    private async Task<Category> SeedCategoryAsync(Guid? organizationId = null)
+    private async Task<Category> SeedCategoryAsync(Guid? organizationId = null, string? name = null)
     {
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
@@ -522,7 +536,7 @@ public class CategoryTests(SheetMusicWebAppFactory factory) : IClassFixture<Shee
         var category = new Category
         {
             Id = Guid.NewGuid(),
-            Name = $"Category-{Guid.NewGuid()}",
+            Name = name ?? $"Category-{Guid.NewGuid()}",
             OrganizationId = organizationId ?? TenantSeed.StavangerBrassBandOrganizationId
         };
         db.Categories.Add(category);

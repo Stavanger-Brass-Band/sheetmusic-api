@@ -1,4 +1,4 @@
-﻿using FluentAssertions;
+using FluentAssertions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -211,6 +211,36 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{testSet.ArchiveNumber}", inputSet);
         var body = response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task UpdateSet_ShouldReturnUpdatedSet_WhenArchiveNumberIdentifierIsChanged()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var newArchiveNumber = await UnusedArchiveNumberAsync();
+
+        var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{testSet.ArchiveNumber}", new { testSet.Title, ArchiveNumber = newArchiveNumber });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+        apiSet!.Id.Should().Be(testSet.Id);
+        apiSet.ArchiveNumber.Should().Be(newArchiveNumber);
+    }
+
+    [Fact]
+    public async Task UpdateSet_ShouldReturnUpdatedSet_WhenTitleIdentifierIsChanged()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var newTitle = $"Renamed set - {Guid.NewGuid()}";
+
+        var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{Uri.EscapeDataString(testSet.Title!)}", new { Title = newTitle, testSet.ArchiveNumber });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+        apiSet!.Id.Should().Be(testSet.Id);
+        apiSet.Title.Should().Be(newTitle);
     }
 
     [Fact]
@@ -618,6 +648,70 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var client = factory.CreateClient();
         var response = await client.DeleteAsync($"sheetmusic/sets/{testSet.ArchiveNumber}");
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task GetSet_ShouldResolveOwnSetByArchiveNumberAndTitle_WhenAnotherOrganizationUsesTheSameValues()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var archiveNumber = Random.Shared.Next(100_000, 900_000);
+        var title = $"Shared title {Guid.NewGuid():N}";
+        var other = new SheetMusicSet(archiveNumber, title) { OrganizationId = Guid.NewGuid() };
+        var own = new SheetMusicSet(archiveNumber, title) { OrganizationId = TenantSeed.StavangerBrassBandOrganizationId };
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            // The other organization's set is added first so an unscoped lookup would pick it
+            db.SheetMusicSets.Add(other);
+            db.SheetMusicSets.Add(own);
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var identifier in new[] { archiveNumber.ToString(), Uri.EscapeDataString(title) })
+        {
+            var response = await adminClient.GetAsync($"sheetmusic/sets/{identifier}");
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await response.Content.ReadFromJsonAsync<ApiSet>(JsonDefaults.Options))!.Id.Should().Be(own.Id);
+        }
+    }
+
+    [Fact]
+    public async Task GetSet_ShouldReturnNotFound_WhenSetWithIdentifierOnlyExistsInAnotherOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var archiveNumber = Random.Shared.Next(100_000, 900_000);
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.SheetMusicSets.Add(new SheetMusicSet(archiveNumber, $"Foreign {Guid.NewGuid():N}") { OrganizationId = Guid.NewGuid() });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await adminClient.GetAsync($"sheetmusic/sets/{archiveNumber}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task GetPart_ShouldResolveOwnPartByName_WhenAnotherOrganizationUsesTheSameName()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var name = $"Shared part {Guid.NewGuid():N}";
+        var other = new MusicPart { Id = Guid.NewGuid(), Name = name, OrganizationId = Guid.NewGuid() };
+        var own = new MusicPart { Id = Guid.NewGuid(), Name = name, OrganizationId = TenantSeed.StavangerBrassBandOrganizationId };
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.MusicParts.Add(other);
+            db.MusicParts.Add(own);
+            await db.SaveChangesAsync();
+        }
+
+        var response = await adminClient.GetAsync($"parts/{Uri.EscapeDataString(name)}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadFromJsonAsync<ApiPart>(JsonDefaults.Options))!.Id.Should().Be(own.Id);
     }
 
     [Fact]
