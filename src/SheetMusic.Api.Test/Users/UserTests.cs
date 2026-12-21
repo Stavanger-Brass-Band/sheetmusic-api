@@ -1584,6 +1584,11 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         var appUser = await userManager.FindByEmailAsync(email);
         appUser!.Inactive = false;
         await userManager.UpdateAsync(appUser);
+
+        // Registration adds a membership in the seeded SBB organization; these tests control membership themselves.
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.Memberships.RemoveRange(db.Memberships.Where(m => m.UserId == appUser.Id));
+        await db.SaveChangesAsync();
         return email;
     }
 
