@@ -173,10 +173,10 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         var blobClient = CreateBlobClient(serviceClient, containerName);
         var organizationId = Guid.NewGuid();
         var set = new SheetMusicSet(1, "Set") { OrganizationId = organizationId };
-        var currentPart = new MusicPart { Id = Guid.NewGuid(), Name = "Current", Indexable = true };
-        var replacementPart = new MusicPart { Id = Guid.NewGuid(), Name = "Replacement", Indexable = true };
+        var currentPart = new MusicPart { Id = Guid.NewGuid(), Name = "Current", Indexable = true, OrganizationId = organizationId };
+        var replacementPart = new MusicPart { Id = Guid.NewGuid(), Name = "Replacement", Indexable = true, OrganizationId = organizationId };
         var assignment = new SheetMusicPart { Id = Guid.NewGuid(), SetId = set.Id, MusicPartId = currentPart.Id };
-        await using var db = new SheetMusicContext(new DbContextOptionsBuilder<SheetMusicContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        await using var db = new SheetMusicContext(new DbContextOptionsBuilder<SheetMusicContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options, TestTenant.For(organizationId));
         await db.AddRangeAsync(set, currentPart, replacementPart, assignment);
         await db.SaveChangesAsync();
         await blobClient.AddMusicPartContentAsync(new PartRelatedToSet(set.Id, currentPart.Id, organizationId), new MemoryStream(Encoding.UTF8.GetBytes("pdf")), CancellationToken.None);

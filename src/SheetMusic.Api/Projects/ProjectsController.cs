@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SheetMusic.Api.Errors;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Projects.Commands;
 using SheetMusic.Api.Projects.Queries;
@@ -111,7 +112,7 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <param name="request">The identifiers (guid, archive number or title) of the sets to assign, in the desired order</param>
     /// <response code="201">The updated list of sets assigned to the project</response>
     /// <response code="400">If provided input is invalid. Should include a body with ProblemDetails-formatted errors.</response>
-    /// <response code="404">Project not found</response>
+    /// <response code="404">Project or one of the sets not found</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
@@ -127,9 +128,10 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
 
         foreach (var setIdentifier in request.SetIdentifiers)
         {
-            var set = await mediator.Send(new GetSet(setIdentifier));
-
-            if (set is null) continue;
+            // Sets outside the caller's organizations are hidden by the tenant query filters (#498): reject rather
+            // than skip, before anything is assigned.
+            var set = await mediator.Send(new GetSet(setIdentifier))
+                ?? throw new NotFoundError(setIdentifier, "Set was not found");
 
             setIds.Add(set.Id);
         }

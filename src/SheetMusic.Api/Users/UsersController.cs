@@ -239,14 +239,21 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <summary>
     /// Get a user by ID or "me" for the current user. Admins can view any user; other users may only view themselves.
     /// </summary>
+    /// <remarks>
+    /// <c>roles</c> lists the user's roles as before. <c>memberships</c> lists the roles per organization, and per
+    /// band for band roles (<c>band</c> is <c>null</c> for organization-wide roles). Inactive organizations and bands
+    /// are omitted. When viewing another user, only memberships in organizations the caller is a member of are returned.
+    /// </remarks>
     /// <param name="identifier">The guid of the user, or "me" for the current user</param>
-    /// <response code="200">The user details, including assigned roles</response>
+    /// <param name="tenantContext">The caller's resolved organizations and bands</param>
+    /// <response code="200">The user details, including assigned roles and memberships</response>
     /// <response code="400">Identifier could not be parsed, or the authenticated user could not be identified</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. Only the user themselves or an Administrator can view this user</response>
     /// <response code="404">User not found</response>
+    [ProducesResponseType(typeof(ApiUserDetail), (int)HttpStatusCode.OK)]
     [HttpGet("users/{identifier}")]
-    public async Task<IActionResult> GetByIdAsync(string identifier)
+    public async Task<IActionResult> GetByIdAsync(string identifier, [FromServices] ITenantContext tenantContext)
     {
         if (identifier == "me")
         {
@@ -268,9 +275,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
                 return Forbid();
         }
 
-        var result = await mediator.Send(new GetUser(id));
+        var result = await mediator.Send(new GetUser(id, authenticatedUserId == id ? null : tenantContext.OrganizationIds));
 
-        return Ok(new ApiUserDetail(result.User, result.Roles, result.Parts));
+        return Ok(new ApiUserDetail(result.User, result.Roles, result.Parts, ApiUserMembership.FromMemberships(result.Memberships)));
     }
 
     /// <summary>
