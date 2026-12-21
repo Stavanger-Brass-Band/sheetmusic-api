@@ -5,6 +5,8 @@ namespace SheetMusic.Api.Database.Entities;
 
 public class Category
 {
+    public const int NameMaxLength = 200;
+
     public Guid Id { get; set; }
     public string? Name { get; set; }
     public bool Inactive { get; set; }

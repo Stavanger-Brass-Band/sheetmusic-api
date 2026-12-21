@@ -291,6 +291,72 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     [Fact]
+    public async Task CreatePart_ShouldReturnConflict_WhenNameExistsInSameOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+
+        var response = await adminClient.PostAsJsonAsync("parts", new { Name = part.Name.ToUpperInvariant(), SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task CreatePart_ShouldBeSuccessful_WhenNameOnlyExistsInAnotherOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var otherOrganizationPart = await SeedPartInOtherOrganizationAsync();
+
+        var response = await adminClient.PostAsJsonAsync("parts", new { otherOrganizationPart.Name, SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task CreatePart_ShouldReturnBadRequest_WhenNameIsLongerThan200Characters()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+
+        var response = await adminClient.PostAsJsonAsync("parts", new { Name = new string('a', 201), SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task UpdatePart_ShouldReturnConflict_WhenRenamedToExistingNameInSameOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var parts = await new PartDataBuilder(adminClient).WithParts(2).ProvisionAsync();
+
+        var response = await adminClient.PutAsJsonAsync($"parts/{parts[1].Id}", new { parts[0].Name, SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task UpdatePart_ShouldBeSuccessful_WhenRenamedToNameOnlyUsedInAnotherOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        var otherOrganizationPart = await SeedPartInOtherOrganizationAsync();
+
+        var response = await adminClient.PutAsJsonAsync($"parts/{part.Id}", new { otherOrganizationPart.Name, SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task UpdatePart_ShouldReturnBadRequest_WhenNameIsLongerThan200Characters()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+
+        var response = await adminClient.PutAsJsonAsync($"parts/{part.Id}", new { Name = new string('a', 201), SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task UpdatePart_ShouldBeForbidden_WhenMusikant()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
@@ -773,4 +839,15 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     #endregion
+
+    private async Task<MusicPart> SeedPartInOtherOrganizationAsync()
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var part = new MusicPart { Id = Guid.NewGuid(), Name = $"Other organization part {Guid.NewGuid():N}", SortOrder = 1, OrganizationId = Guid.NewGuid() };
+        db.MusicParts.Add(part);
+        await db.SaveChangesAsync();
+
+        return part;
+    }
 }

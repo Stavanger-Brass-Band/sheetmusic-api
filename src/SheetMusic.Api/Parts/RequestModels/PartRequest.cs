@@ -1,4 +1,5 @@
 ﻿using FluentValidation;
+using SheetMusic.Api.Database.Entities;
 
 namespace SheetMusic.Api.Parts.RequestModels;
 
@@ -20,7 +21,9 @@ public class PartRequest
     {
         public Validator()
         {
-            RuleFor(p => p.Name).NotEmpty().WithMessage("Part name is required");
+            RuleFor(p => p.Name)
+                .NotEmpty().WithMessage("Part name is required")
+                .MaximumLength(MusicPart.NameMaxLength).WithMessage($"Part name cannot be longer than {MusicPart.NameMaxLength} characters");
             RuleFor(p => p.SortOrder)
                 .GreaterThanOrEqualTo(1)
                 .LessThanOrEqualTo(99)

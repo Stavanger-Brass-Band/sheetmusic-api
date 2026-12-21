@@ -31,17 +31,13 @@ public sealed class CreateSetFromPdf(Stream pdfContent) : IRequest<SheetMusicSet
             if (metadata is null || string.IsNullOrWhiteSpace(metadata.Title))
                 throw new PdfSetMetadataError();
 
-            var archiveNumber = await db.SheetMusicSets.AnyAsync(cancellationToken)
-                ? await db.SheetMusicSets.MaxAsync(set => set.ArchiveNumber, cancellationToken) + 1
-                : 1;
-            var set = new SheetMusicSet(archiveNumber, metadata.Title)
+            var set = new SheetMusicSet(0, metadata.Title)
             {
                 Composer = metadata.Composer,
                 Arranger = metadata.Arranger,
                 OrganizationId = TenantSeed.StavangerBrassBandOrganizationId
             };
-            db.SheetMusicSets.Add(set);
-            await db.SaveChangesAsync(cancellationToken);
+            await ArchiveNumberAllocator.AddWithNextArchiveNumberAsync(db, set, cancellationToken);
             try
             {
                 await importer.ImportAsync(set, split, cancellationToken);

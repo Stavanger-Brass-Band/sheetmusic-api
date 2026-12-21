@@ -23,7 +23,9 @@ public class AddPart(string name, int sortOrder, bool indexable, bool alwaysDisp
     {
         public async Task<MusicPart> Handle(AddPart request, CancellationToken cancellationToken)
         {
-            if (await db.MusicParts.AnyAsync(p => p.Name.ToLower() == request.Name.ToLower(), cancellationToken))
+            var organizationId = TenantSeed.StavangerBrassBandOrganizationId;
+
+            if (await db.MusicParts.AnyAsync(p => p.OrganizationId == organizationId && p.Name.ToLower() == request.Name.ToLower(), cancellationToken))
                 throw new PartAlreadyExistsError(request.Name);
 
             var part = new MusicPart
@@ -35,11 +37,19 @@ public class AddPart(string name, int sortOrder, bool indexable, bool alwaysDisp
                 IsScore = request.IsScore,
                 SortOrder = request.SortOrder,
                 InstrumentGroup = request.InstrumentGroup,
-                OrganizationId = TenantSeed.StavangerBrassBandOrganizationId
+                OrganizationId = organizationId
             };
 
             db.MusicParts.Add(part);
-            await db.SaveChangesAsync(cancellationToken);
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException e) when (e.IsUniqueViolation())
+            {
+                throw new PartAlreadyExistsError(request.Name);
+            }
 
             return part;
         }

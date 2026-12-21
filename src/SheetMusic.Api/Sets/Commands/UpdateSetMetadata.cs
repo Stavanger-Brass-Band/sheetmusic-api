@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.Sets.Errors;
 using SheetMusic.Api.Sets.RequestModels;
 using System;
 using System.Threading;
@@ -18,12 +19,17 @@ public class UpdateSetMetadata(Guid setId, SetRequest setMetadta) : IRequest
     {
         public async Task Handle(UpdateSetMetadata request, CancellationToken cancellationToken)
         {
-            var set = await db.SheetMusicSets.FirstOrDefaultAsync(s => s.Id == request.SetId);
+            var set = await db.SheetMusicSets.FirstOrDefaultAsync(s => s.Id == request.SetId, cancellationToken);
 
             if (set == null) throw new NotFoundError(request.SetId.ToString(), "Set not found");
 
-            if (request.SetMetadata.ArchiveNumber.HasValue)
-                set.ArchiveNumber = request.SetMetadata.ArchiveNumber.Value;
+            if (request.SetMetadata.ArchiveNumber is { } archiveNumber && archiveNumber != set.ArchiveNumber)
+            {
+                if (await db.SheetMusicSets.AnyAsync(s => s.OrganizationId == set.OrganizationId && s.ArchiveNumber == archiveNumber && s.Id != set.Id, cancellationToken))
+                    throw new ArchiveNumberOccupiedError(archiveNumber);
+
+                set.ArchiveNumber = archiveNumber;
+            }
 
             set.Title = request.SetMetadata.Title;
             set.Composer = request.SetMetadata.Composer;
@@ -38,7 +44,14 @@ public class UpdateSetMetadata(Guid setId, SetRequest setMetadta) : IRequest
                 set.BorrowedDateTime = DateTimeOffset.Now;
             }
 
-            await db.SaveChangesAsync();
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException e) when (e.IsUniqueViolation())
+            {
+                throw new ArchiveNumberOccupiedError(set.ArchiveNumber);
+            }
         }
     }
 }
