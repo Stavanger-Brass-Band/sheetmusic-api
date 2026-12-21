@@ -24,8 +24,11 @@ public class AssignPartsToUser(Guid userId, IReadOnlyList<Guid> partIds) : IRequ
             var user = await userManager.FindByIdAsync(request.UserId.ToString())
                 ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
 
+            // No request-scoped band context exists yet; like AddProject, writes target SBB until one does.
+            var bandId = TenantSeed.SbbBandId;
+
             var musician = await db.Musicians
-                .SingleOrDefaultAsync(m => m.ApplicationUserId == request.UserId, cancellationToken);
+                .SingleOrDefaultAsync(m => m.BandId == bandId && m.ApplicationUserId == request.UserId, cancellationToken);
 
             if (musician is null)
             {
@@ -34,7 +37,7 @@ public class AssignPartsToUser(Guid userId, IReadOnlyList<Guid> partIds) : IRequ
                     Id = Guid.NewGuid(),
                     Name = user.DisplayName,
                     ApplicationUserId = user.Id,
-                    BandId = TenantSeed.SbbBandId
+                    BandId = bandId
                 };
                 await db.Musicians.AddAsync(musician, cancellationToken);
             }
