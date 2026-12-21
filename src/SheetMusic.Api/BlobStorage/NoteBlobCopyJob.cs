@@ -47,9 +47,9 @@ public sealed class NoteBlobCopyJob(BlobServiceClient blobServiceClient, IConfig
             if (!TryParseLegacyPath(item.Name, out var setId, out var partId))
                 continue;
 
-            if (!organizationBySet.TryGetValue(setId, out var organizationId) || organizationId is null)
+            if (!organizationBySet.TryGetValue(setId, out var organizationId))
             {
-                logger.LogWarning("Skipping {Blob}: set {SetId} is missing or has no organization", item.Name, setId);
+                logger.LogWarning("Skipping {Blob}: set {SetId} is missing", item.Name, setId);
                 skipped++;
                 continue;
             }

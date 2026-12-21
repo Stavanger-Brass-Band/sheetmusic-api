@@ -9,5 +9,5 @@ public class ApplicationUser : IdentityUser<Guid>
     public Guid? ProfilePictureVersion { get; set; }
     public bool Inactive { get; set; } = true;
     public DateTimeOffset? LastLoginAt { get; set; }
-    public Musician? Musician { get; set; }
+    public List<Musician> Musicians { get; set; } = [];
 }

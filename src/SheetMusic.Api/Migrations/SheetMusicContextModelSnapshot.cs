@@ -16,7 +16,7 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221102117_CopyUserRolesToMemberships";
+    public override string LastMigrationId => "20261221110417_MakeTenantColumnsRequired";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -280,14 +280,17 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
                     .HasColumnType("bit");
 
                 b.Property<string>("Name")
-                    .HasColumnType("nvarchar(max)");
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
-                b.Property<Guid?>("OrganizationId")
+                b.Property<Guid>("OrganizationId")
                     .HasColumnType("uniqueidentifier");
 
                 b.HasKey("Id");
 
-                b.HasIndex("OrganizationId");
+                b.HasIndex("OrganizationId", "Name")
+                    .IsUnique()
+                    .HasFilter("[Name] IS NOT NULL");
 
                 b.ToTable("Categories");
             });
@@ -344,9 +347,10 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasColumnType("nvarchar(max)");
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
-                b.Property<Guid?>("OrganizationId")
+                b.Property<Guid>("OrganizationId")
                     .HasColumnType("uniqueidentifier");
 
                 b.Property<int>("SortOrder")
@@ -354,7 +358,8 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.HasIndex("OrganizationId");
+                b.HasIndex("OrganizationId", "Name")
+                    .IsUnique();
 
                 b.ToTable("MusicParts");
             });
@@ -391,7 +396,7 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
                 b.Property<Guid?>("ApplicationUserId")
                     .HasColumnType("uniqueidentifier");
 
-                b.Property<Guid?>("BandId")
+                b.Property<Guid>("BandId")
                     .HasColumnType("uniqueidentifier");
 
                 b.Property<string>("Name")
@@ -399,11 +404,11 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.HasIndex("ApplicationUserId")
+                b.HasIndex("ApplicationUserId");
+
+                b.HasIndex("BandId", "ApplicationUserId")
                     .IsUnique()
                     .HasFilter("[ApplicationUserId] IS NOT NULL");
-
-                b.HasIndex("BandId");
 
                 b.ToTable("Musicians");
             });
@@ -468,7 +473,7 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uniqueidentifier");
 
-                b.Property<Guid?>("BandId")
+                b.Property<Guid>("BandId")
                     .HasColumnType("uniqueidentifier");
 
                 b.Property<string>("Comments")
@@ -644,7 +649,7 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
                 b.Property<string>("MissingParts")
                     .HasColumnType("nvarchar(max)");
 
-                b.Property<Guid?>("OrganizationId")
+                b.Property<Guid>("OrganizationId")
                     .HasColumnType("uniqueidentifier");
 
                 b.Property<string>("RecordingUrl")
@@ -659,7 +664,8 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.HasIndex("OrganizationId");
+                b.HasIndex("OrganizationId", "ArchiveNumber")
+                    .IsUnique();
 
                 b.ToTable("SheetMusicSets");
             });
@@ -731,7 +737,8 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
                 b.HasOne("SheetMusic.Api.Database.Entities.Organization", null)
                     .WithMany()
                     .HasForeignKey("OrganizationId")
-                    .OnDelete(DeleteBehavior.Restrict);
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Membership", b =>
@@ -765,7 +772,8 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
                 b.HasOne("SheetMusic.Api.Database.Entities.Organization", null)
                     .WithMany()
                     .HasForeignKey("OrganizationId")
-                    .OnDelete(DeleteBehavior.Restrict);
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.MusicPartAlias", b =>
@@ -782,13 +790,14 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Musician", b =>
             {
                 b.HasOne("SheetMusic.Api.Database.Entities.ApplicationUser", "ApplicationUser")
-                    .WithOne("Musician")
-                    .HasForeignKey("SheetMusic.Api.Database.Entities.Musician", "ApplicationUserId");
+                    .WithMany("Musicians")
+                    .HasForeignKey("ApplicationUserId");
 
                 b.HasOne("SheetMusic.Api.Database.Entities.Band", null)
                     .WithMany()
                     .HasForeignKey("BandId")
-                    .OnDelete(DeleteBehavior.Restrict);
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
 
                 b.Navigation("ApplicationUser");
             });
@@ -817,7 +826,8 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
                 b.HasOne("SheetMusic.Api.Database.Entities.Band", null)
                     .WithMany()
                     .HasForeignKey("BandId")
-                    .OnDelete(DeleteBehavior.Restrict);
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.ProjectSheetMusicSet", b =>
@@ -893,12 +903,13 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
                 b.HasOne("SheetMusic.Api.Database.Entities.Organization", null)
                     .WithMany()
                     .HasForeignKey("OrganizationId")
-                    .OnDelete(DeleteBehavior.Restrict);
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.ApplicationUser", b =>
             {
-                b.Navigation("Musician");
+                b.Navigation("Musicians");
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Band", b =>
