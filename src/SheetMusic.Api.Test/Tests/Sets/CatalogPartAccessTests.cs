@@ -8,6 +8,7 @@ using SheetMusic.Api.Sets.ViewModels;
 using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.Authentication;
 using SheetMusic.Api.Test.Utility;
+using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -410,7 +411,8 @@ public class CatalogPartAccessTests
         Indexable = indexable
     };
 
-    private static SheetMusicSet Set(int archiveNumber, string title) => new(archiveNumber, $"{title} {Guid.NewGuid():N}");
+    private static SheetMusicSet Set(int archiveNumber, string title) =>
+        new(archiveNumber, $"{title} {Guid.NewGuid():N}") { OrganizationId = TenantSeed.StavangerBrassBandOrganizationId };
 
     private static Project Project(string name, DateTime startDate, DateTime endDate) => new()
     {

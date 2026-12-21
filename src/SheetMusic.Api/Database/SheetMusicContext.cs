@@ -156,7 +156,7 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options, ITen
 
         modelBuilder.Entity<MusicPart>(part =>
         {
-            part.Property(p => p.Name).HasMaxLength(200);
+            part.Property(p => p.Name).HasMaxLength(MusicPart.NameMaxLength);
             part.HasOne<Organization>()
                 .WithMany()
                 .HasForeignKey(p => p.OrganizationId)
@@ -166,7 +166,7 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options, ITen
 
         modelBuilder.Entity<Category>(category =>
         {
-            category.Property(c => c.Name).HasMaxLength(200);
+            category.Property(c => c.Name).HasMaxLength(Category.NameMaxLength);
             category.HasOne<Organization>()
                 .WithMany()
                 .HasForeignKey(c => c.OrganizationId)

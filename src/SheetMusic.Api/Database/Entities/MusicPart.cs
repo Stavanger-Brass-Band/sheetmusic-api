@@ -7,6 +7,8 @@ namespace SheetMusic.Api.Database.Entities;
 
 public class MusicPart
 {
+    public const int NameMaxLength = 200;
+
     public Guid Id { get; set; }
     public string Name { get; set; } = null!;
     public int SortOrder { get; set; }
