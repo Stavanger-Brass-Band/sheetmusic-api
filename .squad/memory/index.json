@@ -1,1 +1,12 @@
-[]
+[
+  {
+    "id": "5f3c9893-ac95-4edb-a9d6-9956a48f25f3",
+    "class": "DECISION",
+    "loadGuidance": "ALWAYS",
+    "title": "User directive - 2026-12-21T11:10:27+01:00",
+    "path": ".squad\\decisions\\inbox\\leif-bjarte-johansson-via-copilot-user-directive-2026-12-21t11-10-27-01-00-5f3c9893.md",
+    "status": "active",
+    "createdAt": "2026-12-21T10:10:45.635Z",
+    "updatedAt": "2026-12-21T10:10:45.635Z"
+  }
+]

@@ -38,7 +38,8 @@ public class AddSet(SetRequest input) : IRequest
                 MissingParts = input.MissingParts,
                 RecordingUrl = input.RecordingUrl,
                 BorrowedFrom = input.BorrowedFrom,
-                BorrowedDateTime = string.IsNullOrEmpty(input.BorrowedFrom) ? null : (DateTimeOffset?)DateTimeOffset.Now
+                BorrowedDateTime = string.IsNullOrEmpty(input.BorrowedFrom) ? null : (DateTimeOffset?)DateTimeOffset.Now,
+                OrganizationId = TenantSeed.StavangerBrassBandOrganizationId
             };
 
             await db.SheetMusicSets.AddAsync(set, cancellationToken);

@@ -33,7 +33,8 @@ public class AssignPartsToUser(Guid userId, IReadOnlyList<Guid> partIds) : IRequ
                 {
                     Id = Guid.NewGuid(),
                     Name = user.DisplayName,
-                    ApplicationUserId = user.Id
+                    ApplicationUserId = user.Id,
+                    BandId = TenantSeed.SbbBandId
                 };
                 await db.Musicians.AddAsync(musician, cancellationToken);
             }

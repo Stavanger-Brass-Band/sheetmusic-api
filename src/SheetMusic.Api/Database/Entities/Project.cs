@@ -15,5 +15,7 @@ public class Project
 
     public DateTime EndDate { get; set; }
 
+    public Guid? BandId { get; set; }
+
     public List<ProjectSheetMusicSet> SetConnections { get; set; } = null!;
 }

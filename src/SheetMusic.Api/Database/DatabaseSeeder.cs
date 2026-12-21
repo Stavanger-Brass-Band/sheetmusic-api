@@ -55,7 +55,8 @@ public static class DatabaseSeeder
             {
                 Id = Guid.NewGuid(),
                 Name = "Dev Admin",
-                ApplicationUserId = adminUser.Id
+                ApplicationUserId = adminUser.Id,
+                BandId = TenantSeed.SbbBandId
             });
             await db.SaveChangesAsync();
         }
@@ -89,6 +90,9 @@ public static class DatabaseSeeder
             new MusicPart { Id = Guid.NewGuid(), Name = "Conductor", SortOrder = 19, Indexable = true },
         };
 
+        foreach (var part in parts)
+            part.OrganizationId = TenantSeed.StavangerBrassBandOrganizationId;
+
         db.MusicParts.AddRange(parts);
         await db.SaveChangesAsync();
     }
@@ -106,6 +110,9 @@ public static class DatabaseSeeder
             new SheetMusicSet(2, "Blaze Away") { Composer = "Abe Holzmann", Arranger = "W. Rimmer" },
             new SheetMusicSet(3, "Hymne") { Composer = "Edvard Grieg", Arranger = "J. Hanssen" },
         };
+
+        foreach (var set in sets)
+            set.OrganizationId = TenantSeed.StavangerBrassBandOrganizationId;
 
         db.SheetMusicSets.AddRange(sets);
         await db.SaveChangesAsync();
@@ -137,6 +144,9 @@ public static class DatabaseSeeder
             new Category { Id = Guid.NewGuid(), Name = "Christmas" },
             new Category { Id = Guid.NewGuid(), Name = "Test Piece" },
         };
+
+        foreach (var category in categories)
+            category.OrganizationId = TenantSeed.StavangerBrassBandOrganizationId;
 
         db.Categories.AddRange(categories);
         await db.SaveChangesAsync();
