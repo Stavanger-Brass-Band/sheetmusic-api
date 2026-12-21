@@ -210,6 +210,7 @@ public static class IServiceCollectionExtensions
         services.AddScoped<TenantContext>();
         services.AddScoped<ITenantContext>(provider => provider.GetRequiredService<TenantContext>());
         services.AddScoped<CatalogAccessService>();
+        services.AddScoped<ActiveBandScope>();
         services.AddScoped<UserAdministrationAccess>();
 
         return services;
