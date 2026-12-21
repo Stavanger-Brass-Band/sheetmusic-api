@@ -30,4 +30,11 @@ public static class ConfigKeys
     /// <see cref="Users.AccessTokenFactory"/>.
     /// </summary>
     public const string JwtRefreshTokenExpiryDays = "Jwt:RefreshTokenExpiryDays";
+
+    /// <summary>
+    /// Array of frontend origins allowed by the "AllowMember" CORS policy. Defaults live in
+    /// appsettings.json; startup fails outside Development when the list is empty - see
+    /// <see cref="IServiceCollectionExtensions.GetCorsAllowedOrigins"/>.
+    /// </summary>
+    public const string CorsAllowedOrigins = "Cors:AllowedOrigins";
 }
