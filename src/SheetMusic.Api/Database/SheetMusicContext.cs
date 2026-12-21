@@ -84,10 +84,14 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options) : Id
                 .HasForeignKey(m => m.OrganizationId)
                 .OnDelete(DeleteBehavior.Cascade);
 
+            // Composite FK (BandId, OrganizationId) -> Band (Id, OrganizationId), backed by the alternate key
+            // AK_Bands_Id_OrganizationId: a band membership can only point at a band in the same organization.
+            // SQL Server skips the check when BandId is NULL (organization-wide role).
             // Restrict avoids a second cascade path (Organization -> Band -> Membership) that SQL Server rejects.
             membership.HasOne(m => m.Band)
                 .WithMany(b => b.Memberships)
-                .HasForeignKey(m => m.BandId)
+                .HasForeignKey(m => new { m.BandId, m.OrganizationId })
+                .HasPrincipalKey(b => new { b.Id, b.OrganizationId })
                 .OnDelete(DeleteBehavior.Restrict);
 
             // HasFilter(null) removes EF's default "[BandId] IS NOT NULL" filter, so SQL Server treats NULL

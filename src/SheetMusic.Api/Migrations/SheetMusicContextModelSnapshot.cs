@@ -16,7 +16,7 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221110417_MakeTenantColumnsRequired";
+    public override string LastMigrationId => "20261221113122_EnforceMembershipBandOrganization";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -317,9 +317,9 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.HasIndex("BandId");
-
                 b.HasIndex("OrganizationId");
+
+                b.HasIndex("BandId", "OrganizationId");
 
                 b.HasIndex("UserId", "OrganizationId", "BandId", "Role")
                     .IsUnique();
@@ -743,11 +743,6 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Membership", b =>
             {
-                b.HasOne("SheetMusic.Api.Database.Entities.Band", "Band")
-                    .WithMany("Memberships")
-                    .HasForeignKey("BandId")
-                    .OnDelete(DeleteBehavior.Restrict);
-
                 b.HasOne("SheetMusic.Api.Database.Entities.Organization", "Organization")
                     .WithMany("Memberships")
                     .HasForeignKey("OrganizationId")
@@ -759,6 +754,12 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("UserId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
+
+                b.HasOne("SheetMusic.Api.Database.Entities.Band", "Band")
+                    .WithMany("Memberships")
+                    .HasForeignKey("BandId", "OrganizationId")
+                    .HasPrincipalKey("Id", "OrganizationId")
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("Band");
 
