@@ -20,8 +20,9 @@ public sealed record NoteBlobCopyReport(int Copied, int Skipped, int Failed);
 
 /// <summary>
 /// Copies note PDFs from the legacy <c>{setId}/{partId}.pdf</c> layout to <c>{organizationId}/{setId}/{partId}.pdf</c>
-/// (#510). Idempotent: a target that already exists is never overwritten (it may hold a newer upload), and each
-/// copy is verified by size and MD5. Legacy blobs are left in place; they are removed one release later (#515).
+/// (#510). Idempotent: a target that already exists is never overwritten (it may hold a newer upload). Each copy is
+/// verified by downloading the target again and comparing its size and MD5 with the source, and a copy whose source
+/// was deleted meanwhile is removed again. Legacy blobs are left in place; they are removed one release later (#515).
 /// </summary>
 public sealed class NoteBlobCopyJob(BlobServiceClient blobServiceClient, IConfiguration configuration, SheetMusicContext db, ILogger<NoteBlobCopyJob> logger)
 {
@@ -110,16 +111,31 @@ public sealed class NoteBlobCopyJob(BlobServiceClient blobServiceClient, IConfig
                 return Outcome.Skipped;
             }
 
-            var copiedProperties = (await target.GetPropertiesAsync(cancellationToken: cancellationToken)).Value;
-            if (copiedProperties.ContentLength != content.LongLength || !HashesEqual(copiedProperties.ContentHash, md5))
+            var verified = (await target.DownloadContentAsync(new BlobDownloadOptions
+            {
+                Conditions = new BlobRequestConditions { IfMatch = upload.Value.ETag },
+            }, cancellationToken)).Value.Content.ToArray();
+            if (verified.LongLength != content.LongLength || !HashesEqual(MD5.HashData(verified), md5))
             {
                 logger.LogError("Failed {Source}: verification of {Target} failed; removing the copy so a re-run retries it", source.Name, target.Name);
                 await target.DeleteIfExistsAsync(conditions: new BlobRequestConditions { IfMatch = upload.Value.ETag }, cancellationToken: cancellationToken);
                 return Outcome.Failed;
             }
 
+            if (!await source.ExistsAsync(cancellationToken))
+            {
+                logger.LogWarning("Skipping {Source}: it was deleted while copying (part or set removed); removing the orphaned copy {Target}", source.Name, target.Name);
+                await target.DeleteIfExistsAsync(conditions: new BlobRequestConditions { IfMatch = upload.Value.ETag }, cancellationToken: cancellationToken);
+                return Outcome.Skipped;
+            }
+
             logger.LogInformation("Copied {Source} to {Target} ({Length} bytes)", source.Name, target.Name, content.LongLength);
             return Outcome.Copied;
+        }
+        catch (RequestFailedException error) when (error.Status == 412)
+        {
+            logger.LogInformation("Skipping {Source}: {Target} was replaced by a newer upload while copying; left untouched", source.Name, target.Name);
+            return Outcome.Skipped;
         }
         catch (Exception error) when (error is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {

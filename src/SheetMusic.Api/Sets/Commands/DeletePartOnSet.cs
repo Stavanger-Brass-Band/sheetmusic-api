@@ -21,7 +21,7 @@ public class DeletePartOnSet(string setIdentifier, string partIdentifier) : IReq
             var partOnSet = await mediator.Send(new GetPartOnSet(request.SetIdentifier, request.PartIdentifier), cancellationToken);
             if (partOnSet is null) throw new NotFoundError($"{request.SetIdentifier}/{request.PartIdentifier}");
 
-            var blobIdentifer = new PartRelatedToSet(partOnSet.SetId, partOnSet.MusicPartId, partOnSet.Set?.OrganizationId);
+            var blobIdentifer = PartRelatedToSet.For(partOnSet);
             await blobClient.DeletePartContentAsync(blobIdentifer);
 
             if (partOnSet is not null)

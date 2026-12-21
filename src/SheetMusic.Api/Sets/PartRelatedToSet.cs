@@ -1,4 +1,5 @@
-﻿using System;
+﻿using SheetMusic.Api.Database.Entities;
+using System;
 
 namespace SheetMusic.Api.Sets;
 
@@ -9,6 +10,19 @@ namespace SheetMusic.Api.Sets;
 /// </summary>
 public class PartRelatedToSet(Guid setId, Guid partId, Guid? organizationId)
 {
+    /// <summary>
+    /// Identifies the PDF for <paramref name="partId"/> on the set of <paramref name="partOnSet"/>. The set navigation
+    /// must be loaded: a missing <c>Set</c> would otherwise look like an un-backfilled set and silently use the legacy path.
+    /// </summary>
+    public static PartRelatedToSet ForSetOf(SheetMusicPart partOnSet, Guid partId)
+    {
+        var set = partOnSet.Set
+            ?? throw new InvalidOperationException($"Set navigation of part assignment {partOnSet.Id} is not loaded; include it to resolve the note blob path (#510)");
+        return new PartRelatedToSet(partOnSet.SetId, partId, set.OrganizationId);
+    }
+
+    public static PartRelatedToSet For(SheetMusicPart partOnSet) => ForSetOf(partOnSet, partOnSet.MusicPartId);
+
     public Guid SetId { get; set; } = setId;
 
     public Guid PartId { get; set; } = partId;

@@ -119,7 +119,7 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
     }
 
     [Fact]
-    public async Task AddMusicPartContentAsync_WritesUnderOrganizationPrefix()
+    public async Task AddMusicPartContentAsync_WritesUnderOrganizationPrefix_AndDualWritesLegacyPath()
     {
         var serviceClient = azurite.CreateClientFromConnectionString();
         var blobClient = CreateBlobClient(serviceClient);
@@ -129,7 +129,7 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
 
         var container = serviceClient.GetBlobContainerClient("sheet-music");
         (await container.GetBlobClient($"{identifier.OrganizationId}/{identifier.SetId}/{identifier.PartId}.pdf").ExistsAsync()).Value.Should().BeTrue();
-        (await container.GetBlobClient($"{identifier.SetId}/{identifier.PartId}.pdf").ExistsAsync()).Value.Should().BeFalse();
+        (await container.GetBlobClient($"{identifier.SetId}/{identifier.PartId}.pdf").ExistsAsync()).Value.Should().BeTrue("the legacy path is dual-written for rollback safety until #515");
     }
 
     [Fact]
@@ -163,7 +163,7 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         var blobClient = CreateBlobClient(serviceClient, logger: logger);
         var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("new")), CancellationToken.None);
-        await serviceClient.GetBlobContainerClient("sheet-music").GetBlobClient(identifier.LegacyBlobPath).UploadAsync(BinaryData.FromString("old"));
+        await serviceClient.GetBlobContainerClient("sheet-music").GetBlobClient(identifier.LegacyBlobPath).UploadAsync(BinaryData.FromString("old"), overwrite: true);
 
         (await blobClient.GetMusicPartContentAsync(identifier)).Should().Equal(Encoding.UTF8.GetBytes("new"));
         logger.Warnings.Should().BeEmpty();
@@ -177,7 +177,7 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         var blobClient = CreateBlobClient(serviceClient);
         var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("new")), CancellationToken.None);
-        await container.GetBlobClient(identifier.LegacyBlobPath).UploadAsync(BinaryData.FromString("old"));
+        await container.GetBlobClient(identifier.LegacyBlobPath).UploadAsync(BinaryData.FromString("old"), overwrite: true);
 
         await blobClient.DeletePartContentAsync(identifier);
 

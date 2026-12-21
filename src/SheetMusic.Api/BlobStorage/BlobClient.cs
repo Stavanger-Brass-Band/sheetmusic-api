@@ -114,8 +114,20 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
         return container.GetBlobClient(identifier.BlobPath);
     }
 
-    private Task UploadAsync(PartRelatedToSet identifier, Stream contentStream, CancellationToken cancellationToken) =>
-        GetBlob(identifier).UploadAsync(contentStream, overwrite: true, cancellationToken: cancellationToken);
+    /// <summary>
+    /// Writes the organization path and, while the legacy fallback exists, the legacy path too (dual-write), so that
+    /// rolling back to a release that only reads <c>{setId}/{partId}.pdf</c> still finds every upload. Removed in #515.
+    /// </summary>
+    private async Task UploadAsync(PartRelatedToSet identifier, Stream contentStream, CancellationToken cancellationToken)
+    {
+        var initialPosition = contentStream.Position;
+        await GetBlob(identifier).UploadAsync(contentStream, overwrite: true, cancellationToken: cancellationToken);
+        if (!identifier.HasLegacyFallback)
+            return;
+
+        contentStream.Position = initialPosition;
+        await GetContainer().GetBlobClient(identifier.LegacyBlobPath).UploadAsync(contentStream, overwrite: true, cancellationToken: cancellationToken);
+    }
 
     private async Task EnsureContainerExistsAsync(CancellationToken cancellationToken)
     {

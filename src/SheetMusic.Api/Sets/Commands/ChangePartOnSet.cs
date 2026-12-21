@@ -34,8 +34,8 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
                 throw new MusicSetPartAlreadyAddedError(set.Title, replacementPart.Name);
             }
 
-            var currentBlob = new PartRelatedToSet(partOnSet.SetId, partOnSet.MusicPartId, partOnSet.Set?.OrganizationId);
-            var replacementBlob = new PartRelatedToSet(partOnSet.SetId, replacementPart.Id, partOnSet.Set?.OrganizationId);
+            var currentBlob = PartRelatedToSet.For(partOnSet);
+            var replacementBlob = PartRelatedToSet.ForSetOf(partOnSet, replacementPart.Id);
 
             await using var currentContent = await blobClient.GetMusicPartContentStreamAsync(currentBlob);
             await blobClient.AddMusicPartContentAsync(replacementBlob, currentContent, cancellationToken);
@@ -51,6 +51,8 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
                 throw;
             }
 
+            // The replacement was written to both paths (dual-write, #510), so removing the now-unassigned current part
+            // at both paths keeps a rollback to the legacy-only release working.
             await blobClient.DeletePartContentAsync(currentBlob);
         }
     }

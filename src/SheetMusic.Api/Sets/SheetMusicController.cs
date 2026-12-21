@@ -204,7 +204,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
             return BadRequest();
         }
 
-        var pdf = await blobClient.GetMusicPartContentAsync(new PartRelatedToSet(partOnSet.SetId, partOnSet.MusicPartId, partOnSet.Set?.OrganizationId));
+        var pdf = await blobClient.GetMusicPartContentAsync(PartRelatedToSet.For(partOnSet));
 
         return File(pdf, "application/pdf", $"{partOnSet.Part.Name}.pdf");
     }
