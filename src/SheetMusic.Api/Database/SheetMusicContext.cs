@@ -18,6 +18,9 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options) : Id
     public DbSet<Project> Projects { get; set; } = null!;
     public DbSet<ProjectSheetMusicSet> ProjectSheetMusicSets { get; set; } = null!;
     public DbSet<RefreshToken> RefreshTokens { get; set; } = null!;
+    public DbSet<Organization> Organizations { get; set; } = null!;
+    public DbSet<Band> Bands { get; set; } = null!;
+    public DbSet<Membership> Memberships { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -52,5 +55,45 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options) : Id
         modelBuilder.Entity<RefreshToken>()
             .Property(rt => rt.RevokedAt)
             .IsConcurrencyToken();
+
+        modelBuilder.Entity<Organization>(organization =>
+        {
+            organization.Property(o => o.Slug).HasMaxLength(100);
+            organization.HasIndex(o => o.Slug).IsUnique();
+        });
+
+        modelBuilder.Entity<Band>()
+            .HasOne(b => b.Organization)
+            .WithMany(o => o.Bands)
+            .HasForeignKey(b => b.OrganizationId)
+            .OnDelete(DeleteBehavior.Cascade);
+
+        modelBuilder.Entity<Membership>(membership =>
+        {
+            // Matches AspNetRoles.Name so role names can be copied over unchanged.
+            membership.Property(m => m.Role).HasMaxLength(256);
+
+            membership.HasOne(m => m.User)
+                .WithMany()
+                .HasForeignKey(m => m.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            membership.HasOne(m => m.Organization)
+                .WithMany(o => o.Memberships)
+                .HasForeignKey(m => m.OrganizationId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // Restrict avoids a second cascade path (Organization -> Band -> Membership) that SQL Server rejects.
+            membership.HasOne(m => m.Band)
+                .WithMany(b => b.Memberships)
+                .HasForeignKey(m => m.BandId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // HasFilter(null) removes EF's default "[BandId] IS NOT NULL" filter, so SQL Server treats NULL
+            // BandIds as equal and an organization role (BandId = null) cannot be duplicated.
+            membership.HasIndex(m => new { m.UserId, m.OrganizationId, m.BandId, m.Role })
+                .IsUnique()
+                .HasFilter(null);
+        });
     }
 }
