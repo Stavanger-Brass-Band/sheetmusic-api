@@ -68,6 +68,8 @@ Set any of these via `dotnet user-secrets set Parameters:<parameter-name> <value
 
 See [ConfigKeys.cs](src/SheetMusic.Api/Configuration/ConfigKeys.cs) for the full list of configuration keys, including rate limiting overrides.
 
+CORS allowed origins for the `AllowMember` policy come from the `Cors:AllowedOrigins` array; the defaults in [appsettings.json](src/SheetMusic.Api/appsettings.json) cover the test and prod frontends plus local dev ports. To add a domain, extend that array or override per environment (e.g. `Cors__AllowedOrigins__8=https://new.example.com`). Outside Development, an empty list fails startup.
+
 ### API documentation
 
 Once running, browse to **`/scalar`** for the interactive API reference (powered by [Scalar](https://scalar.com/)), or fetch the raw OpenAPI document at `/openapi/{version}.json` (e.g. `/openapi/2.0.json`). Two API versions are currently supported: `1.0` (deprecated) and `2.0`.
