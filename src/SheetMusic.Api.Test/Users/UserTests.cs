@@ -351,9 +351,9 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
             var inactiveUser = new ApplicationUser { Id = inactiveUserId, DisplayName = "Inactive roster musician", UserName = "inactive-roster@example.com", Inactive = true };
             var unassignedUser = new ApplicationUser { Id = unassignedUserId, DisplayName = "Unassigned roster musician", UserName = "unassigned-roster@example.com", Inactive = false };
             var legacyUser = new ApplicationUser { Id = legacyUserId, UserName = "legacy-roster@example.com", Inactive = false };
-            var activeMusician = new Musician { Id = Guid.NewGuid(), ApplicationUserId = activeUserId, ApplicationUser = activeUser };
-            var inactiveMusician = new Musician { Id = Guid.NewGuid(), ApplicationUserId = inactiveUserId, ApplicationUser = inactiveUser };
-            var legacyMusician = new Musician { Id = Guid.NewGuid(), Name = "Legacy roster musician", ApplicationUserId = legacyUserId, ApplicationUser = legacyUser };
+            var activeMusician = new Musician { Id = Guid.NewGuid(), BandId = TenantSeed.SbbBandId, ApplicationUserId = activeUserId, ApplicationUser = activeUser };
+            var inactiveMusician = new Musician { Id = Guid.NewGuid(), BandId = TenantSeed.SbbBandId, ApplicationUserId = inactiveUserId, ApplicationUser = inactiveUser };
+            var legacyMusician = new Musician { Id = Guid.NewGuid(), Name = "Legacy roster musician", BandId = TenantSeed.SbbBandId, ApplicationUserId = legacyUserId, ApplicationUser = legacyUser };
 
             await db.Users.AddRangeAsync(activeUser, legacyUser, inactiveUser, unassignedUser);
             await db.UserRoles.AddAsync(new IdentityUserRole<Guid>
@@ -366,7 +366,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
                 UserId = activeUserId,
                 RoleId = db.Roles.Single(role => role.Name == Roles.Arkivleser).Id
             });
-            await db.Musicians.AddRangeAsync(activeMusician, legacyMusician, inactiveMusician, new Musician { Id = Guid.NewGuid(), ApplicationUserId = unassignedUserId, ApplicationUser = unassignedUser });
+            await db.Musicians.AddRangeAsync(activeMusician, legacyMusician, inactiveMusician, new Musician { Id = Guid.NewGuid(), BandId = TenantSeed.SbbBandId, ApplicationUserId = unassignedUserId, ApplicationUser = unassignedUser });
             await db.Set<MusicianMusicPart>().AddRangeAsync(
                 new MusicianMusicPart { Id = Guid.NewGuid(), Musician = activeMusician, MusicPart = firstPart },
                 new MusicianMusicPart { Id = Guid.NewGuid(), Musician = activeMusician, MusicPart = secondPart },
@@ -1430,7 +1430,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
-            var musician = new Musician { Id = Guid.NewGuid(), ApplicationUserId = id };
+            var musician = new Musician { Id = Guid.NewGuid(), BandId = TenantSeed.SbbBandId, ApplicationUserId = id };
             db.Musicians.Add(musician);
             await db.SaveChangesAsync();
             musicianId = musician.Id;
@@ -1585,7 +1585,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         appUser!.Inactive = false;
         await userManager.UpdateAsync(appUser);
 
-        // Registration makes the user a Musikant in SBB; start from no organization so each test sets its own.
+        // Registration adds a default SBB membership; drop it so each test sets up exactly the organizations it asserts on.
         var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
         db.Memberships.RemoveRange(db.Memberships.Where(m => m.UserId == appUser.Id));
         await db.SaveChangesAsync();

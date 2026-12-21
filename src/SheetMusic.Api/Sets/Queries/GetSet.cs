@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -14,11 +15,15 @@ public class GetSet(string setIdentifier) : IRequest<SheetMusicSet?>
 {
     public string SetIdentifier { get; } = setIdentifier;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<GetSet, SheetMusicSet?>
+    public class Handler(SheetMusicContext db, ITenantContext tenantContext) : IRequestHandler<GetSet, SheetMusicSet?>
     {
         public async Task<SheetMusicSet?> Handle(GetSet request, CancellationToken cancellationToken)
         {
             SheetMusicSet? result = null;
+            // Archive numbers and titles are only unique per organization, so identifier lookups are scoped to the caller's organizations.
+            // Anonymous callers only reach token-protected downloads, where the token is bound to the set id.
+            var restrictToOrganizations = tenantContext.IsAuthenticated;
+            var organizationIds = tenantContext.OrganizationIds.ToArray();
 
             if (Guid.TryParse(request.SetIdentifier, out var guid))
             {
@@ -32,7 +37,7 @@ public class GetSet(string setIdentifier) : IRequest<SheetMusicSet?>
                 result = await db.SheetMusicSets
                     .Include(s => s.Parts).ThenInclude(p => p.Part)
                     .Include(s => s.Categories).ThenInclude(c => c.Category)
-                    .FirstOrDefaultAsync(set => set.ArchiveNumber == archiveNumber, cancellationToken: cancellationToken);
+                    .FirstOrDefaultAsync(set => (!restrictToOrganizations || organizationIds.Contains(set.OrganizationId)) && set.ArchiveNumber == archiveNumber, cancellationToken: cancellationToken);
             }
             else
             {
@@ -40,7 +45,8 @@ public class GetSet(string setIdentifier) : IRequest<SheetMusicSet?>
                 result = await db.SheetMusicSets
                     .Include(s => s.Parts).ThenInclude(p => p.Part)
                     .Include(s => s.Categories).ThenInclude(c => c.Category)
-                    .SingleOrDefaultAsync(set => set.Title.ToLower() == request.SetIdentifier.ToLower(), cancellationToken: cancellationToken);
+                    .OrderBy(set => set.Id)
+                    .FirstOrDefaultAsync(set => (!restrictToOrganizations || organizationIds.Contains(set.OrganizationId)) && set.Title.ToLower() == request.SetIdentifier.ToLower(), cancellationToken: cancellationToken);
             }
 
             return result;

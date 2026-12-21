@@ -26,13 +26,20 @@ public class UpdateCategory(Guid categoryId, CategoryRequest request) : IRequest
 
             var nameLower = request.Request.Name.ToLower();
 
-            if (await db.Categories.AnyAsync(c => c.Id != request.CategoryId && c.Name != null && c.Name.ToLower() == nameLower, cancellationToken))
+            if (await db.Categories.AnyAsync(c => c.Id != request.CategoryId && c.OrganizationId == category.OrganizationId && c.Name != null && c.Name.ToLower() == nameLower, cancellationToken))
                 throw new CategoryAlreadyExistsError(request.Request.Name);
 
             category.Name = request.Request.Name;
             category.Inactive = request.Request.Inactive ?? category.Inactive;
 
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException e) when (e.IsUniqueViolation())
+            {
+                throw new CategoryAlreadyExistsError(request.Request.Name);
+            }
         }
     }
 }

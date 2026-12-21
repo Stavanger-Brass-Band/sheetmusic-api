@@ -291,6 +291,111 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     [Fact]
+    public async Task CreatePart_ShouldReturnConflict_WhenNameExistsInSameOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+
+        var response = await adminClient.PostAsJsonAsync("parts", new { Name = part.Name.ToUpperInvariant(), SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task CreatePart_ShouldBeSuccessful_WhenNameOnlyExistsInAnotherOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var otherOrganizationPart = await SeedPartInOtherOrganizationAsync();
+
+        var response = await adminClient.PostAsJsonAsync("parts", new { otherOrganizationPart.Name, SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task CreatePart_ShouldReturnConflict_WhenNameIsAnotherPartsAlias()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        var alias = $"create-collides-{Guid.NewGuid():N}";
+        await adminClient.PostAsJsonAsync($"parts/{part.Id}/aliases?alias={alias}", new { });
+
+        var response = await adminClient.PostAsJsonAsync("parts", new { Name = alias.ToUpperInvariant(), SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task CreatePart_ShouldReturnBadRequest_WhenNameIsLongerThan200Characters()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+
+        var response = await adminClient.PostAsJsonAsync("parts", new { Name = new string('a', 201), SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task UpdatePart_ShouldReturnConflict_WhenRenamedToExistingNameInSameOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var parts = await new PartDataBuilder(adminClient).WithParts(2).ProvisionAsync();
+
+        var response = await adminClient.PutAsJsonAsync($"parts/{parts[1].Id}", new { parts[0].Name, SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task UpdatePart_ShouldBeSuccessful_WhenRenamedToNameOnlyUsedInAnotherOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        var otherOrganizationPart = await SeedPartInOtherOrganizationAsync();
+
+        var response = await adminClient.PutAsJsonAsync($"parts/{part.Id}", new { otherOrganizationPart.Name, SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task UpdatePart_ShouldReturnConflict_WhenRenamedToAnotherPartsAlias()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var parts = await new PartDataBuilder(adminClient).WithParts(2).ProvisionAsync();
+        var alias = $"rename-collides-{Guid.NewGuid():N}";
+        await adminClient.PostAsJsonAsync($"parts/{parts[0].Id}/aliases?alias={alias}", new { });
+
+        var response = await adminClient.PutAsJsonAsync($"parts/{parts[1].Id}", new { Name = alias, SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task UpdatePart_ShouldBeSuccessful_WhenRenamedToItsOwnAlias()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        var alias = $"own-alias-{Guid.NewGuid():N}";
+        await adminClient.PostAsJsonAsync($"parts/{part.Id}/aliases?alias={alias}", new { });
+
+        var response = await adminClient.PutAsJsonAsync($"parts/{part.Id}", new { Name = alias, SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task UpdatePart_ShouldReturnBadRequest_WhenNameIsLongerThan200Characters()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+
+        var response = await adminClient.PutAsJsonAsync($"parts/{part.Id}", new { Name = new string('a', 201), SortOrder = 1, Indexable = true });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task UpdatePart_ShouldBeForbidden_WhenMusikant()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
@@ -316,10 +421,9 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     public async Task AddAlias_ShouldAddSuccessfully()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
-        var partBuilder = new PartDataBuilder(adminClient);
-        var part = await partBuilder.ProvisionSinglePartAsync();
-
-        var response = await adminClient.PostAsJsonAsync($"parts/{part.Id}/aliases?alias=testing", new { });
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        var alias = $"add-successfully-{Guid.NewGuid():N}";
+        var response = await adminClient.PostAsJsonAsync($"parts/{part.Id}/aliases?alias={alias}", new { });
         response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
@@ -343,6 +447,61 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         var client = factory.CreateClient();
         var response = await client.PostAsJsonAsync($"parts/{part.Id}/aliases?alias=testing", new { });
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task AddAlias_ShouldReturnConflict_WhenAliasIsAnotherPartsName()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var parts = await new PartDataBuilder(adminClient).WithParts(2).ProvisionAsync();
+
+        var response = await adminClient.PostAsJsonAsync($"parts/{parts[1].Id}/aliases?alias={parts[0].Name}", new { });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task AddAlias_ShouldReturnConflict_WhenAliasIsAnotherPartsAlias()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var parts = await new PartDataBuilder(adminClient).WithParts(2).ProvisionAsync();
+        var alias = $"shared-alias-{Guid.NewGuid():N}";
+        await adminClient.PostAsJsonAsync($"parts/{parts[0].Id}/aliases?alias={alias}", new { });
+
+        var response = await adminClient.PostAsJsonAsync($"parts/{parts[1].Id}/aliases?alias={alias}", new { });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task AddAlias_ShouldBeSuccessful_WhenAliasOnlyExistsAsDisabledAliasOfAnotherPart()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var parts = await new PartDataBuilder(adminClient).WithParts(2).ProvisionAsync();
+        var alias = $"disabled-alias-{Guid.NewGuid():N}";
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.MusicPartAliases.Add(new MusicPartAlias { Id = Guid.NewGuid(), Alias = alias, Enabled = false, MusicPartId = parts[0].Id });
+            await db.SaveChangesAsync();
+        }
+
+        var response = await adminClient.PostAsJsonAsync($"parts/{parts[1].Id}/aliases?alias={alias}", new { });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task AddAlias_ShouldBeSuccessful_WhenAliasOnlyExistsInAnotherOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        var alias = $"other-org-alias-{Guid.NewGuid():N}";
+        await SeedPartInOtherOrganizationAsync(alias);
+
+        var response = await adminClient.PostAsJsonAsync($"parts/{part.Id}/aliases?alias={alias}", new { });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
     [Fact]
@@ -426,7 +585,7 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
-            var musician = new Musician { Id = Guid.NewGuid(), Name = $"Musician-{Guid.NewGuid()}" };
+            var musician = new Musician { Id = Guid.NewGuid(), Name = $"Musician-{Guid.NewGuid()}", BandId = TenantSeed.SbbBandId };
             db.Musicians.Add(musician);
             db.Set<MusicianMusicPart>().Add(new MusicianMusicPart { Id = Guid.NewGuid(), MusicianId = musician.Id, MusicPartId = part.Id });
             await db.SaveChangesAsync();
@@ -773,4 +932,17 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     #endregion
+
+    private async Task<MusicPart> SeedPartInOtherOrganizationAsync(string? alias = null)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var part = new MusicPart { Id = Guid.NewGuid(), Name = $"Other organization part {Guid.NewGuid():N}", SortOrder = 1, OrganizationId = Guid.NewGuid() };
+        db.MusicParts.Add(part);
+        if (alias is not null)
+            db.MusicPartAliases.Add(new MusicPartAlias { Id = Guid.NewGuid(), Alias = alias, Enabled = true, MusicPartId = part.Id });
+        await db.SaveChangesAsync();
+
+        return part;
+    }
 }

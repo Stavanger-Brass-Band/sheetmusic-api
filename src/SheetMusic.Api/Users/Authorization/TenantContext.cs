@@ -48,10 +48,10 @@ public interface ITenantContext
     bool HasBandRole(Guid bandId, string role);
 
     /// <summary>
-    /// Resolves the organization of a band in one of the user's organizations. Returns <c>false</c> for bands
-    /// outside the user's organizations (or inactive ones), which the user therefore cannot reach.
+    /// The organization of an active band in one of the user's organizations, or <c>null</c> when the band is
+    /// unknown, inactive or outside the user's organizations.
     /// </summary>
-    bool TryGetBandOrganizationId(Guid bandId, out Guid organizationId);
+    Guid? GetBandOrganizationId(Guid bandId);
 }
 
 /// <summary>Scoped <see cref="ITenantContext"/>, filled by <see cref="AuthResolver"/> during authentication.</summary>
@@ -122,8 +122,8 @@ public sealed class TenantContext : ITenantContext
                 && OrganizationRolesReachingAllBands.Contains(m.Role));
     }
 
-    public bool TryGetBandOrganizationId(Guid bandId, out Guid organizationId) =>
-        bandOrganizationIds.TryGetValue(bandId, out organizationId);
+    public Guid? GetBandOrganizationId(Guid bandId) =>
+        bandOrganizationIds.TryGetValue(bandId, out var organizationId) ? organizationId : null;
 
     private static bool RoleEquals(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 }

@@ -6,6 +6,7 @@ using SheetMusic.Api.Errors;
 using SheetMusic.Api.Parts.Queries;
 using SheetMusic.Api.Sets.Errors;
 using SheetMusic.Api.Sets.Queries;
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -17,7 +18,7 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
     public string CurrentPartIdentifier { get; } = currentPartIdentifier;
     public string ReplacementPartIdentifier { get; } = replacementPartIdentifier;
 
-    public class Handler(SheetMusicContext db, IMediator mediator, IBlobClient blobClient) : IRequestHandler<ChangePartOnSet>
+    public class Handler(SheetMusicContext db, IMediator mediator, IBlobClient blobClient, ILogger<Handler> logger) : IRequestHandler<ChangePartOnSet>
     {
         public async Task Handle(ChangePartOnSet request, CancellationToken cancellationToken)
         {
@@ -53,7 +54,15 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
 
             // The replacement was written to both paths (dual-write, #510), so removing the now-unassigned current part
             // at both paths keeps a rollback to the legacy-only release working.
-            await blobClient.DeletePartContentAsync(currentBlob);
+            // The change is already committed; a leftover old blob is an orphan, not data loss.
+            try
+            {
+                await blobClient.DeletePartContentAsync(currentBlob);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not delete old blob content for part {PartId} on set {SetId} after changing it to part {ReplacementPartId}", currentBlob.PartId, currentBlob.SetId, replacementPart.Id);
+            }
         }
     }
 }

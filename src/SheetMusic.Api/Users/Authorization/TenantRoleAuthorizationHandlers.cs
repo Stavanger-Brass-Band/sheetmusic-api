@@ -44,7 +44,7 @@ public sealed class BandRoleAuthorizationHandler(ITenantContext tenant)
 {
     protected override Task HandleRequirementAsync(AuthorizationHandlerContext context, TenantRoleRequirement requirement, BandResource resource)
     {
-        if (!tenant.TryGetBandOrganizationId(resource.BandId, out var organizationId))
+        if (tenant.GetBandOrganizationId(resource.BandId) is not { } organizationId)
         {
             context.Fail(new NotInTenantFailureReason(this));
             return Task.CompletedTask;
