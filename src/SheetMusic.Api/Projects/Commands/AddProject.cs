@@ -22,7 +22,8 @@ public class AddProject(NewProjectRequest request) : IRequest<Project>
                 Name = command.Request.Name,
                 StartDate = command.Request.StartDate,
                 EndDate = command.Request.EndDate,
-                Comments = command.Request.Comments
+                Comments = command.Request.Comments,
+                BandId = TenantSeed.SbbBandId
             };
 
             await db.Projects.AddAsync(project, cancellationToken);

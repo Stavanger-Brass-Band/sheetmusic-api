@@ -280,7 +280,12 @@ partial class _20261221102117_CopyUserRolesToMemberships
                 b.Property<string>("Name")
                     .HasColumnType("nvarchar(max)");
 
+                b.Property<Guid?>("OrganizationId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.HasKey("Id");
+
+                b.HasIndex("OrganizationId");
 
                 b.ToTable("Categories");
             });
@@ -339,10 +344,15 @@ partial class _20261221102117_CopyUserRolesToMemberships
                     .IsRequired()
                     .HasColumnType("nvarchar(max)");
 
+                b.Property<Guid?>("OrganizationId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<int>("SortOrder")
                     .HasColumnType("int");
 
                 b.HasKey("Id");
+
+                b.HasIndex("OrganizationId");
 
                 b.ToTable("MusicParts");
             });
@@ -379,6 +389,9 @@ partial class _20261221102117_CopyUserRolesToMemberships
                 b.Property<Guid?>("ApplicationUserId")
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<Guid?>("BandId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<string>("Name")
                     .HasColumnType("nvarchar(max)");
 
@@ -387,6 +400,8 @@ partial class _20261221102117_CopyUserRolesToMemberships
                 b.HasIndex("ApplicationUserId")
                     .IsUnique()
                     .HasFilter("[ApplicationUserId] IS NOT NULL");
+
+                b.HasIndex("BandId");
 
                 b.ToTable("Musicians");
             });
@@ -451,6 +466,9 @@ partial class _20261221102117_CopyUserRolesToMemberships
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uniqueidentifier");
 
+                b.Property<Guid?>("BandId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<string>("Comments")
                     .HasColumnType("nvarchar(max)");
 
@@ -465,6 +483,8 @@ partial class _20261221102117_CopyUserRolesToMemberships
                     .HasColumnType("datetime2");
 
                 b.HasKey("Id");
+
+                b.HasIndex("BandId");
 
                 b.ToTable("Projects");
             });
@@ -622,6 +642,9 @@ partial class _20261221102117_CopyUserRolesToMemberships
                 b.Property<string>("MissingParts")
                     .HasColumnType("nvarchar(max)");
 
+                b.Property<Guid?>("OrganizationId")
+                    .HasColumnType("uniqueidentifier");
+
                 b.Property<string>("RecordingUrl")
                     .HasColumnType("nvarchar(max)");
 
@@ -633,6 +656,8 @@ partial class _20261221102117_CopyUserRolesToMemberships
                     .HasColumnType("nvarchar(max)");
 
                 b.HasKey("Id");
+
+                b.HasIndex("OrganizationId");
 
                 b.ToTable("SheetMusicSets");
             });
@@ -699,6 +724,14 @@ partial class _20261221102117_CopyUserRolesToMemberships
                 b.Navigation("Organization");
             });
 
+        modelBuilder.Entity("SheetMusic.Api.Database.Entities.Category", b =>
+            {
+                b.HasOne("SheetMusic.Api.Database.Entities.Organization", null)
+                    .WithMany()
+                    .HasForeignKey("OrganizationId")
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Membership", b =>
             {
                 b.HasOne("SheetMusic.Api.Database.Entities.Band", "Band")
@@ -725,6 +758,14 @@ partial class _20261221102117_CopyUserRolesToMemberships
                 b.Navigation("User");
             });
 
+        modelBuilder.Entity("SheetMusic.Api.Database.Entities.MusicPart", b =>
+            {
+                b.HasOne("SheetMusic.Api.Database.Entities.Organization", null)
+                    .WithMany()
+                    .HasForeignKey("OrganizationId")
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.MusicPartAlias", b =>
             {
                 b.HasOne("SheetMusic.Api.Database.Entities.MusicPart", "MusicPart")
@@ -741,6 +782,11 @@ partial class _20261221102117_CopyUserRolesToMemberships
                 b.HasOne("SheetMusic.Api.Database.Entities.ApplicationUser", "ApplicationUser")
                     .WithOne("Musician")
                     .HasForeignKey("SheetMusic.Api.Database.Entities.Musician", "ApplicationUserId");
+
+                b.HasOne("SheetMusic.Api.Database.Entities.Band", null)
+                    .WithMany()
+                    .HasForeignKey("BandId")
+                    .OnDelete(DeleteBehavior.Restrict);
 
                 b.Navigation("ApplicationUser");
             });
@@ -762,6 +808,14 @@ partial class _20261221102117_CopyUserRolesToMemberships
                 b.Navigation("MusicPart");
 
                 b.Navigation("Musician");
+            });
+
+        modelBuilder.Entity("SheetMusic.Api.Database.Entities.Project", b =>
+            {
+                b.HasOne("SheetMusic.Api.Database.Entities.Band", null)
+                    .WithMany()
+                    .HasForeignKey("BandId")
+                    .OnDelete(DeleteBehavior.Restrict);
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.ProjectSheetMusicSet", b =>
@@ -830,6 +884,14 @@ partial class _20261221102117_CopyUserRolesToMemberships
                 b.Navigation("Part");
 
                 b.Navigation("Set");
+            });
+
+        modelBuilder.Entity("SheetMusic.Api.Database.Entities.SheetMusicSet", b =>
+            {
+                b.HasOne("SheetMusic.Api.Database.Entities.Organization", null)
+                    .WithMany()
+                    .HasForeignKey("OrganizationId")
+                    .OnDelete(DeleteBehavior.Restrict);
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.ApplicationUser", b =>

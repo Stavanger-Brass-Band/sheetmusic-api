@@ -28,7 +28,8 @@ public class AddCategory(string name, bool inactive) : IRequest<Category>
             {
                 Id = Guid.NewGuid(),
                 Name = request.Name,
-                Inactive = request.Inactive
+                Inactive = request.Inactive,
+                OrganizationId = TenantSeed.StavangerBrassBandOrganizationId
             };
 
             db.Categories.Add(category);
