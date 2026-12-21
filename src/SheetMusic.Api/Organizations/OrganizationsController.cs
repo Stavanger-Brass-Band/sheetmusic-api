@@ -2,7 +2,9 @@ using Asp.Versioning;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Net.Http.Headers;
+using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Organizations.Commands;
 using SheetMusic.Api.Organizations.Errors;
@@ -17,7 +19,8 @@ namespace SheetMusic.Api.Organizations;
 /// <summary>
 /// Organization profile (name, short name, logo). Members of an organization can read it; Admins in the organization
 /// can change it. Organizations the caller is not a member of are reported as 404. Creating organizations is
-/// reserved for platform admins, which by itself gives no access to any organization's data.
+/// reserved for platform admins, which by itself gives no access to any organization's data. The by-slug endpoints
+/// are the only anonymous ones: they expose the public profile and logo for the login page (#518).
 /// </summary>
 [ApiVersion("2.0")]
 [Authorize]
@@ -107,6 +110,41 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
             return denied;
 
         var logo = await mediator.Send(new GetOrganizationLogo(organizationId), cancellationToken);
+        return await LogoResultAsync(logo, "private, max-age=31536000, immutable");
+    }
+
+    /// <summary>
+    /// Public profile of an active organization by exact slug, for the login page. Anonymous and rate limited per
+    /// client IP. Returns only name, short name, slug and logo URL.
+    /// </summary>
+    /// <response code="200">The public profile</response>
+    /// <response code="404">No active organization with this slug (unknown and inactive slugs are indistinguishable)</response>
+    /// <response code="429">Too many requests from this client</response>
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.PublicOrganization)]
+    [HttpGet("organizations/by-slug/{slug}")]
+    public async Task<ActionResult<ApiPublicOrganization>> GetPublicOrganization(string slug, CancellationToken cancellationToken) =>
+        new ApiPublicOrganization(await mediator.Send(new GetPublicOrganizationProfile(slug), cancellationToken));
+
+    /// <summary>Logo of an active organization by exact slug. Anonymous and rate limited per client IP.</summary>
+    /// <param name="slug">The organization's slug</param>
+    /// <param name="v">Logo version from <c>logoUrl</c>; when it matches the current logo the response is cacheable indefinitely</param>
+    /// <param name="cancellationToken"></param>
+    /// <response code="200">The logo image</response>
+    /// <response code="304">The cached logo is current</response>
+    /// <response code="404">No active organization with this slug, or it has no logo</response>
+    /// <response code="429">Too many requests from this client</response>
+    [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.PublicOrganization)]
+    [HttpGet("organizations/by-slug/{slug}/logo")]
+    public async Task<IActionResult> GetPublicLogo(string slug, [FromQuery] string? v, CancellationToken cancellationToken)
+    {
+        var logo = await mediator.Send(new GetPublicOrganizationLogo(slug), cancellationToken);
+        return await LogoResultAsync(logo, v == logo.Version ? "public, max-age=31536000, immutable" : "public, no-cache");
+    }
+
+    private async Task<IActionResult> LogoResultAsync(GetOrganizationLogo.Result logo, string cacheControl)
+    {
         var entityTag = new EntityTagHeaderValue($"\"{logo.Version}\"");
         if (Request.GetTypedHeaders().IfNoneMatch?.Any(tag => tag.Compare(entityTag, useStrongComparison: true)) == true)
         {
@@ -115,7 +153,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
         }
 
         Response.GetTypedHeaders().ETag = entityTag;
-        Response.Headers.CacheControl = "private, max-age=31536000, immutable";
+        Response.Headers.CacheControl = cacheControl;
         return File(logo.Content, logo.ContentType);
     }
 

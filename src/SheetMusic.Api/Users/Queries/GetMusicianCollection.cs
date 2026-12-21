@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Users.Authorization;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
@@ -12,10 +13,11 @@ public class GetMusicianCollection : IRequest<IReadOnlyList<GetMusicianCollectio
 {
     public record Result(Musician Musician, IReadOnlyList<string> Roles);
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<GetMusicianCollection, IReadOnlyList<Result>>
+    public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<GetMusicianCollection, IReadOnlyList<Result>>
     {
         public async Task<IReadOnlyList<Result>> Handle(GetMusicianCollection request, CancellationToken cancellationToken)
         {
+            var bandId = bandScope.GetListScope().BandId;
             var musicians = await db.Musicians
                 .AsNoTracking()
                 .Include(musician => musician.ApplicationUser)
@@ -23,7 +25,8 @@ public class GetMusicianCollection : IRequest<IReadOnlyList<GetMusicianCollectio
                     .ThenInclude(musicianPart => musicianPart.MusicPart)
                 .Where(musician => musician.ApplicationUser != null
                     && !musician.ApplicationUser.Inactive
-                    && musician.MusicianMusicParts.Any())
+                    && musician.MusicianMusicParts.Any()
+                    && (bandId == null || musician.BandId == bandId))
                 .ToListAsync(cancellationToken);
 
             var userIds = musicians.Select(musician => musician.ApplicationUser!.Id).ToList();

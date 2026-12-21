@@ -172,7 +172,7 @@ public class UserOrganizationScopeTests(SheetMusicWebAppFactory factory) : IClas
         var admin = await CreateClientAsync((Roles.Admin, OrgA));
         var target = await CreateUserAsync((Roles.Musikant, BandA), (Roles.Noteansvarlig, OrgB));
 
-        (await admin.DeleteAsync($"users/{target.Identifier}/roles/{Roles.Musikant}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await admin.DeleteAsync($"users/{target.Identifier}/roles/{Roles.Musikant}?bandId={TenantSeed.SbbBandId}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         var memberships = await MembershipsAsync(target.Identifier);
         memberships.Should().ContainSingle().Which.OrganizationId.Should().Be(organizationB.Id);
@@ -191,7 +191,7 @@ public class UserOrganizationScopeTests(SheetMusicWebAppFactory factory) : IClas
         var admin = await CreateClientAsync((Roles.Admin, OrgA));
         var target = await CreateUserAsync((Roles.Musikant, BandA));
 
-        (await admin.DeleteAsync($"users/{target.Identifier}/roles/{Roles.Musikant}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await admin.DeleteAsync($"users/{target.Identifier}/roles/{Roles.Musikant}?bandId={TenantSeed.SbbBandId}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
         (await MembershipsAsync(target.Identifier)).Should().BeEmpty();
         (await FindUserAsync(target.Identifier))!.Inactive.Should().BeFalse();

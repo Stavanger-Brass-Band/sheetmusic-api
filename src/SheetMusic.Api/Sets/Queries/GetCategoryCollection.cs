@@ -5,6 +5,7 @@ using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.OData;
 using SheetMusic.Api.OData.Extensions;
 using SheetMusic.Api.OData.MVC;
+using SheetMusic.Api.Users.Authorization;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -16,11 +17,13 @@ public class GetCategoryCollection(ODataQueryParams queryParams) : IRequest<List
 {
     public ODataQueryParams QueryParams { get; } = queryParams;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<GetCategoryCollection, List<Category>>
+    public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<GetCategoryCollection, List<Category>>
     {
         public async Task<List<Category>> Handle(GetCategoryCollection request, CancellationToken cancellationToken)
         {
             var query = db.Categories.AsQueryable();
+            if (bandScope.GetListScope().OrganizationId is { } organizationId)
+                query = query.Where(c => c.OrganizationId == organizationId);
 
             if (request.QueryParams != null && request.QueryParams.HasFilter)
             {
