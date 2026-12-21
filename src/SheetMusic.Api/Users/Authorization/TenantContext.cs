@@ -61,8 +61,11 @@ public sealed class TenantContext : ITenantContext
     public IReadOnlySet<Guid> OrganizationIds { get; private set; } = new HashSet<Guid>();
     public IReadOnlySet<Guid> BandIds { get; private set; } = new HashSet<Guid>();
 
+    private bool initialized;
+
     /// <summary>
-    /// Fills the context for <paramref name="userId"/> with <paramref name="memberships"/>.
+    /// Fills the context for <paramref name="userId"/> with <paramref name="memberships"/>. Only
+    /// <see cref="AuthResolver"/> may call this, once per request.
     /// </summary>
     /// <param name="userId">The authenticated user.</param>
     /// <param name="memberships">The user's memberships.</param>
@@ -70,8 +73,14 @@ public sealed class TenantContext : ITenantContext
     /// Band id → organization id for the bands of the organizations the user is a member of, used to let
     /// organization-wide roles reach the organization's bands.
     /// </param>
-    public void Initialize(Guid userId, IEnumerable<TenantMembership> memberships, IReadOnlyDictionary<Guid, Guid> bandOrganizationIds)
+    /// <exception cref="InvalidOperationException">The context has already been initialized for this request.</exception>
+    internal void Initialize(Guid userId, IEnumerable<TenantMembership> memberships, IReadOnlyDictionary<Guid, Guid> bandOrganizationIds)
     {
+        if (initialized)
+            throw new InvalidOperationException($"{nameof(TenantContext)} has already been initialized for this request.");
+
+        initialized = true;
+
         var membershipList = memberships.ToList();
 
         var bandReachingOrganizationIds = membershipList

@@ -8,6 +8,7 @@ using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
@@ -299,7 +300,7 @@ public class AuthResolverTests : IDisposable
     }
 
     [Fact]
-    public async Task TenantContext_ShouldReachNoTenant_WhenRequestIsAnonymous()
+    public async Task TenantContext_ShouldReachNoTenant_WhenUserIsUnknown()
     {
         await Resolver.ResolveAsync(Guid.NewGuid());
 
@@ -310,6 +311,20 @@ public class AuthResolverTests : IDisposable
         Tenant.BandIds.Should().BeEmpty();
         Tenant.HasOrgRole(Sbb, Roles.Admin).Should().BeFalse();
         Tenant.HasBandRole(TenantSeed.SbbBandId, Roles.Admin).Should().BeFalse();
+    }
+
+    [Fact]
+    public void Initialize_ShouldThrowAndKeepFirstUser_WhenCalledTwice()
+    {
+        var firstUserId = Guid.NewGuid();
+        var context = new TenantContext();
+        context.Initialize(firstUserId, [new TenantMembership(Sbb, null, Roles.Admin)], new Dictionary<Guid, Guid>());
+
+        var initializeAgain = () => context.Initialize(Guid.NewGuid(), [new TenantMembership(OtherOrganizationId, null, Roles.Admin)], new Dictionary<Guid, Guid>());
+
+        initializeAgain.Should().Throw<InvalidOperationException>();
+        context.UserId.Should().Be(firstUserId);
+        context.OrganizationIds.Should().BeEquivalentTo([Sbb]);
     }
 
     private sealed class CapturingLoggerProvider : ILoggerProvider
