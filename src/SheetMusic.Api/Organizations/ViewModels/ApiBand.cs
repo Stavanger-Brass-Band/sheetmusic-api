@@ -17,6 +17,7 @@ public class ApiBand
         ShortName = band.ShortName;
         SortOrder = band.SortOrder;
         Inactive = band.Inactive;
+        AllowSelfRegistration = band.AllowSelfRegistration;
     }
 
     public Guid Id { get; set; }
@@ -30,4 +31,6 @@ public class ApiBand
     public int SortOrder { get; set; }
 
     public bool Inactive { get; set; }
+
+    public bool AllowSelfRegistration { get; set; }
 }

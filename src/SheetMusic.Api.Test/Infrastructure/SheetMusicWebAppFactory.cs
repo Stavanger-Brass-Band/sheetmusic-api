@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
@@ -200,8 +200,8 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
                 Slug = "sbb",
                 Bands =
                 [
-                    new Band { Id = TenantSeed.SbbBandId, Name = "Stavanger Brass Band", ShortName = "SBB" },
-                    new Band { Id = TenantSeed.SbbUngBandId, Name = "SBB Ung", ShortName = "SBB Ung", SortOrder = 1 }
+                    new Band { Id = TenantSeed.SbbBandId, Name = "Stavanger Brass Band", ShortName = "SBB", AllowSelfRegistration = true },
+                    new Band { Id = TenantSeed.SbbUngBandId, Name = "SBB Ung", ShortName = "SBB Ung", SortOrder = 1, AllowSelfRegistration = true }
                 ]
             });
         }
@@ -223,8 +223,8 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
             Slug = "sbb",
             Bands =
             [
-                new Band { Id = TenantSeed.SbbBandId, Name = "SBB", ShortName = "SBB", SortOrder = 1 },
-                new Band { Id = TenantSeed.SbbUngBandId, Name = "SBB Ung", ShortName = "SBB Ung", SortOrder = 2 }
+                new Band { Id = TenantSeed.SbbBandId, Name = "SBB", ShortName = "SBB", SortOrder = 1, AllowSelfRegistration = true },
+                new Band { Id = TenantSeed.SbbUngBandId, Name = "SBB Ung", ShortName = "SBB Ung", SortOrder = 2, AllowSelfRegistration = true }
             ]
         });
     }
