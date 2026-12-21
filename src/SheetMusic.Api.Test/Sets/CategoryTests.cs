@@ -479,7 +479,7 @@ public class CategoryTests(SheetMusicWebAppFactory factory) : IClassFixture<Shee
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
 
-        var category = new Category { Id = Guid.NewGuid(), Name = $"Category-{Guid.NewGuid()}" };
+        var category = new Category { Id = Guid.NewGuid(), Name = $"Category-{Guid.NewGuid()}", OrganizationId = TenantSeed.StavangerBrassBandOrganizationId };
         db.Categories.Add(category);
         await db.SaveChangesAsync();
 

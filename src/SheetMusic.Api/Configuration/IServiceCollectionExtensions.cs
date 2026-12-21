@@ -2,6 +2,7 @@
 using Asp.Versioning.ApiExplorer;
 using Azure.Storage.Blobs;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.DataProtection.Repositories;
 using Microsoft.AspNetCore.DataProtection.KeyManagement;
@@ -196,10 +197,14 @@ public static class IServiceCollectionExtensions
 
         services.AddAuthorization(options =>
         {
-            options.AddPolicy(AuthPolicy.Admin, policy => policy.RequireRole(Roles.Admin));
-            options.AddPolicy(AuthPolicy.ManageMusic, policy => policy.RequireRole(Roles.Admin, Roles.Noteansvarlig));
-            options.AddPolicy(AuthPolicy.ManageProjects, policy => policy.RequireRole(Roles.Admin, Roles.Noteansvarlig, Roles.Prosjektleder));
+            // Tenant-aware: the role must be held in the resource's organization/band (see TenantRoleRequirement).
+            options.AddPolicy(AuthPolicy.Admin, policy => policy.RequireAuthenticatedUser().AddRequirements(TenantRoleRequirement.Admin));
+            options.AddPolicy(AuthPolicy.ManageMusic, policy => policy.RequireAuthenticatedUser().AddRequirements(TenantRoleRequirement.ManageMusic));
+            options.AddPolicy(AuthPolicy.ManageProjects, policy => policy.RequireAuthenticatedUser().AddRequirements(TenantRoleRequirement.ManageProjects));
         });
+        services.AddScoped<IAuthorizationHandler, TenantRoleGateAuthorizationHandler>();
+        services.AddScoped<IAuthorizationHandler, OrganizationRoleAuthorizationHandler>();
+        services.AddScoped<IAuthorizationHandler, BandRoleAuthorizationHandler>();
         services.AddHttpContextAccessor();
         services.AddScoped<AuthResolver>();
         services.AddScoped<TenantContext>();

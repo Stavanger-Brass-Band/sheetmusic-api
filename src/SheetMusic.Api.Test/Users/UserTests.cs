@@ -1584,6 +1584,11 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         var appUser = await userManager.FindByEmailAsync(email);
         appUser!.Inactive = false;
         await userManager.UpdateAsync(appUser);
+
+        // Registration makes the user a Musikant in SBB; start from no organization so each test sets its own.
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.Memberships.RemoveRange(db.Memberships.Where(m => m.UserId == appUser.Id));
+        await db.SaveChangesAsync();
         return email;
     }
 

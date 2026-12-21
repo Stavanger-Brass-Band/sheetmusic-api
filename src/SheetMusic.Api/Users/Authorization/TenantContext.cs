@@ -46,6 +46,12 @@ public interface ITenantContext
     /// Noteansvarlig/Admin satisfies every band role check in that organization).
     /// </summary>
     bool HasBandRole(Guid bandId, string role);
+
+    /// <summary>
+    /// Resolves the organization of a band in one of the user's organizations. Returns <c>false</c> for bands
+    /// outside the user's organizations (or inactive ones), which the user therefore cannot reach.
+    /// </summary>
+    bool TryGetBandOrganizationId(Guid bandId, out Guid organizationId);
 }
 
 /// <summary>Scoped <see cref="ITenantContext"/>, filled by <see cref="AuthResolver"/> during authentication.</summary>
@@ -115,6 +121,9 @@ public sealed class TenantContext : ITenantContext
                 && m.OrganizationId == organizationId
                 && OrganizationRolesReachingAllBands.Contains(m.Role));
     }
+
+    public bool TryGetBandOrganizationId(Guid bandId, out Guid organizationId) =>
+        bandOrganizationIds.TryGetValue(bandId, out organizationId);
 
     private static bool RoleEquals(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
 }

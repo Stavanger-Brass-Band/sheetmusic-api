@@ -21,11 +21,11 @@ namespace SheetMusic.Api.Projects;
 /// Projects group sheet music sets together, e.g. for a concert or event.
 ///
 /// PS! Creating, updating and deleting projects, and assigning/unassigning sets to a project, require
-/// Noteansvarlig, Prosjektleder or Administrator privileges.
+/// Prosjektleder in the project's band, or Noteansvarlig/Administrator in the band's organization.
 /// </summary>
 [Authorize]
 [ApiController]
-public class ProjectsController(IMediator mediator, CatalogAccessService catalogAccess) : ControllerBase
+public class ProjectsController(IMediator mediator, CatalogAccessService catalogAccess, IAuthorizationService authorizationService) : ControllerBase
 {
     /// <summary>
     /// Gets a list of all projects. OData filtering is supported, e.g. $filter=name eq 'Christmas concert'.
@@ -81,17 +81,21 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
 
     /// <summary>
     /// Adds a new project.
-    /// Requires Noteansvarlig, Prosjektleder or Administrator privileges.
+    /// Requires Prosjektleder in the project's band, or Noteansvarlig/Administrator in the band's organization.
     /// </summary>
     /// <param name="request">Details about the new project</param>
     /// <response code="200">Details about the newly created project</response>
     /// <response code="400">If provided input is invalid. Should include a body with ProblemDetails-formatted errors.</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig, Prosjektleder or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
     [HttpPost("projects")]
     public async Task<ActionResult<ApiProject>> CreateNewProject([FromBody] NewProjectRequest request)
     {
+        // Projects are created in the SBB band (see AddProject), so that is the band the user must manage.
+        if (await this.AuthorizeTenantAsync(authorizationService, BandResource.Sbb, TenantRoleRequirement.ManageProjects, "projects") is { } denied)
+            return denied;
+
         var project = await mediator.Send(new AddProject(request));
 
         return new ApiProject(project);
@@ -101,7 +105,7 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// Assigns the given sets to a project. The order of <see cref="SetCollectionRequest.SetIdentifiers"/> determines
     /// the sort order of those sets - sets already assigned to the project are moved to match their position in the
     /// list, so this endpoint also covers reordering the sets currently assigned to a project.
-    /// Requires Noteansvarlig, Prosjektleder or Administrator privileges.
+    /// Requires Prosjektleder in the project's band, or Noteansvarlig/Administrator in the band's organization.
     /// </summary>
     /// <param name="projectIdentifier">A value uniquely identifying the project. Either guid or name</param>
     /// <param name="request">The identifiers (guid, archive number or title) of the sets to assign, in the desired order</param>
@@ -109,12 +113,15 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="400">If provided input is invalid. Should include a body with ProblemDetails-formatted errors.</response>
     /// <response code="404">Project not found</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig, Prosjektleder or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
     [HttpPost("projects/{projectIdentifier}/sets")]
     public async Task<ActionResult<List<ApiSet>>> AssignSetToProject(string projectIdentifier, [FromBody] SetCollectionRequest request)
     {
         var project = await mediator.Send(new GetProject(projectIdentifier));
+
+        if (await AuthorizeManageProjectAsync(project, projectIdentifier) is { } denied)
+            return denied;
 
         var setIds = new List<Guid>();
 
@@ -136,7 +143,7 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
 
     /// <summary>
     /// Removes the given sets from a project.
-    /// Requires Noteansvarlig, Prosjektleder or Administrator privileges.
+    /// Requires Prosjektleder in the project's band, or Noteansvarlig/Administrator in the band's organization.
     /// </summary>
     /// <param name="projectIdentifier">A value uniquely identifying the project. Either guid or name</param>
     /// <param name="request">The identifiers (guid, archive number or title) of the sets to unassign</param>
@@ -144,12 +151,15 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="400">If provided input is invalid. Should include a body with ProblemDetails-formatted errors.</response>
     /// <response code="404">Project not found, or one of the sets is not assigned to the project</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig, Prosjektleder or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
     [HttpDelete("projects/{projectIdentifier}/sets/")]
     public async Task<ActionResult<List<ApiSet>>> UnassignSetFromProject(string projectIdentifier, [FromBody] SetCollectionRequest request)
     {
         var project = await mediator.Send(new GetProject(projectIdentifier));
+
+        if (await AuthorizeManageProjectAsync(project, projectIdentifier) is { } denied)
+            return denied;
 
         foreach (var setId in request.SetIdentifiers)
         {
@@ -172,11 +182,14 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="204">Project was deleted successfully</response>
     /// <response code="404">Project not found</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig, Prosjektleder or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
     [HttpDelete("projects/{projectIdentifier}")]
     public async Task<ActionResult> DeleteProject(string projectIdentifier)
     {
+        if (await AuthorizeManageProjectAsync(await mediator.Send(new GetProject(projectIdentifier)), projectIdentifier) is { } denied)
+            return denied;
+
         await mediator.Send(new DeleteProject(projectIdentifier));
 
         return NoContent();
@@ -184,7 +197,7 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
 
     /// <summary>
     /// Updates the project identified by <paramref name="projectIdentifier"/>. PS! Provide all values, those not provided will be set to null.
-    /// Requires Noteansvarlig, Prosjektleder or Administrator privileges.
+    /// Requires Prosjektleder in the project's band, or Noteansvarlig/Administrator in the band's organization.
     /// </summary>
     /// <param name="projectIdentifier">A value uniquely identifying the project. Either guid or name</param>
     /// <param name="request">Updated details for the project</param>
@@ -192,14 +205,20 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="400">If provided input is invalid. Should include a body with ProblemDetails-formatted errors.</response>
     /// <response code="404">Project not found</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig, Prosjektleder or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
     [HttpPut("projects/{projectIdentifier}")]
     public async Task<ActionResult<ApiProject>> UpdateProject(string projectIdentifier, UpdateProjectRequest request)
     {
+        if (await AuthorizeManageProjectAsync(await mediator.Send(new GetProject(projectIdentifier)), projectIdentifier) is { } denied)
+            return denied;
+
         await mediator.Send(new UpdateProjectMetadata(projectIdentifier, request));
         var project = await mediator.Send(new GetProject(projectIdentifier));
 
         return new ApiProject(project);
     }
+
+    private Task<ActionResult?> AuthorizeManageProjectAsync(Database.Entities.Project project, string projectIdentifier) =>
+        this.AuthorizeTenantAsync(authorizationService, new BandResource(project.BandId), TenantRoleRequirement.ManageProjects, $"projects/{projectIdentifier}");
 }
