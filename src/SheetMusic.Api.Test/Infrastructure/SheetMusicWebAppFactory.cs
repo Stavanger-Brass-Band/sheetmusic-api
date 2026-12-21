@@ -68,6 +68,8 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
         builder.UseSetting("RateLimiting:Token:WindowSeconds", "60");
         builder.UseSetting("RateLimiting:ForgotPassword:PermitLimit", "1000");
         builder.UseSetting("RateLimiting:ForgotPassword:WindowSeconds", "60");
+        builder.UseSetting("RateLimiting:PublicOrganization:PermitLimit", "1000");
+        builder.UseSetting("RateLimiting:PublicOrganization:WindowSeconds", "60");
 
         builder.ConfigureTestServices(services =>
         {

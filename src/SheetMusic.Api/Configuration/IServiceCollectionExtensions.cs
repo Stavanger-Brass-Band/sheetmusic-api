@@ -269,6 +269,8 @@ public static class IServiceCollectionExtensions
         var forgotPasswordWindowSeconds = configuration.GetValue<int?>(ConfigKeys.RateLimitingForgotPasswordWindowSeconds) ?? 60;
         var tokenPermitLimit = configuration.GetValue<int?>(ConfigKeys.RateLimitingTokenPermitLimit) ?? 20;
         var tokenWindowSeconds = configuration.GetValue<int?>(ConfigKeys.RateLimitingTokenWindowSeconds) ?? 60;
+        var publicOrganizationPermitLimit = configuration.GetValue<int?>(ConfigKeys.RateLimitingPublicOrganizationPermitLimit) ?? 60;
+        var publicOrganizationWindowSeconds = configuration.GetValue<int?>(ConfigKeys.RateLimitingPublicOrganizationWindowSeconds) ?? 60;
 
         services.AddRateLimiter(options =>
         {
@@ -291,6 +293,16 @@ public static class IServiceCollectionExtensions
                     {
                         PermitLimit = tokenPermitLimit,
                         Window = TimeSpan.FromSeconds(tokenWindowSeconds),
+                        QueueLimit = 0
+                    }));
+
+            options.AddPolicy(RateLimitPolicies.PublicOrganization, httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: GetClientPartitionKey(httpContext),
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = publicOrganizationPermitLimit,
+                        Window = TimeSpan.FromSeconds(publicOrganizationWindowSeconds),
                         QueueLimit = 0
                     }));
         });

@@ -1,4 +1,5 @@
 using FluentAssertions;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -223,6 +224,99 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
         if (response.IsSuccessStatusCode)
             (await response.Content.ReadAsStringAsync()).Should().NotContain(id.ToString(), url);
     }
+
+    [Fact]
+    public async Task GetPublicOrganization_ShouldReturnOnlyPublicProfile_ForAnonymousCaller()
+    {
+        SetLogoBlobName(organization.Id, $"{organization.Id}/logo/{Guid.NewGuid():N}.png");
+        var client = AnonymousClient();
+
+        var response = await client.GetAsync($"organizations/by-slug/{organization.Slug}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        body.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo("name", "shortName", "slug", "logoUrl");
+        body.GetProperty("name").GetString().Should().Be(organization.Name);
+        body.GetProperty("shortName").GetString().Should().Be(organization.ShortName);
+        body.GetProperty("slug").GetString().Should().Be(organization.Slug);
+        body.GetProperty("logoUrl").GetString().Should().MatchRegex($"^organizations/by-slug/{organization.Slug}/logo\\?v=[0-9a-f]{{32}}$");
+    }
+
+    [Fact]
+    public async Task GetPublicOrganization_ShouldReturnIdenticalNotFound_ForUnknownAndInactiveSlugs()
+    {
+        Query(db =>
+        {
+            db.Organizations.Single(o => o.Id == otherOrganization.Id).Inactive = true;
+            return db.SaveChanges();
+        });
+        var client = AnonymousClient();
+
+        foreach (var suffix in new[] { "", "/logo" })
+        {
+            var unknown = await client.GetAsync($"organizations/by-slug/no-such-{Guid.NewGuid():N}{suffix}");
+            var inactive = await client.GetAsync($"organizations/by-slug/{otherOrganization.Slug}{suffix}");
+
+            unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            inactive.StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await inactive.Content.ReadAsStringAsync()).Should().Be(await unknown.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Fact]
+    public async Task GetPublicLogo_ShouldDownloadLogoAnonymously_FromTheOrganizationsBlobOnly()
+    {
+        var blobName = $"{organization.Id}/logo/{Guid.NewGuid():N}.png";
+        SetLogoBlobName(organization.Id, blobName);
+        factory.BlobMock
+            .Setup(b => b.GetOrganizationLogoAsync(blobName, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => new MemoryStream(Png));
+        var client = AnonymousClient();
+        var logoUrl = (await client.GetFromJsonAsync<JsonElement>($"organizations/by-slug/{organization.Slug}")).GetProperty("logoUrl").GetString();
+
+        var download = await client.GetAsync(logoUrl);
+
+        download.StatusCode.Should().Be(HttpStatusCode.OK);
+        download.Content.Headers.ContentType!.MediaType.Should().Be("image/png");
+        download.Headers.CacheControl!.Public.Should().BeTrue();
+        download.Headers.ETag.Should().NotBeNull();
+        (await download.Content.ReadAsByteArrayAsync()).Should().Equal(Png);
+        factory.BlobMock.Verify(b => b.GetOrganizationLogoAsync(blobName, It.IsAny<CancellationToken>()), Times.Once);
+
+        (await client.GetAsync($"organizations/by-slug/{otherOrganization.Slug}/logo")).StatusCode
+            .Should().Be(HttpStatusCode.NotFound, "an organization without a logo exposes no blob");
+    }
+
+    [Fact]
+    public async Task GetPublicOrganization_ShouldReturn429_WhenRateLimitExceeded()
+    {
+        using var limitedFactory = new SheetMusicWebAppFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("RateLimiting:PublicOrganization:PermitLimit", "2");
+            builder.UseSetting("RateLimiting:PublicOrganization:WindowSeconds", "60");
+        });
+        var client = limitedFactory.CreateClient();
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+
+        await client.GetAsync("organizations/by-slug/rate-limit-test");
+        await client.GetAsync("organizations/by-slug/rate-limit-test/logo");
+        var response = await client.GetAsync("organizations/by-slug/rate-limit-test");
+
+        response.StatusCode.Should().Be((HttpStatusCode)429);
+    }
+
+    private HttpClient AnonymousClient()
+    {
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+        return client;
+    }
+
+    private void SetLogoBlobName(Guid id, string blobName) => Query(db =>
+    {
+        db.Organizations.Single(o => o.Id == id).LogoBlobName = blobName;
+        return db.SaveChanges();
+    });
 
     private static Organization NewOrganization()
     {

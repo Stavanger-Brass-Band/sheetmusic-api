@@ -298,6 +298,40 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         (await musikantClient.GetAsync($"sheetmusic/sets/{orgB.UnplayedSetId}/zip/token")).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    /// <summary>
+    /// Every anonymous endpoint, and why it can't leak another organization's data. A new [AllowAnonymous] action
+    /// fails this test until it is reviewed and listed here.
+    /// </summary>
+    private static readonly string[] IntentionallyAnonymousEndpoints =
+    [
+        // Identity: no tenant data.
+        "UsersController.AuthenticateAsync",
+        "UsersController.RegisterAsync",
+        "UsersController.GetPasswordRequirementsAsync",
+        "UsersController.ForgotPasswordAsync",
+        "UsersController.ResetPasswordAsync",
+        // Download token scoped to the token owner's organizations (see AnonymousDownload test below).
+        "SheetMusicController.GetSinglePartFile",
+        "SheetMusicController.GetPartsForSetAzZip",
+        // Login page profile (#518): name, short name, slug and logo of an active organization by exact slug only.
+        "OrganizationsController.GetPublicOrganization",
+        "OrganizationsController.GetPublicLogo",
+    ];
+
+    [Fact]
+    public void AnonymousEndpoints_ShouldOnlyBeTheIntentionallyAnonymousOnes()
+    {
+        var anonymous = typeof(Program).Assembly.GetTypes()
+            .Where(t => typeof(Microsoft.AspNetCore.Mvc.ControllerBase).IsAssignableFrom(t) && !t.IsAbstract)
+            .SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)
+                .Where(m => m.IsDefined(typeof(Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute), true)
+                    || t.IsDefined(typeof(Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute), true))
+                .Select(m => $"{t.Name}.{m.Name}"))
+            .ToList();
+
+        anonymous.Should().BeEquivalentTo(IntentionallyAnonymousEndpoints);
+    }
+
     [Fact]
     public async Task AnonymousDownload_ShouldBeScopedToTheTokenOwnersOrganizations()
     {
