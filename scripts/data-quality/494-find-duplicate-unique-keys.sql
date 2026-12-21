@@ -12,6 +12,18 @@
  docs/runbooks/494-duplicate-cleanup.md for how to run it and what to do with
  the results.
 
+ Schema compatibility
+ --------------------
+ Production is NOT yet migrated past v0.3.8 (latest migration there:
+ 20260821081759_AddAlwaysDisplayToMusicPart). The script therefore only
+ references columns that exist at that migration, so SQL Server can compile
+ the whole batch. Columns added later are touched only through COL_LENGTH
+ checks plus sp_executesql (Section 0.4):
+   20261221093907_AddOrganizationBandMembership  Organizations/Bands/Memberships tables
+   20261221094308_AddIsScoreToMusicPart          MusicParts.IsScore (not used)
+   20261221100102_AddTenantOwnershipColumns      OrganizationId / BandId (0.4 only)
+ Verified on both the v0.3.8 schema and the fully migrated schema.
+
  Keys checked (target indexes from #495):
    K1  SheetMusicSets (OrganizationId, ArchiveNumber)   ArchiveNumber int NOT NULL
    K2  MusicParts     (OrganizationId, Name)            Name nvarchar(max) NOT NULL
@@ -249,8 +261,10 @@ ORDER BY d.ArchiveNumber, d.Id;
 
 -- 2.2 K2 MusicParts: duplicate Name under the column collation.
 --     name_as_stored is bracketed so case and trailing-space differences are visible.
+--     IsScore (#520) is deliberately not shown: it does not exist before that migration,
+--     and its backfill sets it from Name = 'Partitur', so all rows of a group share it.
 WITH d AS (
-    SELECT m.Id, m.Name, m.IsScore, m.SortOrder,
+    SELECT m.Id, m.Name, m.SortOrder,
            COUNT(*) OVER (PARTITION BY m.Name) AS group_size,
            MIN(m.Name) OVER (PARTITION BY m.Name) AS group_key
     FROM dbo.MusicParts m
@@ -258,7 +272,6 @@ WITH d AS (
 SELECT DENSE_RANK() OVER (ORDER BY d.group_key) AS dup_group,
        d.Id AS music_part_id,
        N'[' + d.Name + N']' AS name_as_stored,
-       d.IsScore,
        d.SortOrder,
        (SELECT COUNT(*) FROM dbo.SheetMusicParts p    WHERE p.MusicPartId = d.Id)  AS part_files,
        (SELECT COUNT(*) FROM dbo.MusicianMusicPart mm WHERE mm.MusicPartId = d.Id) AS musician_links,

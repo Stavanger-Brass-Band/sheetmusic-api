@@ -12,11 +12,31 @@ This runbook finds and resolves data that would make the #495 migration fail.
 
 No business column has a unique index today (except K4's predecessor), so
 duplicates are possible. All existing rows belong to one organization and one
-band (backfilled by #492), so the per-organization keys are effectively global.
+band, so the per-organization keys are effectively global. (On a migrated
+database #492 backfills `OrganizationId`/`BandId` to SBB; production does not
+have these columns yet.)
 
 - Queries: [`scripts/data-quality/494-find-duplicate-unique-keys.sql`](../../scripts/data-quality/494-find-duplicate-unique-keys.sql) (read-only).
 - Referenced from: #495 (migration) and the production runbook #514.
   #495 must not be deployed until step 4 below reports zero for all keys.
+
+### Schema baseline
+
+Production deploys only from GitHub releases. The latest release, v0.3.8, ends
+at migration `20260821081759_AddAlwaysDisplayToMusicPart`. These later
+migrations are **not** applied in production yet:
+
+| Migration | Adds |
+|-----------|------|
+| `20261221093907_AddOrganizationBandMembership` (#519) | `Organizations`, `Bands`, `Memberships` tables |
+| `20261221094308_AddIsScoreToMusicPart` (#520) | `MusicParts.IsScore` |
+| `20261221100102_AddTenantOwnershipColumns` (#523) | `OrganizationId` on `SheetMusicSets`/`MusicParts`/`Categories`, `BandId` on `Musicians`/`Projects` |
+
+The detection script and the cleanup templates below only use columns that
+exist at v0.3.8, so they run on the production schema as it is today and on a
+fully migrated schema. The tenant columns are read only through a
+`COL_LENGTH` check plus `sp_executesql` (Section 0.4). Both schemas were
+verified with seeded duplicates.
 
 > **Never run anything in this document against production without review.**
 > The detection script is read-only. The cleanup templates are written for a
@@ -149,8 +169,10 @@ ROLLBACK TRANSACTION;  -- change to COMMIT only after review
 ### K2 - `MusicParts` with the same `Name`
 
 Under a case-insensitive collation these are the same instrument part. Choose
-the survivor: `IsScore = 1` if any, then most `part_files`, then most
-`musician_links`/`aliases`. Then for each loser:
+the survivor: most `part_files`, then most `musician_links`/`aliases`.
+(`IsScore` is not a tie-breaker: production does not have it yet, and its
+backfill sets it from `Name = 'Partitur'`, so all rows in a group share it.)
+Then for each loser:
 
 1. For each set using the loser (`SELECT SetId FROM dbo.SheetMusicParts WHERE MusicPartId = @loser`):
    `PUT sheetmusic/sets/{setGuid}/parts/{loserGuid}` with
@@ -240,7 +262,9 @@ then delete the other row. Do not paste any K4 detail into GitHub.
 ## 4. Verify and report
 
 1. Re-run the detection script on the copy. Section 1.1 must show
-   `duplicate_groups = 0` for K1-K4 and Section 0.4 `null_owner_rows = 0`.
+   `duplicate_groups = 0` for K1-K4. If the copy already has the #492 tenant
+   columns, Section 0.4 must also show `null_owner_rows = 0`; on the
+   unmigrated production schema 0.4 only prints that the columns are absent.
 2. Post a comment on #494 with Section 0 and Section 1 output only (counts and
    metadata, no names, no ids), plus a short line per key: "N groups resolved
    by renumber/merge/delete".
