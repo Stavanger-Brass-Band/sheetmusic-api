@@ -1,7 +1,8 @@
-﻿using FluentAssertions;
+using FluentAssertions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using PdfSharp.Pdf;
 using SheetMusic.Api.BlobStorage;
@@ -210,6 +211,36 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{testSet.ArchiveNumber}", inputSet);
         var body = response.Content.ReadAsStringAsync();
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task UpdateSet_ShouldReturnUpdatedSet_WhenArchiveNumberIdentifierIsChanged()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var newArchiveNumber = await UnusedArchiveNumberAsync();
+
+        var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{testSet.ArchiveNumber}", new { testSet.Title, ArchiveNumber = newArchiveNumber });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+        apiSet!.Id.Should().Be(testSet.Id);
+        apiSet.ArchiveNumber.Should().Be(newArchiveNumber);
+    }
+
+    [Fact]
+    public async Task UpdateSet_ShouldReturnUpdatedSet_WhenTitleIdentifierIsChanged()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var newTitle = $"Renamed set - {Guid.NewGuid()}";
+
+        var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{Uri.EscapeDataString(testSet.Title!)}", new { Title = newTitle, testSet.ArchiveNumber });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+        apiSet!.Id.Should().Be(testSet.Id);
+        apiSet.Title.Should().Be(newTitle);
     }
 
     [Fact]
@@ -902,7 +933,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
             .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("original PDF content")));
         blobClient.Setup(instance => instance.AddMusicPartContentAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object);
+        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object, NullLogger<ChangePartOnSet.Handler>.Instance);
 
         var action = () => handler.Handle(new ChangePartOnSet(set.Id.ToString(), currentPart.Id.ToString(), replacementPart.Id.ToString()), CancellationToken.None);
 
@@ -916,6 +947,46 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         persistedAssignment.MusicPartId.Should().Be(currentPart.Id);
     }
 
+    [Fact]
+    public async Task ChangePart_ShouldSucceed_WhenOldBlobCleanupFailsAfterSave()
+    {
+        var options = new DbContextOptionsBuilder<SheetMusicContext>()
+            .UseInMemoryDatabase($"ChangePartCleanupFailure-{Guid.NewGuid()}")
+            .Options;
+        var set = new SheetMusicSet(1, "Test set");
+        var currentPart = new MusicPart { Id = Guid.NewGuid(), Name = "Current", Indexable = true };
+        var replacementPart = new MusicPart { Id = Guid.NewGuid(), Name = "Replacement", Indexable = true };
+        var assignment = new SheetMusicPart { Id = Guid.NewGuid(), SetId = set.Id, MusicPartId = currentPart.Id };
+
+        await using var db = new SheetMusicContext(options);
+        await db.AddRangeAsync(set, currentPart, replacementPart, assignment);
+        await db.SaveChangesAsync();
+
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(instance => instance.Send(It.IsAny<GetPartOnSet>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(assignment);
+        mediator.Setup(instance => instance.Send(It.IsAny<SheetMusic.Api.Parts.Queries.GetMusicPart>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(replacementPart);
+        var blobClient = new Mock<IBlobClient>();
+        blobClient.Setup(instance => instance.GetMusicPartContentStreamAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("original PDF content")));
+        blobClient.Setup(instance => instance.AddMusicPartContentAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask);
+        blobClient.Setup(instance => instance.DeletePartContentAsync(
+                It.Is<PartRelatedToSet>(relation => relation.SetId == set.Id && relation.PartId == currentPart.Id)))
+            .ThrowsAsync(new InvalidOperationException("Blob storage is unavailable"));
+        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object, NullLogger<ChangePartOnSet.Handler>.Instance);
+
+        var action = () => handler.Handle(new ChangePartOnSet(set.Id.ToString(), currentPart.Id.ToString(), replacementPart.Id.ToString()), CancellationToken.None);
+
+        await action.Should().NotThrowAsync();
+        blobClient.Verify(instance => instance.DeletePartContentAsync(
+            It.Is<PartRelatedToSet>(relation => relation.PartId == replacementPart.Id)), Times.Never);
+
+        await using var verificationDb = new SheetMusicContext(options);
+        var persistedAssignment = await verificationDb.SheetMusicParts.SingleAsync();
+        persistedAssignment.MusicPartId.Should().Be(replacementPart.Id);
+    }
     [Fact]
     public async Task UploadPartsForSet_ShouldMarkUnknownZipEntryAsMissingPart_AndNotCreatePart()
     {

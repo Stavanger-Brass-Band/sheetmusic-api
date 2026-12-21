@@ -142,7 +142,7 @@ public class AuthResolverTests : IDisposable
         // must never be resolvable as an identity, even if its Id happens to match no ApplicationUser.
         using var scope = serviceProvider.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
-        var musician = new Musician { Id = Guid.NewGuid(), Name = "Unlinked Musician" };
+        var musician = new Musician { Id = Guid.NewGuid(), Name = "Unlinked Musician", BandId = TenantSeed.SbbBandId };
         db.Musicians.Add(musician);
         await db.SaveChangesAsync();
 
