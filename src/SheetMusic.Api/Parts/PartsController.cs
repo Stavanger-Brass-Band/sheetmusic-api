@@ -1,4 +1,4 @@
-﻿using MediatR;
+using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SheetMusic.Api.Errors;
@@ -26,7 +26,7 @@ namespace SheetMusic.Api.Parts;
 [ApiController]
 [Authorize(AuthPolicy.ManageMusic)]
 [Produces("application/json")]
-public class PartsController(IMediator mediator, IAuthorizationService authorizationService) : ControllerBase
+public class PartsController(IMediator mediator, IAuthorizationService authorizationService, ActiveBandScope bandScope) : ControllerBase
 {
     private const string SupportedPartExpand = "aliases";
 
@@ -111,8 +111,8 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     [HttpPost("parts")]
     public async Task<ActionResult<ApiPart>> AddNewPart(PartRequest request)
     {
-        // Parts are created in Stavanger Brass Band (see AddPart).
-        if (await this.AuthorizeTenantAsync(authorizationService, OrganizationResource.StavangerBrassBand, TenantRoleRequirement.ManageMusic, "parts") is { } denied)
+        // Parts are created in the active band's organization or the user's only one (see AddPart).
+        if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(bandScope.GetWriteOrganizationId()), TenantRoleRequirement.ManageMusic, "parts") is { } denied)
             return denied;
 
         var command = new AddPart(request.Name, request.SortOrder, request.Indexable ?? false, request.AlwaysDisplay ?? false, request.IsScore ?? false, request.InstrumentGroup);

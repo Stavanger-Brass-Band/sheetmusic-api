@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Sets.Errors;
+using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Linq;
 using System.Threading;
@@ -15,12 +16,12 @@ public class AddCategory(string name, bool inactive) : IRequest<Category>
     public string Name { get; } = name;
     public bool Inactive { get; } = inactive;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<AddCategory, Category>
+    public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<AddCategory, Category>
     {
         public async Task<Category> Handle(AddCategory request, CancellationToken cancellationToken)
         {
             var nameLower = request.Name.ToLower();
-            var organizationId = TenantSeed.StavangerBrassBandOrganizationId;
+            var organizationId = bandScope.GetWriteOrganizationId();
 
             if (await db.Categories.AnyAsync(c => c.OrganizationId == organizationId && c.Name != null && c.Name.ToLower() == nameLower, cancellationToken))
                 throw new CategoryAlreadyExistsError(request.Name);

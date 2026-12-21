@@ -1,8 +1,9 @@
-﻿using MediatR;
+using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Parts.Errors;
+using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Linq;
 using System.Threading;
@@ -19,11 +20,11 @@ public class AddPart(string name, int sortOrder, bool indexable, bool alwaysDisp
     public bool IsScore { get; } = isScore;
     public InstrumentGroup? InstrumentGroup { get; } = instrumentGroup;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<AddPart, MusicPart>
+    public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<AddPart, MusicPart>
     {
         public async Task<MusicPart> Handle(AddPart request, CancellationToken cancellationToken)
         {
-            var organizationId = TenantSeed.StavangerBrassBandOrganizationId;
+            var organizationId = bandScope.GetWriteOrganizationId();
 
             if (await PartIdentifierConflicts.IsUsedByOtherPartAsync(db, organizationId, Guid.Empty, request.Name, cancellationToken))
                 throw new PartAlreadyExistsError(request.Name);

@@ -1,10 +1,11 @@
-﻿using MediatR;
+using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Sets.Errors;
 using SheetMusic.Api.Sets.RequestModels;
 using SheetMusic.Api.Sets.Services;
+using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -15,12 +16,12 @@ public class AddSet(SetRequest input) : IRequest
 {
     public SetRequest Input { get; } = input;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<AddSet>
+    public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<AddSet>
     {
         public async Task Handle(AddSet request, CancellationToken cancellationToken)
         {
             var input = request.Input;
-            var organizationId = TenantSeed.StavangerBrassBandOrganizationId;
+            var organizationId = bandScope.GetWriteOrganizationId();
 
             var set = new SheetMusicSet(input.ArchiveNumber ?? 0, input.Title)
             {

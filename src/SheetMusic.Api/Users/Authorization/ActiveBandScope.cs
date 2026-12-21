@@ -40,6 +40,26 @@ public class ActiveBandScope(IHttpContextAccessor httpContextAccessor, ITenantCo
         return tenantContext.BandIds.Count == 1 ? ForBand(tenantContext.BandIds.First()) ?? BandListScope.None : BandListScope.None;
     }
 
+    /// <summary>
+    /// The organization new catalog rows (sets, parts, categories) are created in (#503): the active band's
+    /// organization when <c>X-Band-Id</c> is sent, otherwise the user's only organization. A user in several
+    /// organizations must send the header (400); a user in none cannot create catalog rows (404).
+    /// </summary>
+    public Guid GetWriteOrganizationId()
+    {
+        var header = httpContextAccessor.HttpContext?.Request.Headers[HeaderName].FirstOrDefault();
+
+        if (!string.IsNullOrWhiteSpace(header))
+            return GetListScope().OrganizationId!.Value;
+
+        return tenantContext.OrganizationIds.Count switch
+        {
+            1 => tenantContext.OrganizationIds.First(),
+            0 => throw new NotFoundError("organization", "No organization found for the current user"),
+            _ => throw new MissingInputError(HeaderName)
+        };
+    }
+
     private BandListScope? ForBand(Guid bandId) =>
         tenantContext.GetBandOrganizationId(bandId) is { } organizationId ? new BandListScope(bandId, organizationId) : null;
 }

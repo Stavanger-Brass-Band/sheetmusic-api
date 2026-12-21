@@ -42,8 +42,14 @@ public class AssignPartsToUser(Guid userId, IReadOnlyList<Guid> partIds) : IRequ
                 await db.Musicians.AddAsync(musician, cancellationToken);
             }
 
+            var organizationId = await db.Bands
+                .Where(band => band.Id == bandId)
+                .Select(band => band.OrganizationId)
+                .SingleAsync(cancellationToken);
+
+            // A musician only gets parts from its band's organization's catalog (#503).
             var existingPartIds = await db.MusicParts
-                .Where(part => request.PartIds.Contains(part.Id))
+                .Where(part => request.PartIds.Contains(part.Id) && part.OrganizationId == organizationId)
                 .Select(part => part.Id)
                 .ToListAsync(cancellationToken);
 

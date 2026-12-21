@@ -1,5 +1,6 @@
 using FluentAssertions;
 using MediatR;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -13,6 +14,7 @@ using SheetMusic.Api.Sets.Errors;
 using SheetMusic.Api.Sets.RequestModels;
 using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.TestCollections;
+using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Linq;
 using System.Threading;
@@ -145,7 +147,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
         await SaveAsync(new SheetMusicSet(50, "Other organization") { OrganizationId = otherOrganizationId }, new SheetMusicSet(1, "First") { OrganizationId = SbbOrganizationId });
         await using var racingDb = CreateContextThatRacesWith(new SheetMusicSet(2, "Concurrent") { OrganizationId = SbbOrganizationId });
 
-        await new AddSet.Handler(racingDb).Handle(new AddSet(new SetRequest { Title = "Allocated" }), default);
+        await new AddSet.Handler(racingDb, SbbBandScope()).Handle(new AddSet(new SetRequest { Title = "Allocated" }), default);
 
         (await db.SheetMusicSets.IgnoreQueryFilters().Where(s => s.OrganizationId == SbbOrganizationId).OrderBy(s => s.ArchiveNumber).Select(s => s.ArchiveNumber).ToListAsync())
             .Should().Equal(1, 2, 3);
@@ -157,7 +159,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
     {
         await using var racingDb = CreateContextThatRacesWith(new SheetMusicSet(7, "Concurrent") { OrganizationId = SbbOrganizationId });
 
-        var act = () => new AddSet.Handler(racingDb).Handle(new AddSet(new SetRequest { Title = "Explicit", ArchiveNumber = 7 }), default);
+        var act = () => new AddSet.Handler(racingDb, SbbBandScope()).Handle(new AddSet(new SetRequest { Title = "Explicit", ArchiveNumber = 7 }), default);
 
         await act.Should().ThrowAsync<ArchiveNumberOccupiedError>();
     }
@@ -179,7 +181,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
     {
         await using var racingDb = CreateContextThatRacesWith(NewPart("Baryton", SbbOrganizationId));
 
-        var act = () => new AddPart.Handler(racingDb).Handle(new AddPart("Baryton", 1, true, false, false, null), default);
+        var act = () => new AddPart.Handler(racingDb, SbbBandScope()).Handle(new AddPart("Baryton", 1, true, false, false, null), default);
 
         await act.Should().ThrowAsync<PartAlreadyExistsError>();
     }
@@ -201,7 +203,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
     {
         await using var racingDb = CreateContextThatRacesWith(NewCategory("Hymne", SbbOrganizationId));
 
-        var act = () => new AddCategory.Handler(racingDb).Handle(new AddCategory("Hymne", false), default);
+        var act = () => new AddCategory.Handler(racingDb, SbbBandScope()).Handle(new AddCategory("Hymne", false), default);
 
         await act.Should().ThrowAsync<CategoryAlreadyExistsError>();
     }
@@ -217,6 +219,8 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
 
         await act.Should().ThrowAsync<CategoryAlreadyExistsError>();
     }
+
+    private static ActiveBandScope SbbBandScope() => new(new HttpContextAccessor { HttpContext = new DefaultHttpContext() }, TestTenant.For(SbbOrganizationId));
 
     /// <summary>
     /// A context whose first save is preceded by <paramref name="concurrentEntity"/> being committed through another
