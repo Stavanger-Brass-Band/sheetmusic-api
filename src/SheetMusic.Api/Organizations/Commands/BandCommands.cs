@@ -27,7 +27,8 @@ public record AddBand(Guid OrganizationId, BandRequest Request) : IRequest<Band>
                 Name = name,
                 ShortName = command.Request.ShortName.Trim(),
                 SortOrder = command.Request.SortOrder,
-                Inactive = command.Request.Inactive
+                Inactive = command.Request.Inactive,
+                AllowSelfRegistration = command.Request.AllowSelfRegistration
             };
 
             db.Bands.Add(band);
@@ -55,6 +56,7 @@ public record UpdateBand(Guid OrganizationId, Guid BandId, BandRequest Request) 
             band.ShortName = command.Request.ShortName.Trim();
             band.SortOrder = command.Request.SortOrder;
             band.Inactive = command.Request.Inactive;
+            band.AllowSelfRegistration = command.Request.AllowSelfRegistration;
 
             await db.SaveChangesAsync(cancellationToken);
 

@@ -1,6 +1,8 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
+using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
+using SheetMusic.Api.Versioning;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Sets.Commands;
@@ -24,6 +26,9 @@ namespace SheetMusic.Api.Sets;
 [Authorize]
 [ApiController]
 [Produces("application/json")]
+[ApiVersion("1.0", Deprecated = true)]
+[ApiVersion("2.0")]
+[IncludeOwnerIdsInV2]
 public class CategoriesController(IMediator mediator, IAuthorizationService authorizationService, ActiveBandScope bandScope) : ControllerBase
 {
     /// <summary>

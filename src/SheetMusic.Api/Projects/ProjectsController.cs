@@ -1,6 +1,8 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
+using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
+using SheetMusic.Api.Versioning;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Projects.Commands;
@@ -26,6 +28,9 @@ namespace SheetMusic.Api.Projects;
 /// </summary>
 [Authorize]
 [ApiController]
+[ApiVersion("1.0", Deprecated = true)]
+[ApiVersion("2.0")]
+[IncludeOwnerIdsInV2]
 public class ProjectsController(IMediator mediator, CatalogAccessService catalogAccess, IAuthorizationService authorizationService, ActiveBandScope bandScope) : ControllerBase
 {
     /// <summary>

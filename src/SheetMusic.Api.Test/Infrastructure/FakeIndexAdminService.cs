@@ -8,6 +8,7 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -63,14 +64,14 @@ public class FakeIndexAdminService : IIndexAdminService
         var mock = new Mock<SearchClient>();
 
         mock.Setup(c => c.SearchAsync<T>(It.IsAny<string>(), It.IsAny<SearchOptions>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string searchText, SearchOptions _, CancellationToken _) => BuildSearchResponse<T>(searchText));
+            .ReturnsAsync((string searchText, SearchOptions options, CancellationToken _) => BuildSearchResponse<T>(searchText, options?.Filter));
 
         return mock.Object;
     }
 
-    private Response<SearchResults<T>> BuildSearchResponse<T>(string searchText)
+    private Response<SearchResults<T>> BuildSearchResponse<T>(string searchText, string? filter)
     {
-        var matches = FindMatches<T>(searchText);
+        var matches = FindMatches<T>(searchText, filter);
 
         var searchResults = matches.Select(match => SearchModelFactory.SearchResult(match, score: 1.0, highlights: null));
         var page = SearchModelFactory.SearchResults(searchResults, (long?)matches.Count, facets: null, coverage: null, rawResponse: null!);
@@ -82,11 +83,21 @@ public class FakeIndexAdminService : IIndexAdminService
     /// Mimics the fuzzy "AND" query built by <c>SearchForPart.Handler</c>: fragments are joined with
     /// " AND " and a trailing "~" is appended to request a fuzzy match. Only <see cref="PartIndex"/> is
     /// supported today, matching against PartName and Aliases (both SearchableField in the real index).
+    /// The only filter supported is the <c>search.in(organizationId, '...', ',')</c> built by <c>PartSearchFilter</c>;
+    /// a missing or any other filter throws so a test can't silently bypass tenant filtering.
     /// </summary>
-    private List<T> FindMatches<T>(string searchText)
+    private List<T> FindMatches<T>(string searchText, string? filter)
     {
         if (typeof(T) != typeof(PartIndex))
             return new List<T>();
+
+        if (string.IsNullOrEmpty(filter))
+            throw new InvalidOperationException("Part search without an organization filter would return every tenant's parts.");
+
+        var match = Regex.Match(filter, @"^search\.in\(organizationId, '([^']*)', ','\)$");
+        if (!match.Success)
+            throw new NotSupportedException($"Unsupported filter: {filter}");
+        var organizationIds = match.Groups[1].Value.Split(',').ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var terms = searchText
             .TrimEnd('~')
@@ -95,8 +106,9 @@ public class FakeIndexAdminService : IIndexAdminService
         if (terms.Length == 0)
             return new List<T>();
 
-        var matches = PartIndexItems.Where(part => terms.All(term =>
-            Contains(part.PartName, term) || part.Aliases.Any(alias => Contains(alias, term))));
+        var matches = PartIndexItems.Where(part =>
+            organizationIds.Contains(part.OrganizationId) &&
+            terms.All(term => Contains(part.PartName, term) || part.Aliases.Any(alias => Contains(alias, term))));
 
         return matches.Cast<T>().ToList();
     }

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Parts;
 using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.Authentication;
 using SheetMusic.Api.Users.Authorization;
@@ -92,6 +93,12 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         "categories/{category}",
         "projects/{project}",
         "projects/{project}/sets",
+        "sheetmusic/sets/{set}?api-version=2.0",
+        "parts/{part}?api-version=2.0",
+        "parts/{partName}?api-version=2.0",
+        "categories/{category}?api-version=2.0",
+        "projects/{project}?api-version=2.0",
+        "projects/{project}/sets?api-version=2.0",
     };
 
     [Theory]
@@ -114,6 +121,10 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
     [InlineData("parts")]
     [InlineData("categories")]
     [InlineData("projects")]
+    [InlineData("sheetmusic/sets?api-version=2.0")]
+    [InlineData("parts?api-version=2.0")]
+    [InlineData("categories?api-version=2.0")]
+    [InlineData("projects?api-version=2.0")]
     [InlineData("musicians?api-version=2.0")]
     public async Task Lists_ShouldOnlyContainOwnOrganizationsRows(string route)
     {
@@ -124,6 +135,23 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         orgB.AssertNotListed(orgAList);
         orgB.AssertListed(orgBList, route);
         orgA.AssertNotListed(orgBList);
+    }
+
+    [Theory]
+    [InlineData("parts/{part}", "organizationId")]
+    [InlineData("categories/{category}", "organizationId")]
+    [InlineData("sheetmusic/sets/{set}", "organizationId")]
+    [InlineData("projects/{project}", "bandId")]
+    public async Task V2Responses_ShouldCarryOwnerIds_WhileV1ResponsesAreUnchanged(string route, string ownerProperty)
+    {
+        var client = factory.CreateClientWithTestToken(orgBAdmin);
+        var expectedOwner = ownerProperty == "bandId" ? orgB.BandId : orgB.OrganizationId;
+
+        var v2 = await client.GetFromJsonAsync<System.Text.Json.JsonElement>(orgB.Route(route) + "?api-version=2.0");
+        v2.GetProperty(ownerProperty).GetGuid().Should().Be(expectedOwner);
+
+        var v1 = await client.GetFromJsonAsync<System.Text.Json.JsonElement>(orgB.Route(route));
+        v1.TryGetProperty(ownerProperty, out _).Should().BeFalse("v1 contracts must stay unchanged");
     }
 
     [Fact]
@@ -371,14 +399,6 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
             .StatusCode.Should().Be(HttpStatusCode.BadRequest, "the user reaches bands in several organizations");
     }
 
-    [Fact]
-    public async Task BuildPartIndex_ShouldBeAllowed_ForAdminOfAnotherOrganization()
-    {
-        var response = await factory.CreateClientWithTestToken(orgBAdmin).PostAsync("parts/index", null);
-
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
-    }
-
     /// <summary>An organization admin in both org A and org B, so only the commands' own checks keep them apart.</summary>
     private async Task<TestUser> CreateAdminInBothOrganizationsAsync()
     {
@@ -537,6 +557,62 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
             .StatusCode.Should().Be(HttpStatusCode.NotFound, "without a token there is no tenant, so nothing is visible");
     }
 
+    [Fact]
+    public async Task PartSearch_ShouldOnlyReturnOwnOrganizationsParts()
+    {
+        var orgAClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var orgBClient = factory.CreateClientWithTestToken(orgBAdmin);
+
+        (await orgAClient.PostAsync("parts/index", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        // Every indexed part carries its organization, including other organizations' parts (rebuild reads all).
+        var indexed = factory.FakeIndexAdmin.PartIndexItems.ToList();
+        indexed.Should().Contain(p => p.Id == orgA.PartId.ToString() && p.OrganizationId == orgA.OrganizationId.ToString());
+        indexed.Should().Contain(p => p.Id == orgB.PartId.ToString() && p.OrganizationId == orgB.OrganizationId.ToString());
+        indexed.Should().OnlyContain(p => !string.IsNullOrEmpty(p.OrganizationId));
+
+        // Both organizations' parts match the shared prefix; each caller only gets its own.
+        var orgBResult = await GetStringAsync(orgBClient, $"parts/index?searchTerm={Uri.EscapeDataString("Isolation part")}");
+        orgBResult.Should().Contain(orgB.PartId.ToString());
+        orgA.AssertNotListed(orgBResult);
+
+        var orgAResult = await GetStringAsync(orgAClient, $"parts/index?searchTerm={Uri.EscapeDataString(orgA.AliasName)}");
+        orgAResult.Should().Contain(orgA.PartId.ToString());
+        orgB.AssertNotListed(orgAResult);
+
+        // Searching for another organization's exact alias finds nothing.
+        (await orgAClient.GetAsync($"parts/index?searchTerm={Uri.EscapeDataString(orgB.AliasName)}"))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.GetAsync($"parts/index?searchTerm={Uri.EscapeDataString(orgA.AliasName)}"))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public void PartSearchFilter_ShouldRestrictToTheGivenOrganizations_AndFailClosedWithoutAny()
+    {
+        var a = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var b = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+        PartSearchFilter.ForOrganizations([b, a, a]).Should()
+            .Be("search.in(organizationId, '11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222', ',')");
+        PartSearchFilter.ForOrganizations([]).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task PartSearch_ForCallerWithoutOrganizations_ShouldNotQueryTheIndex()
+    {
+        var indexAdmin = new Moq.Mock<SheetMusic.Api.Search.IIndexAdminService>(Moq.MockBehavior.Strict);
+        var tenantContext = new Moq.Mock<ITenantContext>();
+        tenantContext.Setup(t => t.OrganizationIds).Returns(new System.Collections.Generic.HashSet<Guid>());
+        var handler = new SheetMusic.Api.Parts.Queries.SearchForPart.Handler(indexAdmin.Object, null!, tenantContext.Object,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SheetMusic.Api.Parts.Queries.SearchForPart.Handler>.Instance);
+
+        var result = await handler.Handle(new SheetMusic.Api.Parts.Queries.SearchForPart("Cornet"), default);
+
+        result.Should().BeNull();
+        indexAdmin.Verify(i => i.GetQueryClient<PartIndex>(), Moq.Times.Never);
+    }
+
     // X-Band-Id narrows list endpoints (#502); it is not the security boundary.
 
     public static TheoryData<string> ListRoutes => new()
@@ -632,6 +708,75 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
             request.Headers.Add(ActiveBandScope.HeaderName, header);
             (await client.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.OK, header);
         }
+    }
+
+    // Musician membership is per band (#509).
+
+    [Fact]
+    public async Task AssignParts_ShouldKeepDifferentPartsPerBand_AndListOnlyTheHeaderBandsMusicians()
+    {
+        var client = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var player = new TestUser
+        {
+            Identifier = Guid.NewGuid(),
+            Name = "Two Band Player",
+            Email = $"two-bands-{Guid.NewGuid():N}@user.com",
+            Password = "IntgTest123!"
+        };
+        await CreateUserAsync(player,
+            new Membership { OrganizationId = orgA.OrganizationId, BandId = TenantSeed.SbbBandId, Role = Roles.Musikant },
+            new Membership { OrganizationId = orgA.OrganizationId, BandId = TenantSeed.SbbUngBandId, Role = Roles.Musikant });
+        var ungPartId = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.MusicParts.Add(new MusicPart { Id = ungPartId, Name = $"Ung part {Guid.NewGuid():N}", OrganizationId = orgA.OrganizationId });
+            await db.SaveChangesAsync();
+        }
+
+        (await client.PutAsJsonAsync($"users/{player.Identifier}/parts?api-version=2.0&bandId={TenantSeed.SbbBandId}", new { PartIds = new[] { orgA.PartId } }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        var headerRequest = new HttpRequestMessage(HttpMethod.Put, $"users/{player.Identifier}/parts?api-version=2.0") { Content = JsonContent.Create(new { PartIds = new[] { ungPartId } }) };
+        headerRequest.Headers.Add(ActiveBandScope.HeaderName, TenantSeed.SbbUngBandId.ToString());
+        (await client.SendAsync(headerRequest)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            var musicians = await db.Musicians.IgnoreQueryFilters().Include(m => m.MusicianMusicParts)
+                .Where(m => m.ApplicationUserId == player.Identifier).ToListAsync();
+            musicians.Should().HaveCount(2);
+            musicians.Single(m => m.BandId == TenantSeed.SbbBandId).MusicianMusicParts.Select(p => p.MusicPartId).Should().Equal(orgA.PartId);
+            musicians.Single(m => m.BandId == TenantSeed.SbbUngBandId).MusicianMusicParts.Select(p => p.MusicPartId).Should().Equal(ungPartId);
+        }
+
+        var sbbList = await GetStringAsync(client, "musicians?api-version=2.0", TenantSeed.SbbBandId);
+        sbbList.Should().Contain(orgA.PartId.ToString()).And.NotContain(ungPartId.ToString());
+        var ungList = await GetStringAsync(client, "musicians?api-version=2.0", TenantSeed.SbbUngBandId);
+        ungList.Should().Contain(ungPartId.ToString()).And.NotContain(orgA.PartId.ToString());
+    }
+
+    [Fact]
+    public async Task AssignParts_ShouldBeNotFound_ForOtherOrganizationsBandOrPart_AndChangeNothing()
+    {
+        var orgBClient = factory.CreateClientWithTestToken(orgBAdmin);
+        var target = $"users/{orgBAdmin.Identifier}/parts?api-version=2.0";
+
+        (await orgBClient.PutAsJsonAsync($"{target}&bandId={orgA.BandId}", new { PartIds = new[] { orgB.PartId } }))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.PutAsJsonAsync($"{target}&bandId={orgB.BandId}", new { PartIds = new[] { orgA.PartId } }))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // A part from another organization the caller administers is still not in this band's catalog.
+        var bothClient = factory.CreateClientWithTestToken(await CreateAdminOfBothOrganizationsAsync());
+        (await bothClient.PutAsJsonAsync($"{target}&bandId={orgB.BandId}", new { PartIds = new[] { orgA.PartId } }))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await db.Musicians.IgnoreQueryFilters().AnyAsync(m => m.ApplicationUserId == orgBAdmin.Identifier && m.BandId == orgA.BandId)).Should().BeFalse();
+        (await db.Set<MusicianMusicPart>().IgnoreQueryFilters().Where(p => p.Musician.ApplicationUserId == orgBAdmin.Identifier).Select(p => p.MusicPartId).ToListAsync())
+            .Should().Equal(orgB.PartId);
     }
 
     private async Task<TestUser> CreateAdminOfBothOrganizationsAsync()

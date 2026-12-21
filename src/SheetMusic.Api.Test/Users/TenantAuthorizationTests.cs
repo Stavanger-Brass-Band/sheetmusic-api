@@ -301,6 +301,62 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
         (await admin.PutAsJsonAsync($"users/{target.Identifier}/roles", new { RoleName = Roles.Admin, OrganizationId = Guid.NewGuid() })).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    // --- Add an existing account to the caller's organization (#562) ---
+
+    [Fact]
+    public async Task AddMember_ShouldAddExistingAccountFromOtherOrganization_WithoutTouchingItsOtherMemberships()
+    {
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+        var target = await CreateUserAsync((Roles.Admin, Other));
+
+        var response = await admin.PostAsJsonAsync("users/memberships", new { target.Email, BandId = TenantSeed.SbbBandId });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await response.Content.ReadAsStringAsync()).Should().BeEmpty("nothing about the account or its other memberships is returned");
+        var memberships = MembershipsOf(target.Identifier);
+        memberships.Should().HaveCount(2);
+        memberships.Should().ContainSingle(m => m.BandId == TenantSeed.SbbBandId && m.Role == Roles.Musikant && m.OrganizationId == SbbOrganizationId);
+        memberships.Should().ContainSingle(m => m.OrganizationId == otherOrganization.Id && m.Role == Roles.Admin);
+    }
+
+    [Fact]
+    public async Task AddMember_ShouldBeIdempotent_WhenAlreadyMemberOfTheBand()
+    {
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+        var target = await CreateUserAsync((Roles.Musikant, Sbb));
+
+        var response = await admin.PostAsJsonAsync("users/memberships", new { Email = target.Email.ToUpperInvariant(), BandId = TenantSeed.SbbBandId });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        MembershipsOf(target.Identifier).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task AddMember_ShouldReturn404_WhenNoAccountHasTheEmail()
+    {
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+
+        var response = await admin.PostAsJsonAsync("users/memberships", new { Email = $"unknown-{Guid.NewGuid():N}@user.com", BandId = TenantSeed.SbbBandId });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData(Roles.Noteansvarlig, Org, HttpStatusCode.Forbidden)]
+    [InlineData(Roles.Prosjektleder, Sbb, HttpStatusCode.Forbidden)]
+    [InlineData(Roles.Musikant, Sbb, HttpStatusCode.Forbidden)]
+    [InlineData(Roles.Admin, Other, HttpStatusCode.NotFound)]
+    public async Task AddMember_ShouldBeDenied_WhenCallerIsNotAdminInTheBandsOrganization(string callerRole, string callerScope, HttpStatusCode expected)
+    {
+        var caller = await CreateV2ClientAsync((callerRole, callerScope));
+        var target = await CreateUserAsync((Roles.Musikant, OtherBand));
+
+        // The band check runs before the e-mail lookup, so known and unknown e-mails get the same answer.
+        (await caller.PostAsJsonAsync("users/memberships", new { target.Email, BandId = TenantSeed.SbbBandId })).StatusCode.Should().Be(expected);
+        (await caller.PostAsJsonAsync("users/memberships", new { Email = $"unknown-{Guid.NewGuid():N}@user.com", BandId = TenantSeed.SbbBandId })).StatusCode.Should().Be(expected);
+        MembershipsOf(target.Identifier).Should().ContainSingle();
+    }
+
     private async Task<HttpClient> CreateV2ClientAsync(params (string Role, string Scope)[] memberships)
     {
         var client = await CreateClientAsync(memberships);

@@ -65,7 +65,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// </summary>
     /// <param name="request">Details about the new user, including the band they join</param>
     /// <response code="201">Details about the newly created user</response>
-    /// <response code="400">If provided input is invalid: the band is missing, unknown or inactive, or the e-mail is
+    /// <response code="400">If provided input is invalid: the band is missing, unknown, inactive or not open for self-registration, or the e-mail is
     /// already registered (in any organization). A password that does not meet the requirements
     /// returned by <c>GET users/password-requirements</c> produces a <see cref="PasswordRequirementsNotMetError"/></response>
     [AllowAnonymous]
@@ -74,7 +74,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     {
         var bandId = request.BandId!.Value;
         var organizationId = await db.Bands
-            .Where(band => band.Id == bandId && !band.Inactive && !band.Organization.Inactive)
+            .Where(band => band.Id == bandId && !band.Inactive && band.AllowSelfRegistration && !band.Organization.Inactive)
             .Select(band => (Guid?)band.OrganizationId)
             .SingleOrDefaultAsync() ?? throw new BandNotAvailableError(bandId);
 
@@ -281,28 +281,45 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Replaces the parts assigned to a user's musician record. Admin only.
+    /// Replaces the parts assigned to a user's musician record in a band, creating the record if missing. Admin in the
+    /// band's organization only. Parts must belong to the band's organization catalog.
     /// </summary>
     /// <param name="id">The guid of the user to assign parts to</param>
     /// <param name="request">The identifiers of the parts to assign</param>
+    /// <param name="bandId">The band; falls back to the active band (<c>X-Band-Id</c> header, or the caller's only band)</param>
     /// <response code="200">Parts were assigned successfully</response>
     /// <response code="400">The supplied part identifiers are invalid, or X-Band-Id is required to pick the band</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
-    /// <response code="404">User or one or more parts were not found</response>
+    /// <response code="404">The band, user or one or more parts were not found in the band's organization</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPut("users/{id}/parts")]
-    public async Task<IActionResult> AssignPartsAsync(Guid id, [FromBody] AssignPartsToUserRequest request)
+    public async Task<IActionResult> AssignPartsAsync(Guid id, [FromBody] AssignPartsToUserRequest request, [FromQuery] Guid? bandId)
     {
-        // The musician lives in the active band (X-Band-Id, or the caller's only band): the caller must be Admin in that
-        // band's organization and the user must be administrable by the caller.
-        var band = await bandScope.GetWriteBandAsync(HttpContext.RequestAborted);
-        if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(band.OrganizationId!.Value), TenantRoleRequirement.Admin, $"bands/{band.BandId}") is { } denied)
-            return denied;
+        // The musician lives in the requested band (bandId query), else the active band (X-Band-Id, or the caller's
+        // only band): the caller must be Admin in that band's organization and the user must be administrable by the caller.
+        Guid targetBandId;
+        Guid organizationId;
+        if (bandId is { } queryBand)
+        {
+            targetBandId = queryBand;
+            var (resolvedOrganizationId, denied) = await AuthorizeRoleScopeAsync(queryBand, null);
+            if (denied is not null)
+                return denied;
+            organizationId = resolvedOrganizationId;
+        }
+        else
+        {
+            var band = await bandScope.GetWriteBandAsync(HttpContext.RequestAborted);
+            targetBandId = band.BandId!.Value;
+            organizationId = band.OrganizationId!.Value;
+            if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(organizationId), TenantRoleRequirement.Admin, $"bands/{targetBandId}") is { } denied)
+                return denied;
+        }
         if (await AuthorizeTargetUserAsync(id, UserAccessLevel.Administer) is { } targetDenied)
             return targetDenied;
 
-        await mediator.Send(new AssignPartsToUser(id, band.BandId!.Value, request.PartIds));
+        await mediator.Send(new AssignPartsToUser(id, targetBandId, organizationId, request.PartIds));
         return Ok();
     }
 
@@ -399,6 +416,30 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
+    /// Add an existing account, by e-mail, as <c>Musikant</c> in a band of the caller's organization (#562), e.g. a
+    /// member of another organization. Admin in the band's organization only. Idempotent: an existing membership
+    /// returns 204 as well. Only the new membership is written; the response carries no data about the account or its
+    /// other memberships.
+    /// </summary>
+    /// <param name="request">The account's e-mail and the band it joins</param>
+    /// <response code="204">The account is a member of the band</response>
+    /// <response code="400">The e-mail or band is missing or invalid</response>
+    /// <response code="401">Authorization header (bearer token) is invalid</response>
+    /// <response code="403">Forbidden. User is not Admin in the band's organization</response>
+    /// <response code="404">The band is not in the caller's organizations, or no account has that e-mail</response>
+    [Authorize(AuthPolicy.Admin)]
+    [HttpPost("users/memberships")]
+    public async Task<IActionResult> AddMemberAsync([FromBody] AddMemberRequest request)
+    {
+        var (organizationId, denied) = await AuthorizeRoleScopeAsync(request.BandId, null);
+        if (denied is not null)
+            return denied;
+
+        await mediator.Send(new AddMember(request.Email, organizationId, request.BandId!.Value));
+        return NoContent();
+    }
+
+    /// <summary>
     /// Delete a user. Defaults to a soft delete (deactivation). Pass <paramref name="hardDelete"/>=true to permanently remove the user. Admin only.
     /// </summary>
     /// <param name="id">The guid of the user to delete</param>
@@ -463,13 +504,13 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// that the caller is Admin there. Unknown bands/organizations and those outside the caller's organizations are
     /// 404; Admin missing inside the caller's organization is 403.
     /// </summary>
-    private async Task<(Guid OrganizationId, ActionResult? Denied)> AuthorizeRoleScopeAsync(Guid? bandId, Guid? organizationId)
+    private async Task<(Guid OrganizationId, ActionResult? Denied)> AuthorizeRoleScopeAsync(Guid? bandId, Guid? organizationId, string? resourcePathOverride = null)
     {
         Guid targetOrganizationId;
         string resourcePath;
         if (bandId is { } band)
         {
-            resourcePath = $"bands/{band}";
+            resourcePath = resourcePathOverride ?? $"bands/{band}";
             targetOrganizationId = await db.Bands.Where(b => b.Id == band).Select(b => (Guid?)b.OrganizationId).SingleOrDefaultAsync()
                 ?? throw new NotFoundError(resourcePath);
         }

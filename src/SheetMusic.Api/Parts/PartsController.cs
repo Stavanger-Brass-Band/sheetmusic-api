@@ -1,6 +1,9 @@
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
+using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
+using SheetMusic.Api.Versioning;
+using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Parts.Commands;
@@ -26,6 +29,9 @@ namespace SheetMusic.Api.Parts;
 [ApiController]
 [Authorize(AuthPolicy.ManageMusic)]
 [Produces("application/json")]
+[ApiVersion("1.0", Deprecated = true)]
+[ApiVersion("2.0")]
+[IncludeOwnerIdsInV2]
 public class PartsController(IMediator mediator, IAuthorizationService authorizationService, ActiveBandScope bandScope) : ControllerBase
 {
     private const string SupportedPartExpand = "aliases";
@@ -43,7 +49,8 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     [HttpPost("parts/index")]
     public async Task<ActionResult> BuildPartIndex()
     {
-        if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(bandScope.GetWriteOrganizationId()), TenantRoleRequirement.Admin, "parts/index") is { } denied)
+        // The part index is global across organizations (#511), so rebuilding it is a platform (SBB) operation.
+        if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(TenantSeed.StavangerBrassBandOrganizationId), TenantRoleRequirement.Admin, "parts/index") is { } denied)
             return denied;
 
         await mediator.Send(new BuildPartIndex());

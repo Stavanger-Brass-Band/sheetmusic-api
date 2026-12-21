@@ -12,10 +12,11 @@ using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Users.Commands;
 
-public class AssignPartsToUser(Guid userId, Guid bandId, IReadOnlyList<Guid> partIds) : IRequest
+public class AssignPartsToUser(Guid userId, Guid bandId, Guid organizationId, IReadOnlyList<Guid> partIds) : IRequest
 {
     public Guid UserId { get; } = userId;
     public Guid BandId { get; } = bandId;
+    public Guid OrganizationId { get; } = organizationId;
     public IReadOnlyList<Guid> PartIds { get; } = partIds;
 
     public class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager) : IRequestHandler<AssignPartsToUser>
@@ -42,14 +43,9 @@ public class AssignPartsToUser(Guid userId, Guid bandId, IReadOnlyList<Guid> par
                 await db.Musicians.AddAsync(musician, cancellationToken);
             }
 
-            var organizationId = await db.Bands
-                .Where(band => band.Id == bandId)
-                .Select(band => band.OrganizationId)
-                .SingleAsync(cancellationToken);
-
             // A musician only gets parts from its band's organization's catalog (#503).
             var existingPartIds = await db.MusicParts
-                .Where(part => request.PartIds.Contains(part.Id) && part.OrganizationId == organizationId)
+                .Where(part => part.OrganizationId == request.OrganizationId && request.PartIds.Contains(part.Id))
                 .Select(part => part.Id)
                 .ToListAsync(cancellationToken);
 

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using SheetMusic.Api.Database.Entities;
 using System;
 
@@ -15,6 +16,7 @@ public class ApiProject
     public ApiProject(Project project)
     {
         Id = project.Id;
+        OwnerBandId = project.BandId;
         Name = project.Name;
         Comments = project.Comments;
         StartDate = project.StartDate;
@@ -30,4 +32,15 @@ public class ApiProject
     public DateTime StartDate { get; set; }
 
     public DateTime EndDate { get; set; }
+
+    /// <summary>
+    /// Id of the owning band. Only included in API v2 responses.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? BandId { get; set; }
+
+    [JsonIgnore]
+    internal Guid OwnerBandId { get; set; }
+
+    internal void IncludeOwnerIds() => BandId = OwnerBandId == Guid.Empty ? null : OwnerBandId;
 }
