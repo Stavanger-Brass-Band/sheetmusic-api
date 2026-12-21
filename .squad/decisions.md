@@ -34,6 +34,17 @@
 - #507 must reconcile `Memberships` against `AspNetUserRoles` before Membership becomes the source of truth: re-run the #493 backfill, and delete SBB memberships with a mapped role that is not backed by an `AspNetUserRoles` row.
 - Unmapped roles on assign/remove return `409 RoleNotMappedError` (refines the #493 "unknown roles throw" behavior at the API boundary).
 
+### 2026-12-21: Tenant columns required + per-org unique indexes (#495)
+
+#### Decision: tenant columns required + per-org unique indexes (#495)
+
+- **By:** Baadsvik (Data Engineer) · 2026-12-21
+- `OrganizationId` (SheetMusicSet, MusicPart, Category) and `BandId` (Project, Musician) are NOT NULL; all tenant FKs stay `DeleteBehavior.Restrict` (no cascade paths).
+- Unique indexes: `SheetMusicSets (OrganizationId, ArchiveNumber)`, `MusicParts (OrganizationId, Name)`, `Categories (OrganizationId, Name)` (filtered `Name IS NOT NULL`), `Musicians (BandId, ApplicationUserId)` (filtered `ApplicationUserId IS NOT NULL`). `Musicians.ApplicationUserId` alone is no longer unique; `ApplicationUser.Musician` became `ApplicationUser.Musicians`.
+- `MusicParts.Name` and `Categories.Name` are `nvarchar(200)` so they can be index keys.
+- Migration `MakeTenantColumnsRequired` starts with a guard that `THROW 50495` listing NULL owners, duplicate groups and over-long names; it never modifies data (EF's `defaultValue: Guid.Empty` was removed). Down refuses (50495) while any user is a musician in more than one band.
+- Follow-up for app code: unique violations currently surface as 500 (not 409) — tracked in #534; `AssignPartsToUser`/`DeleteUser` look up a single Musician by user and must become band-scoped — tracked in #533. Related: test factory seeds Musician without BandId — #532.
+
 ## Governance
 
 - All meaningful changes require team consensus

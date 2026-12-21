@@ -35,10 +35,11 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options) : Id
         modelBuilder.Entity<SheetMusicPart>().Property(part => part.Source).HasDefaultValue("Human");
         modelBuilder.Entity<SheetMusicCategory>().Property(category => category.Source).HasDefaultValue("Human");
 
+        // One Musician per band (#495): the same user can play different parts in two bands.
         modelBuilder.Entity<ApplicationUser>()
-            .HasOne(u => u.Musician)
+            .HasMany(u => u.Musicians)
             .WithOne(m => m.ApplicationUser)
-            .HasForeignKey<Musician>(m => m.ApplicationUserId);
+            .HasForeignKey(m => m.ApplicationUserId);
 
         modelBuilder.Entity<ApplicationUser>()
             .Property(user => user.ProfilePictureVersion)
@@ -100,24 +101,38 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options) : Id
                 .HasFilter(null);
         });
 
-        // Tenant ownership columns (#492). Nullable until #495; no navigations so API contracts stay unchanged.
-        modelBuilder.Entity<SheetMusicSet>()
-            .HasOne<Organization>()
-            .WithMany()
-            .HasForeignKey(s => s.OrganizationId)
-            .OnDelete(DeleteBehavior.Restrict);
+        // Tenant ownership columns (#492, required since #495); no navigations so API contracts stay unchanged.
+        // Restrict: deleting an organization or band must never cascade into the archive.
+        // Name columns get a max length so they can be index keys; the unique indexes on nullable columns
+        // (Categories.Name, Musicians.ApplicationUserId) keep EF's automatic IS NOT NULL filter on purpose.
+        modelBuilder.Entity<SheetMusicSet>(set =>
+        {
+            set.HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(s => s.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            set.HasIndex(s => new { s.OrganizationId, s.ArchiveNumber }).IsUnique();
+        });
 
-        modelBuilder.Entity<MusicPart>()
-            .HasOne<Organization>()
-            .WithMany()
-            .HasForeignKey(p => p.OrganizationId)
-            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<MusicPart>(part =>
+        {
+            part.Property(p => p.Name).HasMaxLength(200);
+            part.HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(p => p.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            part.HasIndex(p => new { p.OrganizationId, p.Name }).IsUnique();
+        });
 
-        modelBuilder.Entity<Category>()
-            .HasOne<Organization>()
-            .WithMany()
-            .HasForeignKey(c => c.OrganizationId)
-            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<Category>(category =>
+        {
+            category.Property(c => c.Name).HasMaxLength(200);
+            category.HasOne<Organization>()
+                .WithMany()
+                .HasForeignKey(c => c.OrganizationId)
+                .OnDelete(DeleteBehavior.Restrict);
+            category.HasIndex(c => new { c.OrganizationId, c.Name }).IsUnique();
+        });
 
         modelBuilder.Entity<Project>()
             .HasOne<Band>()
@@ -125,10 +140,13 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options) : Id
             .HasForeignKey(p => p.BandId)
             .OnDelete(DeleteBehavior.Restrict);
 
-        modelBuilder.Entity<Musician>()
-            .HasOne<Band>()
-            .WithMany()
-            .HasForeignKey(m => m.BandId)
-            .OnDelete(DeleteBehavior.Restrict);
+        modelBuilder.Entity<Musician>(musician =>
+        {
+            musician.HasOne<Band>()
+                .WithMany()
+                .HasForeignKey(m => m.BandId)
+                .OnDelete(DeleteBehavior.Restrict);
+            musician.HasIndex(m => new { m.BandId, m.ApplicationUserId }).IsUnique();
+        });
     }
 }

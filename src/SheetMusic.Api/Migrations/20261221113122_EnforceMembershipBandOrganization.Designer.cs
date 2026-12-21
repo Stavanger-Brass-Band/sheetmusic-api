@@ -12,8 +12,8 @@ using SheetMusic.Api.Database;
 namespace SheetMusic.Api.Migrations;
 
 [DbContext(typeof(SheetMusicContext))]
-[Migration("20261221112504_EnforceMembershipBandOrganization")]
-partial class _20261221112504_EnforceMembershipBandOrganization
+[Migration("20261221113122_EnforceMembershipBandOrganization")]
+partial class _20261221113122_EnforceMembershipBandOrganization
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -278,14 +278,17 @@ partial class _20261221112504_EnforceMembershipBandOrganization
                     .HasColumnType("bit");
 
                 b.Property<string>("Name")
-                    .HasColumnType("nvarchar(max)");
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
-                b.Property<Guid?>("OrganizationId")
+                b.Property<Guid>("OrganizationId")
                     .HasColumnType("uniqueidentifier");
 
                 b.HasKey("Id");
 
-                b.HasIndex("OrganizationId");
+                b.HasIndex("OrganizationId", "Name")
+                    .IsUnique()
+                    .HasFilter("[Name] IS NOT NULL");
 
                 b.ToTable("Categories");
             });
@@ -342,9 +345,10 @@ partial class _20261221112504_EnforceMembershipBandOrganization
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasColumnType("nvarchar(max)");
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
-                b.Property<Guid?>("OrganizationId")
+                b.Property<Guid>("OrganizationId")
                     .HasColumnType("uniqueidentifier");
 
                 b.Property<int>("SortOrder")
@@ -352,7 +356,8 @@ partial class _20261221112504_EnforceMembershipBandOrganization
 
                 b.HasKey("Id");
 
-                b.HasIndex("OrganizationId");
+                b.HasIndex("OrganizationId", "Name")
+                    .IsUnique();
 
                 b.ToTable("MusicParts");
             });
@@ -389,7 +394,7 @@ partial class _20261221112504_EnforceMembershipBandOrganization
                 b.Property<Guid?>("ApplicationUserId")
                     .HasColumnType("uniqueidentifier");
 
-                b.Property<Guid?>("BandId")
+                b.Property<Guid>("BandId")
                     .HasColumnType("uniqueidentifier");
 
                 b.Property<string>("Name")
@@ -397,11 +402,11 @@ partial class _20261221112504_EnforceMembershipBandOrganization
 
                 b.HasKey("Id");
 
-                b.HasIndex("ApplicationUserId")
+                b.HasIndex("ApplicationUserId");
+
+                b.HasIndex("BandId", "ApplicationUserId")
                     .IsUnique()
                     .HasFilter("[ApplicationUserId] IS NOT NULL");
-
-                b.HasIndex("BandId");
 
                 b.ToTable("Musicians");
             });
@@ -466,7 +471,7 @@ partial class _20261221112504_EnforceMembershipBandOrganization
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uniqueidentifier");
 
-                b.Property<Guid?>("BandId")
+                b.Property<Guid>("BandId")
                     .HasColumnType("uniqueidentifier");
 
                 b.Property<string>("Comments")
@@ -642,7 +647,7 @@ partial class _20261221112504_EnforceMembershipBandOrganization
                 b.Property<string>("MissingParts")
                     .HasColumnType("nvarchar(max)");
 
-                b.Property<Guid?>("OrganizationId")
+                b.Property<Guid>("OrganizationId")
                     .HasColumnType("uniqueidentifier");
 
                 b.Property<string>("RecordingUrl")
@@ -657,7 +662,8 @@ partial class _20261221112504_EnforceMembershipBandOrganization
 
                 b.HasKey("Id");
 
-                b.HasIndex("OrganizationId");
+                b.HasIndex("OrganizationId", "ArchiveNumber")
+                    .IsUnique();
 
                 b.ToTable("SheetMusicSets");
             });
@@ -729,7 +735,8 @@ partial class _20261221112504_EnforceMembershipBandOrganization
                 b.HasOne("SheetMusic.Api.Database.Entities.Organization", null)
                     .WithMany()
                     .HasForeignKey("OrganizationId")
-                    .OnDelete(DeleteBehavior.Restrict);
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Membership", b =>
@@ -764,7 +771,8 @@ partial class _20261221112504_EnforceMembershipBandOrganization
                 b.HasOne("SheetMusic.Api.Database.Entities.Organization", null)
                     .WithMany()
                     .HasForeignKey("OrganizationId")
-                    .OnDelete(DeleteBehavior.Restrict);
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.MusicPartAlias", b =>
@@ -781,13 +789,14 @@ partial class _20261221112504_EnforceMembershipBandOrganization
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Musician", b =>
             {
                 b.HasOne("SheetMusic.Api.Database.Entities.ApplicationUser", "ApplicationUser")
-                    .WithOne("Musician")
-                    .HasForeignKey("SheetMusic.Api.Database.Entities.Musician", "ApplicationUserId");
+                    .WithMany("Musicians")
+                    .HasForeignKey("ApplicationUserId");
 
                 b.HasOne("SheetMusic.Api.Database.Entities.Band", null)
                     .WithMany()
                     .HasForeignKey("BandId")
-                    .OnDelete(DeleteBehavior.Restrict);
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
 
                 b.Navigation("ApplicationUser");
             });
@@ -816,7 +825,8 @@ partial class _20261221112504_EnforceMembershipBandOrganization
                 b.HasOne("SheetMusic.Api.Database.Entities.Band", null)
                     .WithMany()
                     .HasForeignKey("BandId")
-                    .OnDelete(DeleteBehavior.Restrict);
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.ProjectSheetMusicSet", b =>
@@ -892,12 +902,13 @@ partial class _20261221112504_EnforceMembershipBandOrganization
                 b.HasOne("SheetMusic.Api.Database.Entities.Organization", null)
                     .WithMany()
                     .HasForeignKey("OrganizationId")
-                    .OnDelete(DeleteBehavior.Restrict);
+                    .OnDelete(DeleteBehavior.Restrict)
+                    .IsRequired();
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.ApplicationUser", b =>
             {
-                b.Navigation("Musician");
+                b.Navigation("Musicians");
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Band", b =>

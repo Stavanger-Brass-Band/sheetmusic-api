@@ -10,7 +10,7 @@ namespace SheetMusic.Api.Migrations;
 /// new alternate key <c>Bands (Id, OrganizationId)</c>. Organization-wide memberships (<c>BandId</c> NULL) are not
 /// checked, because SQL Server ignores a composite FK when any of its columns is NULL.
 /// </summary>
-public partial class _20261221112504_EnforceMembershipBandOrganization : Migration
+public partial class _20261221113122_EnforceMembershipBandOrganization : Migration
 {
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)

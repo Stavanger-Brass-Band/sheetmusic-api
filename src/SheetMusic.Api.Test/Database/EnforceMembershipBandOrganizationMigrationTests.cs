@@ -18,7 +18,7 @@ namespace SheetMusic.Api.Test.Database;
 [Collection(Collections.SqlServer)]
 public class EnforceMembershipBandOrganizationMigrationTests(SqlServerFixture sqlServer) : IAsyncLifetime
 {
-    private const string MigrationId = "20261221112504_EnforceMembershipBandOrganization";
+    private const string MigrationId = "20261221113122_EnforceMembershipBandOrganization";
     private const int ForeignKeyViolation = 547;
 
     // Pinned literals, not TenantSeed: seeded by AddOrganizationBandMembership.
