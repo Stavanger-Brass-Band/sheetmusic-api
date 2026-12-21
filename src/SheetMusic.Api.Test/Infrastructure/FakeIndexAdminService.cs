@@ -84,21 +84,20 @@ public class FakeIndexAdminService : IIndexAdminService
     /// " AND " and a trailing "~" is appended to request a fuzzy match. Only <see cref="PartIndex"/> is
     /// supported today, matching against PartName and Aliases (both SearchableField in the real index).
     /// The only filter supported is the <c>search.in(organizationId, '...', ',')</c> built by <c>PartSearchFilter</c>;
-    /// any other non-empty filter throws so a test can't silently bypass tenant filtering.
+    /// a missing or any other filter throws so a test can't silently bypass tenant filtering.
     /// </summary>
     private List<T> FindMatches<T>(string searchText, string? filter)
     {
         if (typeof(T) != typeof(PartIndex))
             return new List<T>();
 
-        HashSet<string>? organizationIds = null;
-        if (!string.IsNullOrEmpty(filter))
-        {
-            var match = Regex.Match(filter, @"^search\.in\(organizationId, '([^']*)', ','\)$");
-            if (!match.Success)
-                throw new NotSupportedException($"Unsupported filter: {filter}");
-            organizationIds = match.Groups[1].Value.Split(',').ToHashSet(StringComparer.OrdinalIgnoreCase);
-        }
+        if (string.IsNullOrEmpty(filter))
+            throw new InvalidOperationException("Part search without an organization filter would return every tenant's parts.");
+
+        var match = Regex.Match(filter, @"^search\.in\(organizationId, '([^']*)', ','\)$");
+        if (!match.Success)
+            throw new NotSupportedException($"Unsupported filter: {filter}");
+        var organizationIds = match.Groups[1].Value.Split(',').ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         var terms = searchText
             .TrimEnd('~')
@@ -108,7 +107,7 @@ public class FakeIndexAdminService : IIndexAdminService
             return new List<T>();
 
         var matches = PartIndexItems.Where(part =>
-            (organizationIds is null || organizationIds.Contains(part.OrganizationId)) &&
+            organizationIds.Contains(part.OrganizationId) &&
             terms.All(term => Contains(part.PartName, term) || part.Aliases.Any(alias => Contains(alias, term))));
 
         return matches.Cast<T>().ToList();

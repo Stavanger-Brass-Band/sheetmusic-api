@@ -18,7 +18,7 @@ public class SearchForPart(params string[] searchFragments) : IRequest<MusicPart
 {
     public string[] SearchFragments { get; } = searchFragments;
 
-    public class Handler(IIndexAdminService indexAdminService,     SheetMusicContext db, ITenantContext tenantContext, ILogger<SearchForPart.Handler> logger) : IRequestHandler<SearchForPart, MusicPart?>
+    public class Handler(IIndexAdminService     indexAdminService, SheetMusicContext db, ITenantContext tenantContext, ILogger<SearchForPart.Handler> logger) : IRequestHandler<SearchForPart, MusicPart?>
     {
         public async Task<MusicPart?> Handle(SearchForPart request, CancellationToken cancellationToken)
         {

@@ -362,6 +362,21 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         PartSearchFilter.ForOrganizations([]).Should().BeNull();
     }
 
+    [Fact]
+    public async Task PartSearch_ForCallerWithoutOrganizations_ShouldNotQueryTheIndex()
+    {
+        var indexAdmin = new Moq.Mock<SheetMusic.Api.Search.IIndexAdminService>(Moq.MockBehavior.Strict);
+        var tenantContext = new Moq.Mock<ITenantContext>();
+        tenantContext.Setup(t => t.OrganizationIds).Returns(Array.Empty<Guid>());
+        var handler = new SheetMusic.Api.Parts.Queries.SearchForPart.Handler(indexAdmin.Object, null!, tenantContext.Object,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<SheetMusic.Api.Parts.Queries.SearchForPart.Handler>.Instance);
+
+        var result = await handler.Handle(new SheetMusic.Api.Parts.Queries.SearchForPart("Cornet"), default);
+
+        result.Should().BeNull();
+        indexAdmin.Verify(i => i.GetQueryClient<PartIndex>(), Moq.Times.Never);
+    }
+
     private static async Task<string> GetDownloadTokenAsync(HttpClient client, Guid setId)
     {
         var response = await client.GetAsync($"sheetmusic/sets/{setId}/zip/token");
