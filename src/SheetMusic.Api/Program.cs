@@ -52,7 +52,7 @@ builder.Services.Configure<FormOptions>(x =>
     x.MultipartBodyLengthLimit = int.MaxValue;
 });
 
-builder.Services.AddSheetMusicSecurity(builder.Configuration);
+builder.Services.AddSheetMusicSecurity(builder.Configuration, builder.Environment);
 builder.Services.AddSheetMusicVersioning();
 builder.Services.AddSheetMusicOpenApi();
 builder.Services.AddSheetMusicRateLimiting(builder.Configuration);

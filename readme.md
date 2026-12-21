@@ -68,6 +68,8 @@ Set any of these via `dotnet user-secrets set Parameters:<parameter-name> <value
 
 See [ConfigKeys.cs](src/SheetMusic.Api/Configuration/ConfigKeys.cs) for the full list of configuration keys, including rate limiting overrides.
 
+CORS allowed origins for the `AllowMember` policy come from the `Cors:AllowedOrigins` array; the defaults in [appsettings.json](src/SheetMusic.Api/appsettings.json) cover the test and prod frontends plus local dev ports. To add a domain, extend that array or override per environment (e.g. `Cors__AllowedOrigins__8=https://new.example.com`). Outside Development, an empty list fails startup.
+
 ### Six Labors (ImageSharp) license key
 
 [SixLabors.ImageSharp](https://sixlabors.com/products/imagesharp/) (profile picture processing) validates a license key at build time. Debug builds only warn without one, but **Release builds (including `aspire deploy`/container publishing) fail**. Never commit the key.

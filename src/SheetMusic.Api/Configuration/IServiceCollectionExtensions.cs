@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using Resend;
 using SheetMusic.Api.BlobStorage;
@@ -98,21 +99,34 @@ public static class IServiceCollectionExtensions
         return services;
     }
 
-    public static IServiceCollection AddSheetMusicSecurity(this IServiceCollection services, IConfiguration configuration)
+    /// <summary>
+    /// Reads <see cref="ConfigKeys.CorsAllowedOrigins"/>, ignoring blank entries. Outside Development an
+    /// empty list throws <see cref="MissingConfigurationException"/> so a misconfigured deployment fails at
+    /// startup instead of silently rejecting every browser request from the frontends.
+    /// </summary>
+    public static string[] GetCorsAllowedOrigins(IConfiguration configuration, IHostEnvironment environment)
     {
+        var origins = (configuration.GetSection(ConfigKeys.CorsAllowedOrigins).Get<string[]>() ?? [])
+            .Where(origin => !string.IsNullOrWhiteSpace(origin))
+            .Select(origin => origin.Trim())
+            .ToArray();
+
+        if (origins.Length == 0 && !environment.IsDevelopment())
+            throw new MissingConfigurationException(ConfigKeys.CorsAllowedOrigins);
+
+        return origins;
+    }
+
+    public static IServiceCollection AddSheetMusicSecurity(this IServiceCollection services, IConfiguration configuration, IHostEnvironment environment)
+    {
+        // Same binary serves both test and prod (see AppHost.cs), so the configured default in
+        // appsettings.json is the union of both environments' real frontend origins.
+        var allowedOrigins = GetCorsAllowedOrigins(configuration, environment);
+
         services.AddCors(options =>
         {
-            // Same binary serves both test and prod (see AppHost.cs), so this list is the union of both
-            // environments' real frontend origins.
             options.AddPolicy("AllowMember", builder =>
-                builder.WithOrigins("https://medlem.stavanger-brassband.no",
-                                    "https://noter.stavanger-brassband.no",
-                                    "https://kind-grass-0a4be7103.7.azurestaticapps.net",
-                                    "https://orange-mud-00eed1803.1.azurestaticapps.net",
-                                    "https://noter-test.stavanger-brassband.no",
-                                    "http://localhost:5000",
-                                    "http://localhost:5100",
-                                    "https://localhost:5005")
+                builder.WithOrigins(allowedOrigins)
                     .AllowAnyHeader()
                     .AllowAnyMethod()
                     .AllowCredentials());
