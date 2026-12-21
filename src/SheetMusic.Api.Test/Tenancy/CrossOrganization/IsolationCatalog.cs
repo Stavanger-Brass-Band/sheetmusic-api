@@ -58,6 +58,22 @@ public static class IsolationCatalog
     public static IReadOnlyList<IsolationCase> Cases { get; } =
     [
         // --- Organizations and bands ---
+        new ExemptCase("POST organizations",
+            "Restricted to the PlatformAdmin role (no tenant-scoped caller can create organizations); creates a new, empty organization."),
+        new ExemptCase("GET organizations/by-slug/{slug}",
+            "Anonymous, rate-limited public profile (name, short name, logo version) for the login page; resolved by public slug, no tenant data."),
+        new ExemptCase("GET organizations/by-slug/{slug}/logo",
+            "Anonymous, rate-limited public logo for the login page; resolved by public slug, no tenant data."),
+        new ForeignIdCase("GET organizations/{organizationId:guid}", "other organization",
+            c => Get($"organizations/{c.Target.OrganizationId}")),
+        new ForeignIdCase("PUT organizations/{organizationId:guid}", "other organization",
+            c => Json(HttpMethod.Put, $"organizations/{c.Target.OrganizationId}", new { Name = $"Hijacked {Guid.NewGuid():N}", ShortName = "HJ" })),
+        new ForeignIdCase("GET organizations/{organizationId:guid}/logo", "other organization",
+            c => Get($"organizations/{c.Target.OrganizationId}/logo")),
+        new ForeignIdCase("PUT organizations/{organizationId:guid}/logo", "other organization",
+            c => Multipart($"organizations/{c.Target.OrganizationId}/logo", "File", "logo.png")),
+        new ForeignIdCase("DELETE organizations/{organizationId:guid}/logo", "other organization",
+            c => Send(HttpMethod.Delete, $"organizations/{c.Target.OrganizationId}/logo")),
         new ForeignIdCase("GET organizations/{organizationId:guid}/bands", "other organization",
             c => Get($"organizations/{c.Target.OrganizationId}/bands")),
         new ListCase("GET organizations/{organizationId:guid}/bands", "own organization",
@@ -220,7 +236,7 @@ public static class IsolationCatalog
 
     private static HttpRequestMessage WithMethodFor(this HttpRequestMessage request, string url)
     {
-        if (url.EndsWith("/profile-picture", StringComparison.Ordinal))
+        if (url.EndsWith("/profile-picture", StringComparison.Ordinal) || url.EndsWith("/logo", StringComparison.Ordinal))
             request.Method = HttpMethod.Put;
         return request;
     }
