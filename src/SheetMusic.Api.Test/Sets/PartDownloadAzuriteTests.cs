@@ -100,9 +100,7 @@ public class PartDownloadAzuriteTests(AzuriteFixture azurite)
 
     private static async Task UploadPartFileAsync(HttpClient adminClient, Guid setId, ApiPart part)
     {
-        var path = Path.Combine(Path.GetTempPath(), $"{part.Name}.pdf");
-        await File.WriteAllTextAsync(path, "pdf content");
-        (await FileUploader.UploadOneFile(path, adminClient, $"sheetmusic/sets/{setId}/parts/{part.Name}/content?api-version=2.0")).Should().BeTrue();
+        (await FileUploader.UploadOneFile($"{part.Name}.pdf", "pdf content", adminClient, $"sheetmusic/sets/{setId}/parts/{part.Name}/content?api-version=2.0")).Should().BeTrue();
     }
 
     private async Task DeletePartFileAtBothPathsAsync(Guid setId, Guid partId)

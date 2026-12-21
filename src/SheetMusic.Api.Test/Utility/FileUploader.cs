@@ -2,17 +2,21 @@
 using System.IO;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Text;
 using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Test.Utility;
 
 public static class FileUploader
 {
-    public static async Task<bool> UploadOneFile(string path, HttpClient client, string endpoint)
+    // The API only requires a non-empty file name; content is never staged on disk.
+    private const string StreamUploadFileName = "upload.pdf";
+
+    public static async Task<bool> UploadOneFile(string fileName, string fileContent, HttpClient client, string endpoint)
     {
-        using var fileStream = new FileStream(path, FileMode.Open, FileAccess.Read);
+        using var fileStream = new MemoryStream(Encoding.UTF8.GetBytes(fileContent));
         var content = new StreamContent(fileStream);
-        content.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = Path.GetFileName(path) };
+        content.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = fileName };
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
 
         using var formData = new MultipartFormDataContent();
@@ -32,11 +36,11 @@ public static class FileUploader
         }
     }
 
-    public static async Task<HttpResponseMessage> UploadOneFileAndGetResponse(string path, HttpClient client, string endpoint)
+    public static async Task<HttpResponseMessage> UploadOneFileAndGetResponse(string fileName, string fileContent, HttpClient client, string endpoint)
     {
-        using var fileStream = new FileStream(path, FileMode.Open, FileAccess.Read);
+        using var fileStream = new MemoryStream(Encoding.UTF8.GetBytes(fileContent));
         var content = new StreamContent(fileStream);
-        content.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = Path.GetFileName(path) };
+        content.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = fileName };
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
 
         using var formData = new MultipartFormDataContent();
@@ -47,7 +51,7 @@ public static class FileUploader
     public static async Task UploadFromStream(Stream stream, HttpClient client, string endpoint)
     {
         var content = new StreamContent(stream);
-        content.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = Path.GetTempFileName() };
+        content.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = StreamUploadFileName };
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
 
         using var formData = new MultipartFormDataContent();
@@ -68,7 +72,7 @@ public static class FileUploader
     public static async Task<HttpResponseMessage> UploadOneFileAndGetResponseFromStream(Stream stream, HttpClient client, string endpoint)
     {
         var content = new StreamContent(stream);
-        content.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = Path.GetTempFileName() };
+        content.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = StreamUploadFileName };
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
 
         using var formData = new MultipartFormDataContent();

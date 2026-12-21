@@ -10,6 +10,8 @@ public sealed class RecordingLogger<T> : ILogger<T>
 {
     private readonly ConcurrentQueue<(LogLevel Level, string Message)> entries = new();
 
+    public IReadOnlyList<LogLevel> Levels => entries.Select(entry => entry.Level).ToList();
+
     public IReadOnlyList<string> Warnings => entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message).ToList();
 
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;

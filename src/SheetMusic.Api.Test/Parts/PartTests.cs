@@ -411,9 +411,7 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
         var set = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
 
-        var path = $"{Path.GetTempPath()}{part.Name}.pdf";
-        await File.WriteAllTextAsync(path, "content");
-        await FileUploader.UploadOneFile(path, adminClient, $"sheetmusic/sets/{set.Id}/parts/{part.Name}/content?api-version=2.0");
+        await FileUploader.UploadOneFile($"{part.Name}.pdf", "content", adminClient, $"sheetmusic/sets/{set.Id}/parts/{part.Name}/content?api-version=2.0");
 
         var response = await adminClient.DeleteAsync($"parts/{part.Name}");
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);

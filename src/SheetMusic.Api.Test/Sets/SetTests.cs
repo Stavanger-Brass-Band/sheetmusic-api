@@ -526,10 +526,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
         var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
 
-        var path = $"{Path.GetTempPath()}{part.Name}.pdf";
-        await File.WriteAllTextAsync(path, "content");
-
-        var response = await FileUploader.UploadOneFileAndGetResponse(path, adminClient, $"sheetmusic/sets/nonexistent-set-xyz/parts/{part.Name}/content?api-version=2.0");
+        var response = await FileUploader.UploadOneFileAndGetResponse($"{part.Name}.pdf", "content", adminClient, $"sheetmusic/sets/nonexistent-set-xyz/parts/{part.Name}/content?api-version=2.0");
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
@@ -539,10 +536,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
         var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
 
-        var path = $"{Path.GetTempPath()}nonexistent-part.pdf";
-        await File.WriteAllTextAsync(path, "content");
-
-        var response = await FileUploader.UploadOneFileAndGetResponse(path, adminClient, $"sheetmusic/sets/{testSet.Id}/parts/nonexistent-part-xyz/content?api-version=2.0");
+        var response = await FileUploader.UploadOneFileAndGetResponse("nonexistent-part.pdf", "content", adminClient, $"sheetmusic/sets/{testSet.Id}/parts/nonexistent-part-xyz/content?api-version=2.0");
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
@@ -554,10 +548,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
         await AddPartToSetAsync(testSet, part);
 
-        var path = $"{Path.GetTempPath()}{part.Name}-duplicate.pdf";
-        await File.WriteAllTextAsync(path, "content");
-
-        var response = await FileUploader.UploadOneFileAndGetResponse(path, adminClient, $"sheetmusic/sets/{testSet.Id}/parts/{part.Name}/content?api-version=2.0");
+        var response = await FileUploader.UploadOneFileAndGetResponse($"{part.Name}-duplicate.pdf", "content", adminClient, $"sheetmusic/sets/{testSet.Id}/parts/{part.Name}/content?api-version=2.0");
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
@@ -823,9 +814,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
 
-        var path = $"{Path.GetTempPath()}{part.Name}.pdf";
-        await File.WriteAllTextAsync(path, "alsifaihsdfiuahwepouihagjah");
-        await FileUploader.UploadOneFile(path, adminClient, $"sheetmusic/sets/{set.Id}/parts/{part.Name}/content?api-version=2.0");
+        await FileUploader.UploadOneFile($"{part.Name}.pdf", "alsifaihsdfiuahwepouihagjah", adminClient, $"sheetmusic/sets/{set.Id}/parts/{part.Name}/content?api-version=2.0");
 
         factory.BlobMock.Verify(b =>
             b.AddMusicPartContentAsync(It.Is<PartRelatedToSet>(r => r.SetId == set.Id && r.PartId == part.Id), It.IsAny<Stream>(), It.IsAny<CancellationToken>()),
