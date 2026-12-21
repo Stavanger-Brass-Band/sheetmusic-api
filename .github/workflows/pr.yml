@@ -9,6 +9,9 @@ jobs:
   build-and-test:
     name: Build and test
     runs-on: ubuntu-latest
+    env:
+      # Release builds fail SixLabors.ImageSharp license validation without this key.
+      SixLaborsLicenseKey: ${{ secrets.SIXLABORS_LICENSE_KEY }}
 
     steps:
       - uses: actions/checkout@v7.0.1

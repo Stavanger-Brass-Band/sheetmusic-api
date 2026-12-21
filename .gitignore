@@ -10,3 +10,6 @@
 # Squad: SubSquad activation file (local to this machine)
 .squad-workstream
 .squad/backend/
+
+# Six Labors (ImageSharp) license file - never commit
+sixlabors.lic
