@@ -12,11 +12,16 @@ using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Users.Queries;
 
-public class GetUser(Guid userId) : IRequest<GetUser.Result>
+/// <param name="userId">The user to fetch.</param>
+/// <param name="visibleOrganizationIds">
+/// Organizations whose memberships may be returned, or <c>null</c> to return all of them (the user viewing themselves).
+/// </param>
+public class GetUser(Guid userId, IReadOnlySet<Guid>? visibleOrganizationIds = null) : IRequest<GetUser.Result>
 {
     public Guid UserId { get; } = userId;
+    public IReadOnlySet<Guid>? VisibleOrganizationIds { get; } = visibleOrganizationIds;
 
-    public record Result(ApplicationUser User, IReadOnlyList<string> Roles, IReadOnlyList<MusicPart> Parts);
+    public record Result(ApplicationUser User, IReadOnlyList<string> Roles, IReadOnlyList<MusicPart> Parts, IReadOnlyList<Membership> Memberships);
 
     public class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db) : IRequestHandler<GetUser, Result>
     {
@@ -35,7 +40,22 @@ public class GetUser(Guid userId) : IRequest<GetUser.Result>
                 .Select(musicianPart => musicianPart.MusicPart)
                 .ToListAsync(cancellationToken);
 
-            return new Result(user, roles.ToList(), parts);
+            var membershipQuery = db.Memberships
+                .Include(membership => membership.Organization)
+                .Include(membership => membership.Band)
+                .Where(membership => membership.UserId == request.UserId
+                    && !membership.Organization.Inactive
+                    && (membership.Band == null || !membership.Band.Inactive));
+
+            if (request.VisibleOrganizationIds is { } visible)
+            {
+                var visibleIds = visible.ToList();
+                membershipQuery = membershipQuery.Where(membership => visibleIds.Contains(membership.OrganizationId));
+            }
+
+            var memberships = await membershipQuery.ToListAsync(cancellationToken);
+
+            return new Result(user, roles.ToList(), parts, memberships);
         }
     }
 }
