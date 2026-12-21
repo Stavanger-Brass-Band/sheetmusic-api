@@ -1,8 +1,9 @@
-﻿using MediatR;
+using MediatR;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Sets.Queries;
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -12,7 +13,7 @@ public class DeleteSet(string setIdentifier) : IRequest
 {
     public string SetIdentifier { get; } = setIdentifier;
 
-    public class Handler(IBlobClient blobClient, SheetMusicContext db, IMediator mediator) : IRequestHandler<DeleteSet>
+    public class Handler(IBlobClient blobClient, SheetMusicContext db, IMediator mediator, ILogger<Handler> logger) : IRequestHandler<DeleteSet>
     {
         public async Task Handle(DeleteSet request, CancellationToken cancellationToken)
         {
@@ -20,9 +21,21 @@ public class DeleteSet(string setIdentifier) : IRequest
 
             if (set is null) throw new NotFoundError(request.SetIdentifier, "Set was not found");
 
-            await blobClient.DeleteSetContentAsync(set.Id, set.OrganizationId);
+            var setId = set.Id;
+            var organizationId = set.OrganizationId;
+
             db.SheetMusicSets.Remove(set);
             await db.SaveChangesAsync(cancellationToken);
+
+            // The set is already committed as deleted; leftover blobs are orphans, not data loss.
+            try
+            {
+                await blobClient.DeleteSetContentAsync(setId, organizationId);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not delete blob content for deleted set {SetId}", setId);
+            }
         }
     }
 }

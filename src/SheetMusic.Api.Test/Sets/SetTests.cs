@@ -445,6 +445,20 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
     }
 
     [Fact]
+    public async Task DeleteSet_ShouldRemoveSet_WhenBlobCleanupFails()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        factory.BlobMock.Setup(b => b.DeleteSetContentAsync(testSet.Id, It.IsAny<Guid?>()))
+            .ThrowsAsync(new InvalidOperationException("Blob storage is unavailable"));
+
+        var response = await adminClient.DeleteAsync($"sheetmusic/sets/{testSet.ArchiveNumber}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await adminClient.GetAsync($"sheetmusic/sets/{testSet.Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
     public async Task DeleteSet_ShouldReturn404_WhenSetDoesNotExist()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
