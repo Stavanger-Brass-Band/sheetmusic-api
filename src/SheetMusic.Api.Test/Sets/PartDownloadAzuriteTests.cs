@@ -1,11 +1,13 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
+using SheetMusic.Api.Parts.ViewModels;
 using SheetMusic.Api.Sets;
 using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.Authentication;
@@ -14,46 +16,38 @@ using SheetMusic.Api.Test.Utility;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
+using System.Linq;
 using System.Net;
+using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using Xunit;
+using Azure.Storage.Blobs;
 using BlobClient = SheetMusic.Api.BlobStorage.BlobClient;
 
 namespace SheetMusic.Api.Test.Sets;
 
 /// <summary>
-/// Runs the part download endpoint against the real <see cref="BlobClient"/> on Azurite, since the
+/// Runs the part download endpoints against the real <see cref="BlobClient"/> on Azurite, since the
 /// <see cref="SheetMusicWebAppFactory"/> blob mock cannot reproduce how storage reports a missing file.
 /// </summary>
 [Collection(Collections.Azurite)]
 public class PartDownloadAzuriteTests(AzuriteFixture azurite)
 {
+    private readonly string containerName = $"sheet-music-{Guid.NewGuid():N}";
+    private readonly BlobServiceClient blobServiceClient = azurite.CreateClientFromConnectionString();
+
     [Fact]
     public async Task GetSinglePartFile_ShouldReturnNotFoundProblemDetails_WhenFileIsMissingAtBothBlobPaths()
     {
-        var containerName = $"sheet-music-{Guid.NewGuid():N}";
-        var blobServiceClient = azurite.CreateClientFromConnectionString();
-        var configuration = new ConfigurationBuilder()
-            .AddInMemoryCollection(new Dictionary<string, string?> { ["BlobStorage:ContainerName"] = containerName })
-            .Build();
-        using var factory = new SheetMusicWebAppFactory().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.TryRemoveService<IBlobClient>();
-            services.AddSingleton<IBlobClient>(new BlobClient(blobServiceClient, configuration, NullLogger<BlobClient>.Instance));
-        }));
-        var adminClient = factory.CreateClient();
-        adminClient.DefaultRequestHeaders.Add("Authorization", AuthTokenUtilities.WrapAuthToken(TestUser.Administrator));
+        using var factory = CreateFactory();
+        var adminClient = CreateAdminClient(factory);
         var set = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
         var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
-        var path = Path.Combine(Path.GetTempPath(), $"{part.Name}.pdf");
-        await File.WriteAllTextAsync(path, "pdf content");
-        (await FileUploader.UploadOneFile(path, adminClient, $"sheetmusic/sets/{set.Id}/parts/{part.Name}/content?api-version=2.0")).Should().BeTrue();
-        var identifier = new PartRelatedToSet(set.Id, part.Id, TenantSeed.StavangerBrassBandOrganizationId);
-        var container = blobServiceClient.GetBlobContainerClient(containerName);
-        (await container.DeleteBlobAsync(identifier.BlobPath)).IsError.Should().BeFalse();
-        (await container.DeleteBlobAsync(identifier.LegacyBlobPath)).IsError.Should().BeFalse();
-        var token = (await adminClient.GetStringAsync($"sheetmusic/sets/{set.Id}/zip/token")).Trim('"');
+        await UploadPartFileAsync(adminClient, set.Id, part);
+        await DeletePartFileAtBothPathsAsync(set.Id, part.Id);
+        var token = await GetDownloadTokenAsync(adminClient, set.Id);
 
         var response = await factory.CreateClient().GetAsync($"sheetmusic/sets/{set.Id}/parts/{part.Id}/pdf?downloadToken={token}");
 
@@ -62,4 +56,63 @@ public class PartDownloadAzuriteTests(AzuriteFixture azurite)
         problem!.Status.Should().Be(404);
         problem.Type.Should().Be("NotFoundError");
     }
+
+    [Fact]
+    public async Task GetZip_ShouldLeaveOutPart_WhenItsFileIsMissingAtBothBlobPaths()
+    {
+        using var factory = CreateFactory();
+        var adminClient = CreateAdminClient(factory);
+        var set = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var parts = await new PartDataBuilder(adminClient).WithParts(2).ProvisionAsync();
+        var (present, missing) = (parts[0], parts[1]);
+        await UploadPartFileAsync(adminClient, set.Id, present);
+        await UploadPartFileAsync(adminClient, set.Id, missing);
+        await DeletePartFileAtBothPathsAsync(set.Id, missing.Id);
+        var token = await GetDownloadTokenAsync(adminClient, set.Id);
+
+        var response = await factory.CreateClient().GetAsync($"sheetmusic/sets/{set.Id}/zip?downloadToken={token}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var zip = new ZipArchive(await response.Content.ReadAsStreamAsync(), ZipArchiveMode.Read);
+        zip.Entries.Select(entry => entry.Name).Should().BeEquivalentTo([$"{present.Name}.pdf"]);
+        using var reader = new StreamReader(zip.Entries.Single().Open());
+        (await reader.ReadToEndAsync()).Should().Be("pdf content");
+    }
+
+    private WebApplicationFactory<Program> CreateFactory()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["BlobStorage:ContainerName"] = containerName })
+            .Build();
+        return new SheetMusicWebAppFactory().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.TryRemoveService<IBlobClient>();
+            services.AddSingleton<IBlobClient>(new BlobClient(blobServiceClient, configuration, NullLogger<BlobClient>.Instance));
+        }));
+    }
+
+    private static HttpClient CreateAdminClient(WebApplicationFactory<Program> factory)
+    {
+        var adminClient = factory.CreateClient();
+        adminClient.DefaultRequestHeaders.Add("Authorization", AuthTokenUtilities.WrapAuthToken(TestUser.Administrator));
+        return adminClient;
+    }
+
+    private static async Task UploadPartFileAsync(HttpClient adminClient, Guid setId, ApiPart part)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"{part.Name}.pdf");
+        await File.WriteAllTextAsync(path, "pdf content");
+        (await FileUploader.UploadOneFile(path, adminClient, $"sheetmusic/sets/{setId}/parts/{part.Name}/content?api-version=2.0")).Should().BeTrue();
+    }
+
+    private async Task DeletePartFileAtBothPathsAsync(Guid setId, Guid partId)
+    {
+        var identifier = new PartRelatedToSet(setId, partId, TenantSeed.StavangerBrassBandOrganizationId);
+        var container = blobServiceClient.GetBlobContainerClient(containerName);
+        (await container.DeleteBlobAsync(identifier.BlobPath)).IsError.Should().BeFalse();
+        (await container.DeleteBlobAsync(identifier.LegacyBlobPath)).IsError.Should().BeFalse();
+    }
+
+    private static async Task<string> GetDownloadTokenAsync(HttpClient adminClient, Guid setId) =>
+        (await adminClient.GetStringAsync($"sheetmusic/sets/{setId}/zip/token")).Trim('"');
 }
