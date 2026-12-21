@@ -33,6 +33,9 @@ public class AzuriteFixture : IAsyncLifetime
     /// <summary>A <see cref="BlobServiceClient"/> built from a plain connection string - the local-emulator path.</summary>
     public BlobServiceClient CreateClientFromConnectionString() => new(container.GetConnectionString());
 
+    /// <summary>Same as <see cref="CreateClientFromConnectionString()"/>, with options (e.g. pipeline policies that inject races).</summary>
+    public BlobServiceClient CreateClientFromConnectionString(BlobClientOptions options) => new(container.GetConnectionString(), options);
+
     /// <summary>
     /// A <see cref="BlobServiceClient"/> built from a service URI plus a credential - stands in for the
     /// published/managed-identity path. Azurite doesn't support Azure AD auth, so a shared-key

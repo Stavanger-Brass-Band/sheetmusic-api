@@ -1,9 +1,17 @@
 using FluentAssertions;
+using MediatR;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using SheetMusic.Api.BlobStorage;
+using SheetMusic.Api.Database;
+using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Parts.Queries;
 using SheetMusic.Api.Sets;
+using SheetMusic.Api.Sets.Commands;
+using SheetMusic.Api.Sets.Queries;
 using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.TestCollections;
 using System;
@@ -119,17 +127,70 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
     }
 
     [Fact]
-    public async Task AddMusicPartContentAsync_WritesUnderOrganizationPrefix_AndDualWritesLegacyPath()
+    public async Task AddMusicPartContentAsync_DualWritesSameBytesToOrganizationAndLegacyPaths_AndOverwritesBothOnReupload()
     {
         var serviceClient = azurite.CreateClientFromConnectionString();
+        var container = serviceClient.GetBlobContainerClient("sheet-music");
         var blobClient = CreateBlobClient(serviceClient);
-        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var organizationId = Guid.NewGuid();
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), organizationId);
+        var organizationPath = container.GetBlobClient($"{organizationId}/{identifier.SetId}/{identifier.PartId}.pdf");
+        var legacyPath = container.GetBlobClient($"{identifier.SetId}/{identifier.PartId}.pdf");
+
+        await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("first upload")), CancellationToken.None);
+
+        (await organizationPath.DownloadContentAsync()).Value.Content.ToString().Should().Be("first upload");
+        (await legacyPath.DownloadContentAsync()).Value.Content.ToString().Should().Be("first upload", "the legacy path is dual-written for rollback safety until #515");
+
+        await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("second")), CancellationToken.None);
+
+        (await organizationPath.DownloadContentAsync()).Value.Content.ToString().Should().Be("second");
+        (await legacyPath.DownloadContentAsync()).Value.Content.ToString().Should().Be("second", "a rollback must not serve the replaced PDF");
+    }
+
+    [Fact]
+    public async Task AddMusicPartContentAsync_WritesOnlyLegacyPath_WhenSetHasNoOrganization()
+    {
+        var serviceClient = azurite.CreateClientFromConnectionString();
+        var containerName = $"sheet-music-{Guid.NewGuid():N}";
+        var blobClient = CreateBlobClient(serviceClient, containerName);
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), null);
 
         await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("content")), CancellationToken.None);
 
-        var container = serviceClient.GetBlobContainerClient("sheet-music");
-        (await container.GetBlobClient($"{identifier.OrganizationId}/{identifier.SetId}/{identifier.PartId}.pdf").ExistsAsync()).Value.Should().BeTrue();
-        (await container.GetBlobClient($"{identifier.SetId}/{identifier.PartId}.pdf").ExistsAsync()).Value.Should().BeTrue("the legacy path is dual-written for rollback safety until #515");
+        var names = new List<string>();
+        await foreach (var blob in serviceClient.GetBlobContainerClient(containerName).GetBlobsAsync())
+            names.Add(blob.Name);
+        names.Should().Equal($"{identifier.SetId}/{identifier.PartId}.pdf");
+    }
+
+    [Fact]
+    public async Task ChangePartOnSet_WritesReplacementToBothPaths_AndRemovesOldPartFromBoth()
+    {
+        var serviceClient = azurite.CreateClientFromConnectionString();
+        var containerName = $"sheet-music-{Guid.NewGuid():N}";
+        var container = serviceClient.GetBlobContainerClient(containerName);
+        var blobClient = CreateBlobClient(serviceClient, containerName);
+        var organizationId = Guid.NewGuid();
+        var set = new SheetMusicSet(1, "Set") { OrganizationId = organizationId };
+        var currentPart = new MusicPart { Id = Guid.NewGuid(), Name = "Current", Indexable = true };
+        var replacementPart = new MusicPart { Id = Guid.NewGuid(), Name = "Replacement", Indexable = true };
+        var assignment = new SheetMusicPart { Id = Guid.NewGuid(), SetId = set.Id, MusicPartId = currentPart.Id };
+        await using var db = new SheetMusicContext(new DbContextOptionsBuilder<SheetMusicContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        await db.AddRangeAsync(set, currentPart, replacementPart, assignment);
+        await db.SaveChangesAsync();
+        await blobClient.AddMusicPartContentAsync(new PartRelatedToSet(set.Id, currentPart.Id, organizationId), new MemoryStream(Encoding.UTF8.GetBytes("pdf")), CancellationToken.None);
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(instance => instance.Send(It.IsAny<GetPartOnSet>(), It.IsAny<CancellationToken>())).ReturnsAsync(assignment);
+        mediator.Setup(instance => instance.Send(It.IsAny<GetMusicPart>(), It.IsAny<CancellationToken>())).ReturnsAsync(replacementPart);
+
+        await new ChangePartOnSet.Handler(db, mediator.Object, blobClient)
+            .Handle(new ChangePartOnSet(set.Id.ToString(), currentPart.Id.ToString(), replacementPart.Id.ToString()), CancellationToken.None);
+
+        (await container.GetBlobClient($"{organizationId}/{set.Id}/{replacementPart.Id}.pdf").DownloadContentAsync()).Value.Content.ToString().Should().Be("pdf");
+        (await container.GetBlobClient($"{set.Id}/{replacementPart.Id}.pdf").DownloadContentAsync()).Value.Content.ToString().Should().Be("pdf");
+        (await container.GetBlobClient($"{organizationId}/{set.Id}/{currentPart.Id}.pdf").ExistsAsync()).Value.Should().BeFalse();
+        (await container.GetBlobClient($"{set.Id}/{currentPart.Id}.pdf").ExistsAsync()).Value.Should().BeFalse("a rollback must not see the unassigned part");
     }
 
     [Fact]

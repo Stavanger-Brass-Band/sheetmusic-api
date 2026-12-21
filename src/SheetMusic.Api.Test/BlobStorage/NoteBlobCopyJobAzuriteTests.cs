@@ -1,3 +1,5 @@
+using Azure.Core;
+using Azure.Core.Pipeline;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using FluentAssertions;
@@ -12,6 +14,7 @@ using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.TestCollections;
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -73,10 +76,87 @@ public class NoteBlobCopyJobAzuriteTests(AzuriteFixture azurite)
         (await container.GetBlobClient(part.BlobPath).DownloadContentAsync()).Value.Content.ToString().Should().Be("newer upload");
     }
 
-    private async Task<(BlobContainerClient Container, SheetMusicContext Db, NoteBlobCopyJob Job)> CreateJobAsync()
+    [Fact]
+    public async Task RunAsync_FailsAndRemovesCopy_WhenVerificationDownloadDoesNotMatchSource()
     {
-        var containerName = $"sheet-music-{Guid.NewGuid():N}";
-        var serviceClient = azurite.CreateClientFromConnectionString();
+        var organizationId = Guid.NewGuid();
+        PartRelatedToSet? part = null;
+        var corruptTargetDownload = new OnResponsePolicy(
+            message => part is not null && message.Request.Method == RequestMethod.Get && message.Request.Uri.Path.EndsWith(part.BlobPath),
+            message =>
+            {
+                using var original = new MemoryStream();
+                message.Response.ContentStream!.CopyTo(original);
+                var corrupted = original.ToArray();
+                corrupted[0] ^= 0xFF;
+                message.Response.ContentStream = new MemoryStream(corrupted);
+                return Task.CompletedTask;
+            });
+        var (container, db, job) = await CreateJobAsync(corruptTargetDownload);
+        var set = AddSet(db, organizationId);
+        await db.SaveChangesAsync();
+        part = new PartRelatedToSet(set.Id, Guid.NewGuid(), organizationId);
+        await UploadAsync(container, part.LegacyBlobPath, "source content");
+
+        var report = await job.RunAsync();
+
+        corruptTargetDownload.Fired.Should().BeTrue();
+        report.Should().Be(new NoteBlobCopyReport(Copied: 0, Skipped: 0, Failed: 1));
+        (await container.GetBlobClient(part.BlobPath).ExistsAsync()).Value.Should().BeFalse("an unverified copy must not be left for reads to prefer");
+        (await container.GetBlobClient(part.LegacyBlobPath).ExistsAsync()).Value.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task RunAsync_SkipsAndRemovesCopy_WhenSourceIsDeletedWhileCopying()
+    {
+        var organizationId = Guid.NewGuid();
+        PartRelatedToSet? part = null;
+        var deleteSourceAfterUpload = new OnResponsePolicy(
+            message => part is not null && message.Request.Method == RequestMethod.Put && message.Request.Uri.Path.EndsWith(part.BlobPath),
+            async _ => await azurite.CreateClientFromConnectionString().GetBlobContainerClient(containerName).DeleteBlobAsync(part!.LegacyBlobPath));
+        var (container, db, job) = await CreateJobAsync(deleteSourceAfterUpload);
+        var set = AddSet(db, organizationId);
+        await db.SaveChangesAsync();
+        part = new PartRelatedToSet(set.Id, Guid.NewGuid(), organizationId);
+        await UploadAsync(container, part.LegacyBlobPath, "deleted part");
+
+        var report = await job.RunAsync();
+
+        deleteSourceAfterUpload.Fired.Should().BeTrue();
+        report.Should().Be(new NoteBlobCopyReport(Copied: 0, Skipped: 1, Failed: 0));
+        (await container.GetBlobClient(part.BlobPath).ExistsAsync()).Value.Should().BeFalse("a deleted part must not reappear at the organization path");
+    }
+
+    [Fact]
+    public async Task RunAsync_SkipsAndKeepsNewerContent_WhenTargetIsReplacedWhileCopying()
+    {
+        var organizationId = Guid.NewGuid();
+        PartRelatedToSet? part = null;
+        var replaceTargetAfterUpload = new OnResponsePolicy(
+            message => part is not null && message.Request.Method == RequestMethod.Put && message.Request.Uri.Path.EndsWith(part.BlobPath),
+            async _ => await azurite.CreateClientFromConnectionString().GetBlobContainerClient(containerName).GetBlobClient(part!.BlobPath)
+                .UploadAsync(BinaryData.FromString("newer upload"), overwrite: true));
+        var (container, db, job) = await CreateJobAsync(replaceTargetAfterUpload);
+        var set = AddSet(db, organizationId);
+        await db.SaveChangesAsync();
+        part = new PartRelatedToSet(set.Id, Guid.NewGuid(), organizationId);
+        await UploadAsync(container, part.LegacyBlobPath, "stale");
+
+        var report = await job.RunAsync();
+
+        replaceTargetAfterUpload.Fired.Should().BeTrue();
+        report.Should().Be(new NoteBlobCopyReport(Copied: 0, Skipped: 1, Failed: 0));
+        (await container.GetBlobClient(part.BlobPath).DownloadContentAsync()).Value.Content.ToString().Should().Be("newer upload");
+    }
+
+    private readonly string containerName = $"sheet-music-{Guid.NewGuid():N}";
+
+    private async Task<(BlobContainerClient Container, SheetMusicContext Db, NoteBlobCopyJob Job)> CreateJobAsync(HttpPipelinePolicy? policy = null)
+    {
+        var options = new BlobClientOptions();
+        if (policy is not null)
+            options.AddPolicy(policy, HttpPipelinePosition.PerCall);
+        var serviceClient = azurite.CreateClientFromConnectionString(options);
         var container = serviceClient.GetBlobContainerClient(containerName);
         await container.CreateIfNotExistsAsync();
         var configuration = new ConfigurationBuilder()
@@ -95,4 +175,22 @@ public class NoteBlobCopyJobAzuriteTests(AzuriteFixture azurite)
 
     private static Task UploadAsync(BlobContainerClient container, string name, string content) =>
         container.GetBlobClient(name).UploadAsync(BinaryData.FromString(content));
+
+    /// <summary>Runs <c>onResponse</c> once, after the first successful response to a request that <c>matches</c>.</summary>
+    private sealed class OnResponsePolicy(Func<HttpMessage, bool> matches, Func<HttpMessage, Task> onResponse) : HttpPipelinePolicy
+    {
+        public bool Fired { get; private set; }
+
+        public override async ValueTask ProcessAsync(HttpMessage message, ReadOnlyMemory<HttpPipelinePolicy> pipeline)
+        {
+            await ProcessNextAsync(message, pipeline);
+            if (Fired || message.Response.IsError || !matches(message))
+                return;
+            Fired = true;
+            await onResponse(message);
+        }
+
+        public override void Process(HttpMessage message, ReadOnlyMemory<HttpPipelinePolicy> pipeline) =>
+            ProcessAsync(message, pipeline).AsTask().GetAwaiter().GetResult();
+    }
 }
