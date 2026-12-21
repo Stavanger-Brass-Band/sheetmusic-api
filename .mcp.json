@@ -1,8 +1,11 @@
 {
   "mcpServers": {
     "squad_state": {
-      "command": "squad",
+      "command": "node",
       "args": [
+        "-e",
+        "const p=require(\u0027path\u0027),f=require(\u0027fs\u0027),s=process.argv[1];let r=process.cwd();for(let d=r;;d=p.dirname(d)){if(f.existsSync(p.join(d,\u0027.git\u0027))){r=d;break}if(p.dirname(d)===d)break}const c=p.join(r,s);if(p.isAbsolute(s)||s.split(/[\\\\/]/).includes(\u0027..\u0027)||!f.existsSync(c)){console.error(\u0027squad: \u0027\u002Bc\u002B\u0027 was not found. Run squad upgrade at the repository root.\u0027);process.exit(1)}process.argv[1]=c;import(require(\u0027url\u0027).pathToFileURL(c).href).catch(e=\u003E{console.error(e);process.exit(1)});",
+        ".squad/squad.mjs",
         "state-mcp"
       ],
       "env": {},
@@ -13,7 +16,7 @@
         "managed": true,
         "version": "2.0.0",
         "machineSpecific": false,
-        "source": "path",
+        "source": "repo-launcher",
         "fallback": {
           "command": "npx",
           "args": [
@@ -23,6 +26,13 @@
           ]
         }
       }
+    },
+    "aspire": {
+      "command": "aspire",
+      "args": [
+        "agent",
+        "mcp"
+      ]
     }
   }
 }
