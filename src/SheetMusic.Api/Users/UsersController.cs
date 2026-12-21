@@ -281,23 +281,36 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Replaces the parts assigned to a user's musician record. Admin only.
+    /// Replaces the parts assigned to a user's musician record in a band, creating the record if missing. Admin in the
+    /// band's organization only. Parts must belong to the band's organization catalog.
     /// </summary>
     /// <param name="id">The guid of the user to assign parts to</param>
     /// <param name="request">The identifiers of the parts to assign</param>
+    /// <param name="bandId">The band; falls back to the <c>X-Band-Id</c> header, then Stavanger Brass Band</param>
+    /// <param name="bandHeader">The <c>X-Band-Id</c> header, used when <paramref name="bandId"/> is missing</param>
     /// <response code="200">Parts were assigned successfully</response>
     /// <response code="400">The supplied part identifiers are invalid</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
-    /// <response code="404">User or one or more parts were not found</response>
+    /// <response code="404">The band, user or one or more parts were not found in the band's organization</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPut("users/{id}/parts")]
-    public async Task<IActionResult> AssignPartsAsync(Guid id, [FromBody] AssignPartsToUserRequest request)
+    public async Task<IActionResult> AssignPartsAsync(Guid id, [FromBody] AssignPartsToUserRequest request, [FromQuery] Guid? bandId,
+        [FromHeader(Name = ActiveBandScope.HeaderName)] string? bandHeader)
     {
-        if (await AuthorizeUserAdministrationAsync() is { } denied)
+        Guid targetBandId;
+        if (bandId is { } queryBand)
+            targetBandId = queryBand;
+        else if (string.IsNullOrWhiteSpace(bandHeader))
+            targetBandId = TenantSeed.SbbBandId; // clients predating #509 send no band
+        else if (!Guid.TryParse(bandHeader, out targetBandId))
+            throw new NotFoundError($"bands/{bandHeader}");
+
+        var (organizationId, denied) = await AuthorizeRoleScopeAsync(targetBandId, null);
+        if (denied is not null)
             return denied;
 
-        await mediator.Send(new AssignPartsToUser(id, request.PartIds));
+        await mediator.Send(new AssignPartsToUser(id, targetBandId, organizationId, request.PartIds));
         return Ok();
     }
 
@@ -452,15 +465,6 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
             UserAccessResult.Forbidden => Forbid(),
             _ => null
         };
-
-    // Role and part endpoints are not tenant-scoped yet (#507, #509), so user administration is authorized as Admin in Stavanger Brass Band, the
-    // organization every user currently belongs to.
-    private async Task<ActionResult?> AuthorizeUserAdministrationAsync()
-    {
-        var result = await authorizationService.AuthorizeAsync(User, OrganizationResource.StavangerBrassBand, TenantRoleRequirement.Admin);
-
-        return result.Succeeded ? null : Forbid();
-    }
 
     /// <summary>
     /// Resolves the organization a role scope targets (the band's organization, or the organization itself) and checks
