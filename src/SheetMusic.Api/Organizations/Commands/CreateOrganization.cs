@@ -21,9 +21,8 @@ public sealed class CreateOrganization(CreateOrganizationRequest request) : IReq
         {
             var request = command.Request;
 
-            // Approved cross-tenant path (#498, platform admin #505): slugs are unique across all organizations, so
-            // the check must see every organization, not only the caller's. Organizations have no query filter today;
-            // keep this check unfiltered (IgnoreQueryFilters) if one is ever added.
+            // Slugs are unique across all organizations. Organizations carry no tenant query filter (#498), so this sees
+            // every organization without IgnoreQueryFilters; add it (and allowlist it) only if a filter is ever added.
             if (await db.Organizations.AnyAsync(o => o.Slug == request.Slug, cancellationToken))
                 throw new OrganizationSlugInUseError(request.Slug);
 

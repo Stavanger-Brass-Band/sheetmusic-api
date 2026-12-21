@@ -23,7 +23,7 @@ namespace SheetMusic.Api.Organizations;
 [Authorize]
 [ApiController]
 [Produces("application/json")]
-public class OrganizationsController(IMediator mediator, ITenantContext tenant, IAuthorizationService authorizationService) : ControllerBase
+public class OrganizationsController(IMediator mediator, IAuthorizationService authorizationService) : ControllerBase
 {
     /// <summary>
     /// Create an organization. Platform admin only. The caller does not become a member of the new organization.
@@ -48,7 +48,9 @@ public class OrganizationsController(IMediator mediator, ITenantContext tenant, 
     [HttpGet("organizations/{organizationId:guid}")]
     public async Task<ActionResult<ApiOrganization>> GetOrganization(Guid organizationId)
     {
-        EnsureMember(organizationId);
+        if (await AuthorizeAsync(organizationId, TenantRoleRequirement.Member) is { } denied)
+            return denied;
+
         return new ApiOrganization(await mediator.Send(new GetOrganization(organizationId)));
     }
 
@@ -101,7 +103,8 @@ public class OrganizationsController(IMediator mediator, ITenantContext tenant, 
     [HttpGet("organizations/{organizationId:guid}/logo")]
     public async Task<IActionResult> GetLogo(Guid organizationId, CancellationToken cancellationToken)
     {
-        EnsureMember(organizationId);
+        if (await AuthorizeAsync(organizationId, TenantRoleRequirement.Member) is { } denied)
+            return denied;
 
         var logo = await mediator.Send(new GetOrganizationLogo(organizationId), cancellationToken);
         var entityTag = new EntityTagHeaderValue($"\"{logo.Version}\"");
@@ -131,12 +134,8 @@ public class OrganizationsController(IMediator mediator, ITenantContext tenant, 
         return NoContent();
     }
 
-    private void EnsureMember(Guid organizationId)
-    {
-        if (!tenant.OrganizationIds.Contains(organizationId))
-            throw new NotFoundError($"organizations/{organizationId}");
-    }
+    private Task<ActionResult?> AuthorizeAdminAsync(Guid organizationId) => AuthorizeAsync(organizationId, TenantRoleRequirement.Admin);
 
-    private Task<ActionResult?> AuthorizeAdminAsync(Guid organizationId) =>
-        this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(organizationId), TenantRoleRequirement.Admin, $"organizations/{organizationId}");
+    private Task<ActionResult?> AuthorizeAsync(Guid organizationId, TenantRoleRequirement requirement) =>
+        this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(organizationId), requirement, $"organizations/{organizationId}");
 }
