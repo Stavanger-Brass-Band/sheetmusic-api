@@ -42,9 +42,18 @@ public class AuthResolver(SheetMusicContext db, TenantContext tenantContext, ILo
                     .Where(membership => membership.UserId == user.Id)
                     .Select(membership => new { membership.OrganizationId, membership.BandId, membership.Role })
                     .ToList(),
-                // Bands of the user's organizations, so organization-wide roles can reach them. Without any
-                // membership the fallback derives memberships from roles, so load the mapped organizations' bands.
+                // Active organizations among the user's organizations (or, without any membership, the fallback's
+                // mapped organizations). Memberships in inactive organizations are not reachable.
+                ActiveOrganizationIds = db.Organizations
+                    .Where(organization => !organization.Inactive
+                        && (db.Memberships.Any(membership => membership.UserId == user.Id && membership.OrganizationId == organization.Id)
+                            || (fallbackOrganizationIds.Contains(organization.Id) && !db.Memberships.Any(membership => membership.UserId == user.Id))))
+                    .Select(organization => new { organization.Id })
+                    .ToList(),
+                // Active bands of those organizations, so organization-wide roles can reach them. An inactive band,
+                // or any band of an inactive organization, is not reachable.
                 Bands = db.Bands
+                    .Where(band => !band.Inactive && !band.Organization.Inactive)
                     .Where(band => db.Memberships.Any(membership => membership.UserId == user.Id && membership.OrganizationId == band.OrganizationId)
                         || (fallbackOrganizationIds.Contains(band.OrganizationId) && !db.Memberships.Any(membership => membership.UserId == user.Id)))
                     .Select(band => new { band.Id, band.OrganizationId })
@@ -56,12 +65,23 @@ public class AuthResolver(SheetMusicContext db, TenantContext tenantContext, ILo
             return null;
 
         IReadOnlyList<string> roles = [.. loaded.Roles.Select(role => role.Name)];
-        IReadOnlyList<TenantMembership> memberships = loaded.Memberships.Count > 0
+
+        // The fallback only applies when the user has no Membership rows at all. A user with some rows gets no
+        // derived memberships for roles missing from Memberships (fails safe; see #515).
+        IReadOnlyList<TenantMembership> allMemberships = loaded.Memberships.Count > 0
             ? [.. loaded.Memberships.Select(m => new TenantMembership(m.OrganizationId, m.BandId, m.Role))]
             : DeriveMembershipsFromRoles(loaded.User.Id, roles);
 
+        var activeOrganizationIds = loaded.ActiveOrganizationIds.Select(organization => organization.Id).ToHashSet();
+        var activeBandOrganizationIds = loaded.Bands.ToDictionary(band => band.Id, band => band.OrganizationId);
+        IReadOnlyList<TenantMembership> memberships =
+        [
+            .. allMemberships.Where(m => activeOrganizationIds.Contains(m.OrganizationId)
+                && (m.BandId is null || activeBandOrganizationIds.ContainsKey(m.BandId.Value)))
+        ];
+
         if (!loaded.User.Inactive)
-            tenantContext.Initialize(loaded.User.Id, memberships, loaded.Bands.ToDictionary(band => band.Id, band => band.OrganizationId));
+            tenantContext.Initialize(loaded.User.Id, memberships, activeBandOrganizationIds);
 
         return new ResolvedIdentity(loaded.User, roles, memberships);
     }

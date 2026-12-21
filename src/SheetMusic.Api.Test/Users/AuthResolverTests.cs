@@ -288,6 +288,104 @@ public class AuthResolverTests : IDisposable
         logs.Warnings.Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(Roles.Admin)]
+    [InlineData(Roles.Noteansvarlig)]
+    public async Task HasBandRole_ShouldBeSatisfiedForAnyBandRole_WhenUserHasBandReachingOrganizationRole(string organizationRole)
+    {
+        var user = await CreateUserWithMembershipsAsync((Sbb, null, organizationRole));
+
+        await Resolver.ResolveAsync(user.Id);
+
+        Tenant.HasBandRole(TenantSeed.SbbBandId, Roles.Musikant).Should().BeTrue();
+        Tenant.HasBandRole(TenantSeed.SbbUngBandId, Roles.Prosjektleder).Should().BeTrue();
+        Tenant.HasBandRole(OtherBandId, Roles.Musikant).Should().BeFalse();
+        Tenant.HasOrgRole(Sbb, Roles.Musikant).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task HasBandRole_ShouldNotBeSatisfiedByOrganizationArkivleserOrOtherBandRole()
+    {
+        var user = await CreateUserWithMembershipsAsync(
+            (Sbb, null, Roles.Arkivleser),
+            (Sbb, TenantSeed.SbbBandId, Roles.Prosjektleder));
+
+        await Resolver.ResolveAsync(user.Id);
+
+        Tenant.HasBandRole(TenantSeed.SbbBandId, Roles.Musikant).Should().BeFalse();
+        Tenant.HasBandRole(TenantSeed.SbbUngBandId, Roles.Musikant).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ShouldNotFallBackForMissingRoles_WhenUserHasSomeMembershipRows()
+    {
+        var user = await CreateUserWithMembershipsAsync((Sbb, TenantSeed.SbbBandId, Roles.Musikant));
+        await UserManager.AddToRoleAsync(user, Roles.Noteansvarlig);
+
+        var resolved = await Resolver.ResolveAsync(user.Id);
+
+        resolved!.Memberships.Should().BeEquivalentTo([new TenantMembership(Sbb, TenantSeed.SbbBandId, Roles.Musikant)]);
+        Tenant.HasOrgRole(Sbb, Roles.Noteansvarlig).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ShouldNotReachInactiveBand()
+    {
+        await SetInactiveAsync(bandId: TenantSeed.SbbUngBandId);
+        var user = await CreateUserWithMembershipsAsync(
+            (Sbb, TenantSeed.SbbUngBandId, Roles.Musikant),
+            (Sbb, null, Roles.Admin));
+
+        var resolved = await Resolver.ResolveAsync(user.Id);
+
+        resolved!.Memberships.Should().BeEquivalentTo([new TenantMembership(Sbb, null, Roles.Admin)]);
+        Tenant.BandIds.Should().BeEquivalentTo([TenantSeed.SbbBandId]);
+        Tenant.HasBandRole(TenantSeed.SbbUngBandId, Roles.Musikant).Should().BeFalse();
+        Tenant.HasBandRole(TenantSeed.SbbBandId, Roles.Musikant).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ShouldNotReachInactiveOrganizationOrItsBands()
+    {
+        await SetInactiveAsync(organizationId: OtherOrganizationId);
+        var user = await CreateUserWithMembershipsAsync(
+            (OtherOrganizationId, null, Roles.Admin),
+            (OtherOrganizationId, OtherBandId, Roles.Musikant),
+            (Sbb, TenantSeed.SbbBandId, Roles.Musikant));
+
+        var resolved = await Resolver.ResolveAsync(user.Id);
+
+        resolved!.Memberships.Should().BeEquivalentTo([new TenantMembership(Sbb, TenantSeed.SbbBandId, Roles.Musikant)]);
+        Tenant.OrganizationIds.Should().BeEquivalentTo([Sbb]);
+        Tenant.BandIds.Should().BeEquivalentTo([TenantSeed.SbbBandId]);
+        Tenant.HasOrgRole(OtherOrganizationId, Roles.Admin).Should().BeFalse();
+        Tenant.HasBandRole(OtherBandId, Roles.Musikant).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ResolveAsync_ShouldNotReachInactiveOrganization_WhenMembershipsAreDerivedFromRoles()
+    {
+        await SetInactiveAsync(organizationId: Sbb);
+        var user = await CreateApplicationUserAsync(Roles.Admin);
+
+        await Resolver.ResolveAsync(user.Id);
+
+        Tenant.IsAuthenticated.Should().BeTrue();
+        Tenant.Memberships.Should().BeEmpty();
+        Tenant.OrganizationIds.Should().BeEmpty();
+        Tenant.BandIds.Should().BeEmpty();
+    }
+
+    private async Task SetInactiveAsync(Guid? organizationId = null, Guid? bandId = null)
+    {
+        var db = Db;
+        if (organizationId is not null)
+            (await db.Organizations.SingleAsync(o => o.Id == organizationId)).Inactive = true;
+        if (bandId is not null)
+            (await db.Bands.SingleAsync(b => b.Id == bandId)).Inactive = true;
+        await db.SaveChangesAsync();
+    }
+
     [Fact]
     public async Task ResolveAsync_ShouldLeaveTenantContextEmpty_WhenUserIsInactive()
     {

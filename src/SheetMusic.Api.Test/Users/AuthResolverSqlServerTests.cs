@@ -74,6 +74,28 @@ public class AuthResolverSqlServerTests(SqlServerFixture sqlServer) : IAsyncLife
         tenant.HasBandRole(TenantSeed.SbbBandId, Roles.Musikant).Should().BeTrue();
     }
 
+    [Fact]
+    public async Task ResolveAsync_ShouldSkipInactiveBandsInOneCommand()
+    {
+        var userId = await InsertUserAsync(Roles.Admin);
+        setupDb.Memberships.AddRange(
+            new Membership { Id = Guid.NewGuid(), UserId = userId, OrganizationId = TenantSeed.StavangerBrassBandOrganizationId, BandId = null, Role = Roles.Admin },
+            new Membership { Id = Guid.NewGuid(), UserId = userId, OrganizationId = TenantSeed.StavangerBrassBandOrganizationId, BandId = TenantSeed.SbbUngBandId, Role = Roles.Musikant });
+        (await setupDb.Bands.SingleAsync(b => b.Id == TenantSeed.SbbUngBandId)).Inactive = true;
+        await setupDb.SaveChangesAsync();
+
+        var commands = new CommandCounter();
+        await using var db = CreateContext(commands);
+        var tenant = new TenantContext();
+
+        await new AuthResolver(db, tenant, NullLogger<AuthResolver>.Instance).ResolveAsync(userId);
+
+        commands.Count.Should().Be(1);
+        tenant.Memberships.Should().BeEquivalentTo([new TenantMembership(TenantSeed.StavangerBrassBandOrganizationId, null, Roles.Admin)]);
+        tenant.BandIds.Should().BeEquivalentTo([TenantSeed.SbbBandId]);
+        tenant.HasBandRole(TenantSeed.SbbBandId, Roles.Musikant).Should().BeTrue();
+    }
+
     private SheetMusicContext CreateContext(CommandCounter counter) => new(
         new DbContextOptionsBuilder<SheetMusicContext>()
             .UseSqlServer(setupDb.Database.GetConnectionString())

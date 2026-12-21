@@ -16,7 +16,8 @@ public sealed record TenantMembership(Guid OrganizationId, Guid? BandId, string 
 /// <summary>
 /// The tenants (organizations and bands) the current request's user can reach, resolved once per request by
 /// <see cref="AuthResolver"/>. Anonymous requests, and requests whose user could not be resolved, get an empty
-/// context that reaches no tenant data.
+/// context that reaches no tenant data. Inactive organizations and bands, and every band of an inactive
+/// organization, are never reachable.
 /// </summary>
 public interface ITenantContext
 {
@@ -40,8 +41,9 @@ public interface ITenantContext
     bool HasOrgRole(Guid organizationId, string role);
 
     /// <summary>
-    /// Whether the user holds <paramref name="role"/> in the band, either directly or through an
-    /// organization-wide role in <see cref="TenantContext.OrganizationRolesReachingAllBands"/> in the band's organization.
+    /// Whether the user holds <paramref name="role"/> in the band directly, or holds any organization-wide role in
+    /// <see cref="TenantContext.OrganizationRolesReachingAllBands"/> in the band's organization (an organization
+    /// Noteansvarlig/Admin satisfies every band role check in that organization).
     /// </summary>
     bool HasBandRole(Guid bandId, string role);
 }
@@ -107,9 +109,11 @@ public sealed class TenantContext : ITenantContext
         if (Memberships.Any(m => m.BandId == bandId && RoleEquals(m.Role, role)))
             return true;
 
-        return OrganizationRolesReachingAllBands.Contains(role)
-            && bandOrganizationIds.TryGetValue(bandId, out var organizationId)
-            && HasOrgRole(organizationId, role);
+        // An organization-wide Noteansvarlig/Admin satisfies any band role in the organization's bands.
+        return bandOrganizationIds.TryGetValue(bandId, out var organizationId)
+            && Memberships.Any(m => m.IsOrganizationWide
+                && m.OrganizationId == organizationId
+                && OrganizationRolesReachingAllBands.Contains(m.Role));
     }
 
     private static bool RoleEquals(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
