@@ -4,6 +4,7 @@ using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Sets;
 using SheetMusic.Api.Sets.Queries;
+using System;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -14,20 +15,26 @@ public class DeletePartOnSet(string setIdentifier, string partIdentifier) : IReq
     public string SetIdentifier { get; } = setIdentifier;
     public string PartIdentifier { get; } = partIdentifier;
 
-    public class Handler(IBlobClient blobClient, SheetMusicContext db, IMediator mediator) : IRequestHandler<DeletePartOnSet>
+    public class Handler(IBlobClient blobClient, SheetMusicContext db, IMediator mediator, ILogger<Handler> logger) : IRequestHandler<DeletePartOnSet>
     {
         public async Task Handle(DeletePartOnSet request, CancellationToken cancellationToken)
         {
             var partOnSet = await mediator.Send(new GetPartOnSet(request.SetIdentifier, request.PartIdentifier), cancellationToken);
             if (partOnSet is null) throw new NotFoundError($"{request.SetIdentifier}/{request.PartIdentifier}");
 
-            var blobIdentifer = PartRelatedToSet.For(partOnSet);
-            await blobClient.DeletePartContentAsync(blobIdentifer);
+            var blobIdentifier = PartRelatedToSet.For(partOnSet);
 
-            if (partOnSet is not null)
+            db.Remove(partOnSet);
+            await db.SaveChangesAsync(cancellationToken);
+
+            // The part is already committed as deleted; leftover blobs are orphans, not data loss.
+            try
             {
-                db.Remove(partOnSet);
-                await db.SaveChangesAsync(cancellationToken);
+                await blobClient.DeletePartContentAsync(blobIdentifier);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not delete blob content for deleted part {PartId} on set {SetId}", blobIdentifier.PartId, blobIdentifier.SetId);
             }
         }
     }
