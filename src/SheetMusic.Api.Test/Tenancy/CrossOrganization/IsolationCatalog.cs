@@ -1,0 +1,273 @@
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using SheetMusic.Api.Parts;
+using SheetMusic.Api.Users.Authorization;
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Text;
+using System.Threading.Tasks;
+
+namespace SheetMusic.Api.Test.Tenancy.CrossOrganization;
+
+/// <summary>The caller's client and organization, and the organization whose ids the request uses.</summary>
+public sealed record CaseContext(CrossOrganizationFixture Fixture, HttpClient Client, OrganizationWorld Caller, OrganizationWorld Target);
+
+public delegate Task<HttpRequestMessage> BuildRequest(CaseContext context);
+
+/// <summary>One isolation check for one endpoint (<c>METHOD route/template</c> as <see cref="EndpointInventory"/> lists it).</summary>
+public abstract record IsolationCase(string Endpoint, string Name)
+{
+    public string Id => $"{Endpoint} | {Name}";
+}
+
+/// <summary>
+/// The request addresses the other organization's resource (path, query or body). For every role in either
+/// organization it must answer exactly like for an id that does not exist, never succeed, and never echo the other
+/// organization's data; an organization Admin, who would be allowed in their own organization, gets 404 (not 403).
+/// </summary>
+public sealed record ForeignIdCase(string Endpoint, string Name, BuildRequest Build) : IsolationCase(Endpoint, Name);
+
+/// <summary>A list or search: every role sees no row of the other organization, and an Admin sees their own.</summary>
+public sealed record ListCase(string Endpoint, string Name, BuildRequest Build, Func<OrganizationWorld, string>? OwnMarker = null) : IsolationCase(Endpoint, Name);
+
+/// <summary>
+/// A create without ids, sent by org A's Admin with org B's names: names are unique per organization, so it must
+/// succeed (no existence oracle across organizations) and change nothing in org B.
+/// </summary>
+public sealed record CreateCase(string Endpoint, string Name, BuildRequest Build) : IsolationCase(Endpoint, Name);
+
+/// <summary>A check that does not fit the request/response shapes above.</summary>
+public sealed record CustomCase(string Endpoint, string Name, Func<CrossOrganizationFixture, Task> Run) : IsolationCase(Endpoint, Name);
+
+/// <summary>An endpoint with no organization data (anonymous account flows, infrastructure). The reason is required.</summary>
+public sealed record ExemptCase(string Endpoint, string Reason) : IsolationCase(Endpoint, "exempt");
+
+/// <summary>
+/// Every endpoint's isolation cases (#499). <see cref="CrossOrganizationIsolationTests"/> fails when the application
+/// maps an endpoint that has no entry here, so a new endpoint cannot ship without deciding how it is isolated.
+/// See README.md in this folder.
+/// </summary>
+public static class IsolationCatalog
+{
+    private const string Sets = "sheetmusic/sets";
+
+    public static IReadOnlyList<IsolationCase> Cases { get; } =
+    [
+        // --- Organizations and bands ---
+        new ForeignIdCase("GET organizations/{organizationId:guid}/bands", "other organization",
+            c => Get($"organizations/{c.Target.OrganizationId}/bands")),
+        new ListCase("GET organizations/{organizationId:guid}/bands", "own organization",
+            c => Get($"organizations/{c.Caller.OrganizationId}/bands"), w => w.BandId.ToString()),
+        new ForeignIdCase("POST organizations/{organizationId:guid}/bands", "other organization",
+            c => Json(HttpMethod.Post, $"organizations/{c.Target.OrganizationId}/bands", new { Name = $"New band {Guid.NewGuid():N}", ShortName = "NB" })),
+        new ForeignIdCase("PUT organizations/{organizationId:guid}/bands/{bandId:guid}", "other organization and band",
+            c => Json(HttpMethod.Put, $"organizations/{c.Target.OrganizationId}/bands/{c.Target.BandId}", new { Name = "Renamed", ShortName = "RN" })),
+        new ForeignIdCase("PUT organizations/{organizationId:guid}/bands/{bandId:guid}", "own organization, other band",
+            c => Json(HttpMethod.Put, $"organizations/{c.Caller.OrganizationId}/bands/{c.Target.BandId}", new { Name = "Renamed", ShortName = "RN" })),
+
+        // --- Parts ---
+        new ListCase("GET parts", "all", c => Get("parts"), w => w.PartId.ToString()),
+        new ListCase("GET parts", "expand aliases", c => Get("parts?$expand=aliases"), w => w.AliasName),
+        new ForeignIdCase("GET parts/index", "search document of other organization's part", c => Get($"parts/index?searchTerm={Uri.EscapeDataString(c.Target.PartName)}")),
+        new ForeignIdCase("GET parts/index", "search document by other organization's alias", c => Get($"parts/index?searchTerm={Uri.EscapeDataString(c.Target.AliasName)}")),
+        new CustomCase("POST parts/index", "rebuilt index holds only the caller's parts", RebuildPartIndexAsync),
+        new CreateCase("POST parts", "other organization's part name", c => Json(HttpMethod.Post, "parts", new { Name = c.Target.PartName, SortOrder = 1, Indexable = true })),
+        new ForeignIdCase("GET parts/{partIdentifier}", "id", c => Get($"parts/{c.Target.PartId}")),
+        new ForeignIdCase("GET parts/{partIdentifier}", "name", c => Get($"parts/{Uri.EscapeDataString(c.Target.PartName)}")),
+        new ForeignIdCase("GET parts/{partIdentifier}", "alias", c => Get($"parts/{Uri.EscapeDataString(c.Target.AliasName)}")),
+        new ForeignIdCase("PUT parts/{partIdentifier}", "id", c => Json(HttpMethod.Put, $"parts/{c.Target.PartId}", new { Name = $"Renamed {Guid.NewGuid():N}", SortOrder = 1, Indexable = true })),
+        new ForeignIdCase("DELETE parts/{partIdentifier}", "id", c => Send(HttpMethod.Delete, $"parts/{c.Target.PartId}")),
+        new ForeignIdCase("POST parts/{partIdentifier}/aliases", "id", c => Send(HttpMethod.Post, $"parts/{c.Target.PartId}/aliases?alias=Leaked{Guid.NewGuid():N}")),
+        new ForeignIdCase("DELETE parts/{partIdentifier}/aliases/{alias}", "id", c => Send(HttpMethod.Delete, $"parts/{c.Target.PartId}/aliases/{Uri.EscapeDataString(c.Target.AliasName)}")),
+
+        // --- Categories ---
+        new ListCase("GET categories", "all", c => Get("categories"), w => w.CategoryId.ToString()),
+        new CreateCase("POST categories", "other organization's category name", c => Json(HttpMethod.Post, "categories", new { Name = c.Target.CategoryName })),
+        new ForeignIdCase("GET categories/{categoryIdentifier}", "id", c => Get($"categories/{c.Target.CategoryId}")),
+        new ForeignIdCase("GET categories/{categoryIdentifier}", "name", c => Get($"categories/{Uri.EscapeDataString(c.Target.CategoryName)}")),
+        new ForeignIdCase("PUT categories/{categoryIdentifier}", "id", c => Json(HttpMethod.Put, $"categories/{c.Target.CategoryId}", new { Name = $"Renamed {Guid.NewGuid():N}" })),
+        new ForeignIdCase("DELETE categories/{categoryIdentifier}", "id", c => Send(HttpMethod.Delete, $"categories/{c.Target.CategoryId}")),
+
+        // --- Projects ---
+        new ListCase("GET projects", "all", c => Get("projects"), w => w.ProjectId.ToString()),
+        new CreateCase("POST projects", "other organization's project name",
+            c => Json(HttpMethod.Post, "projects", new { Name = c.Target.ProjectName, StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(7) })),
+        new ForeignIdCase("GET projects/{projectIdentifier}", "id", c => Get($"projects/{c.Target.ProjectId}")),
+        new ForeignIdCase("GET projects/{projectIdentifier}", "name", c => Get($"projects/{Uri.EscapeDataString(c.Target.ProjectName)}")),
+        new ForeignIdCase("PUT projects/{projectIdentifier}", "id",
+            c => Json(HttpMethod.Put, $"projects/{c.Target.ProjectId}", new { Name = $"Renamed {Guid.NewGuid():N}", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(7) })),
+        new ForeignIdCase("DELETE projects/{projectIdentifier}", "id", c => Send(HttpMethod.Delete, $"projects/{c.Target.ProjectId}")),
+        new ForeignIdCase("GET projects/{projectIdentifier}/sets", "id", c => Get($"projects/{c.Target.ProjectId}/sets")),
+        new ForeignIdCase("POST projects/{projectIdentifier}/sets", "other organization's project, own set",
+            c => Json(HttpMethod.Post, $"projects/{c.Target.ProjectId}/sets", new { SetIdentifiers = new[] { c.Caller.UnplayedSetId.ToString() } })),
+        new ForeignIdCase("POST projects/{projectIdentifier}/sets", "own project, other organization's set",
+            c => Json(HttpMethod.Post, $"projects/{c.Caller.ProjectId}/sets", new { SetIdentifiers = new[] { c.Target.SetId.ToString() } })),
+        new ForeignIdCase("POST projects/{projectIdentifier}/sets", "own project, other organization's set title",
+            c => Json(HttpMethod.Post, $"projects/{c.Caller.ProjectId}/sets", new { SetIdentifiers = new[] { c.Target.SetTitle } })),
+        new ForeignIdCase("DELETE projects/{projectIdentifier}/sets", "other organization's project and set",
+            c => Json(HttpMethod.Delete, $"projects/{c.Target.ProjectId}/sets", new { SetIdentifiers = new[] { c.Target.SetId.ToString() } })),
+
+        // --- Sets ---
+        new ListCase($"GET {Sets}", "all", c => Get(Sets), w => w.SetId.ToString()),
+        new ListCase($"GET {Sets}", "expand parts and projects", c => Get($"{Sets}?$expand=parts,projects"), w => w.SetId.ToString()),
+        new ListCase($"GET {Sets}", "filter by the other organization's title", c => Get($"{Sets}?$filter=title eq '{c.Target.SetTitle}'")),
+        new ForeignIdCase($"GET {Sets}", "category of other organization", c => Get($"{Sets}?category={Uri.EscapeDataString(c.Target.CategoryName)}")),
+        new ListCase($"GET {Sets}/withoutFiles", "all", c => Get($"{Sets}/withoutFiles")),
+        new CreateCase($"POST {Sets}", "other organization's title", c => Json(HttpMethod.Post, Sets, new { Title = c.Target.SetTitle })),
+        new ExemptCase($"POST {Sets}/pdf",
+            "Creates a set in the caller's organization from an uploaded PDF; there is no id or name input that could address another organization (the title comes from OCR)."),
+        new ForeignIdCase($"GET {Sets}/{{setIdentifier}}", "id", c => Get($"{Sets}/{c.Target.SetId}")),
+        new ForeignIdCase($"GET {Sets}/{{setIdentifier}}", "title", c => Get($"{Sets}/{Uri.EscapeDataString(c.Target.SetTitle)}")),
+        new ForeignIdCase($"PUT {Sets}/{{setIdentifier}}", "id", c => Json(HttpMethod.Put, $"{Sets}/{c.Target.SetId}", new { Title = $"Renamed {Guid.NewGuid():N}" })),
+        new ForeignIdCase($"DELETE {Sets}/{{setIdentifier}}", "id", c => Send(HttpMethod.Delete, $"{Sets}/{c.Target.SetId}")),
+        new ForeignIdCase($"POST {Sets}/{{identifier}}", "zip upload to other organization's set", c => Multipart($"{Sets}/{c.Target.SetId}", "file", "parts.zip")),
+        new ForeignIdCase($"GET {Sets}/{{identifier}}/parts", "id", c => Get($"{Sets}/{c.Target.SetId}/parts")),
+        new ForeignIdCase($"GET {Sets}/{{setIdentifier}}/parts/{{partIdentifier}}", "ids", c => Get($"{Sets}/{c.Target.SetId}/parts/{c.Target.PartId}")),
+        new ForeignIdCase($"PUT {Sets}/{{setIdentifier}}/parts/{{partIdentifier}}", "other organization's set, own replacement part",
+            c => Json(HttpMethod.Put, $"{Sets}/{c.Target.SetId}/parts/{c.Target.PartId}", new { PartIdentifier = c.Caller.PartId.ToString() })),
+        new ForeignIdCase($"DELETE {Sets}/{{setIdentifier}}/parts/{{partIdentifier}}", "ids", c => Send(HttpMethod.Delete, $"{Sets}/{c.Target.SetId}/parts/{c.Target.PartId}")),
+        new ForeignIdCase($"POST {Sets}/{{setIdentifier}}/parts/{{partIdentifier}}/content", "file upload to other organization's set",
+            c => Multipart($"{Sets}/{c.Target.SetId}/parts/{c.Target.PartId}/content", "file", "part.pdf")),
+        new ForeignIdCase($"POST {Sets}/{{setId:guid}}/parts/pdf", "score upload to other organization's set", c => Multipart($"{Sets}/{c.Target.SetId}/parts/pdf", "file", "score.pdf")),
+        new ForeignIdCase($"GET {Sets}/{{setIdentifier}}/categories", "id", c => Get($"{Sets}/{c.Target.SetId}/categories")),
+        new ForeignIdCase($"POST {Sets}/{{setIdentifier}}/categories", "other organization's set, own category",
+            c => Json(HttpMethod.Post, $"{Sets}/{c.Target.SetId}/categories", new { CategoryIdentifier = c.Caller.CategoryId.ToString() })),
+        new ForeignIdCase($"POST {Sets}/{{setIdentifier}}/categories", "own set, other organization's category name",
+            c => Json(HttpMethod.Post, $"{Sets}/{c.Caller.UnplayedSetId}/categories", new { CategoryIdentifier = c.Target.CategoryName })),
+        new ForeignIdCase($"DELETE {Sets}/{{setIdentifier}}/categories/{{categoryIdentifier}}", "ids",
+            c => Send(HttpMethod.Delete, $"{Sets}/{c.Target.SetId}/categories/{c.Target.CategoryId}")),
+        new ForeignIdCase($"GET {Sets}/{{setIdentifier}}/zip/token", "id", c => Get($"{Sets}/{c.Target.SetId}/zip/token")),
+        new ForeignIdCase($"GET {Sets}/{{setIdentifier}}/zip", "file download with the caller's own token", async c =>
+            await Get($"{Sets}/{c.Target.SetId}/zip?downloadToken={await DownloadTokenAsync(c)}")),
+        new ForeignIdCase($"GET {Sets}/{{setIdentifier}}/parts/{{partIdentifier}}/pdf", "file download with the caller's own token", async c =>
+            await Get($"{Sets}/{c.Target.SetId}/parts/{c.Target.PartId}/pdf?downloadToken={await DownloadTokenAsync(c)}")),
+        new ForeignIdCase("POST sheetmusic/agent/chat", "other organization's set title",
+            c => Json(HttpMethod.Post, "sheetmusic/agent/chat", new { SetName = c.Target.SetTitle, Question = "Who composed it?" })),
+
+        // --- Users and musicians: users are global, management only reaches members of the caller's organizations ---
+        new ListCase("GET musicians", "roster", c => Get("musicians")),
+        new ListCase("GET users", "all", c => Get("users"), w => w.TargetUser.User.Identifier.ToString()),
+        new ListCase("GET users/{identifier}", "me", c => Get("users/me")),
+        new ForeignIdCase("GET users/{identifier}", "member of other organization", c => Get($"users/{c.Target.TargetUser.User.Identifier}")),
+        new ForeignIdCase("PUT users/{identifier}", "member of other organization",
+            c => Json(HttpMethod.Put, $"users/{c.Target.TargetUser.User.Identifier}", new { Name = "Changed", Email = $"changed-{Guid.NewGuid():N}@isolation.test", Password = "" })),
+        new ForeignIdCase("DELETE users/{id}", "member of other organization", c => Send(HttpMethod.Delete, $"users/{c.Target.TargetUser.User.Identifier}")),
+        new ForeignIdCase("PUT users/{id}/activate", "member of other organization", c => Send(HttpMethod.Put, $"users/{c.Target.TargetUser.User.Identifier}/activate")),
+        new ForeignIdCase("PUT users/{id}/deactivate", "member of other organization", c => Send(HttpMethod.Put, $"users/{c.Target.TargetUser.User.Identifier}/deactivate")),
+        new ForeignIdCase("PUT users/{id}/parts", "member of other organization",
+            c => Json(HttpMethod.Put, $"users/{c.Target.TargetUser.User.Identifier}/parts", new { PartIds = new[] { c.Target.PartId } })),
+        new ForeignIdCase("PUT users/{id}/parts", "own member, other organization's part",
+            c => Json(HttpMethod.Put, $"users/{c.Caller.TargetUser.User.Identifier}/parts", new { PartIds = new[] { c.Target.PartId } })),
+        new ForeignIdCase("PUT users/{id}/roles", "member of other organization, band role in its band",
+            c => Json(HttpMethod.Put, $"users/{c.Target.TargetUser.User.Identifier}/roles", new { RoleName = Roles.Prosjektleder, BandId = c.Target.BandId })),
+        new ForeignIdCase("PUT users/{id}/roles", "organization role in other organization",
+            c => Json(HttpMethod.Put, $"users/{c.Target.TargetUser.User.Identifier}/roles", new { RoleName = Roles.Admin, OrganizationId = c.Target.OrganizationId })),
+        new ForeignIdCase("DELETE users/{id}/roles/{roleName}", "band role in other organization's band",
+            c => Send(HttpMethod.Delete, $"users/{c.Target.TargetUser.User.Identifier}/roles/{Roles.Musikant}?bandId={c.Target.BandId}")),
+        new ForeignIdCase("GET users/{identifier:guid}/profile-picture", "member of other organization", c => Get($"users/{c.Target.TargetUser.User.Identifier}/profile-picture")),
+        new ForeignIdCase("PUT users/{identifier:guid}/profile-picture", "member of other organization",
+            c => Multipart($"users/{c.Target.TargetUser.User.Identifier}/profile-picture", "File", "picture.png")),
+        new ForeignIdCase("DELETE users/{identifier:guid}/profile-picture", "member of other organization", c => Send(HttpMethod.Delete, $"users/{c.Target.TargetUser.User.Identifier}/profile-picture")),
+        new ExemptCase("POST users/register",
+            "Anonymous self-registration into a band given in the body; any active band may be joined (as an inactive Musikant awaiting activation by that organization's Admin)."),
+        new ExemptCase("POST token", "Anonymous login and refresh; returns only the caller's own tokens."),
+        new ExemptCase("GET users/password-requirements", "Anonymous, static password policy; no organization data."),
+        new ExemptCase("POST users/forgot-password", "Anonymous; always 200 regardless of the e-mail, so nothing is revealed."),
+        new ExemptCase("POST users/reset-password", "Anonymous; acts only on the account the e-mailed reset token was issued for."),
+
+        // --- Infrastructure ---
+        new ExemptCase("ANY alive", "Liveness probe; no data."),
+        new ExemptCase("ANY health", "Health checks (Development only); no organization data."),
+        new ExemptCase("GET openapi/{documentName}.json", "OpenAPI document; describes the API, contains no data."),
+        new ExemptCase("GET scalar/{documentName?}", "Scalar API reference UI; no data."),
+        new ExemptCase("GET scalar/scalar.js", "Scalar UI asset; no data."),
+        new ExemptCase("GET scalar/scalar.aspnetcore.js", "Scalar UI asset; no data."),
+        new ExemptCase("GET scalar/favicon.svg", "Scalar UI asset; no data."),
+    ];
+
+    public static IEnumerable<string> EndpointKeys => Cases.Select(c => c.Endpoint).Distinct(StringComparer.Ordinal);
+
+    public static IsolationCase Find(string id) => Cases.Single(c => c.Id == id);
+
+    /// <summary>Parts, projects and categories only exist in API version 1.0 (the default); everything else is called as 2.0.</summary>
+    public static HttpRequestMessage WithApiVersion(HttpRequestMessage request)
+    {
+        var path = request.RequestUri!.OriginalString.TrimStart('/');
+        if (!new[] { "parts", "projects", "categories" }.Any(p => path == p || path.StartsWith(p + "/") || path.StartsWith(p + "?")))
+            request.Headers.Add("x-api-version", "2.0");
+        return request;
+    }
+
+    private static Task<HttpRequestMessage> Get(string url) => Send(HttpMethod.Get, url);
+
+    private static Task<HttpRequestMessage> Send(HttpMethod method, string url) => Task.FromResult(new HttpRequestMessage(method, url));
+
+    private static Task<HttpRequestMessage> Json(HttpMethod method, string url, object body) =>
+        Task.FromResult(new HttpRequestMessage(method, url) { Content = JsonContent.Create(body) });
+
+    private static Task<HttpRequestMessage> Multipart(string url, string field, string fileName)
+    {
+        var content = new MultipartFormDataContent
+        {
+            { new ByteArrayContent(Encoding.UTF8.GetBytes("%PDF-1.4 isolation")), field, fileName }
+        };
+        return Task.FromResult(new HttpRequestMessage(HttpMethod.Post, url) { Content = content }.WithMethodFor(url));
+    }
+
+    private static HttpRequestMessage WithMethodFor(this HttpRequestMessage request, string url)
+    {
+        if (url.EndsWith("/profile-picture", StringComparison.Ordinal))
+            request.Method = HttpMethod.Put;
+        return request;
+    }
+
+    /// <summary>A download token the caller legitimately gets for a set in their own organization.</summary>
+    private static async Task<string> DownloadTokenAsync(CaseContext context)
+    {
+        var response = await context.Client.SendAsync(WithApiVersion(new HttpRequestMessage(HttpMethod.Get, $"{Sets}/{context.Caller.SetId}/zip/token")));
+        return response.IsSuccessStatusCode ? (await response.Content.ReadAsStringAsync()).Trim('"') : "no-token";
+    }
+
+    /// <summary>
+    /// The part index is one global search index by design (#511): the rebuild is an SBB-only operation that indexes every
+    /// organization's parts, and isolation is enforced when searching. So: org B can't trigger it, and after a real rebuild
+    /// neither organization can find the other's parts.
+    /// </summary>
+    private static async Task RebuildPartIndexAsync(CrossOrganizationFixture fixture)
+    {
+        var index = fixture.Factory.FakeIndexAdmin;
+        var seeded = index.PartIndexItems.ToList();
+        try
+        {
+            index.PartIndexItems.Clear();
+            var orgB = fixture.CreateClient(fixture.OrgB.Admin.User);
+            (await orgB.SendAsync(WithApiVersion(new HttpRequestMessage(HttpMethod.Post, "parts/index")))).StatusCode
+                .Should().BeOneOf([HttpStatusCode.Forbidden, HttpStatusCode.NotFound], "only the platform (SBB) may rebuild the global index");
+            index.PartIndexItems.Should().BeEmpty();
+
+            var orgA = fixture.CreateClient(fixture.OrgA.Admin.User);
+            (await orgA.SendAsync(WithApiVersion(new HttpRequestMessage(HttpMethod.Post, "parts/index")))).StatusCode.Should().Be(HttpStatusCode.NoContent);
+            index.PartIndexItems.Select(p => p.Id).Should().Contain(fixture.OrgA.PartId.ToString());
+
+            foreach (var (client, caller, other) in new[] { (orgA, fixture.OrgA, fixture.OrgB), (orgB, fixture.OrgB, fixture.OrgA) })
+            {
+                var own = await client.SendAsync(WithApiVersion(new HttpRequestMessage(HttpMethod.Get, $"parts/index?searchTerm={Uri.EscapeDataString(caller.PartName)}")));
+                var foreign = await client.SendAsync(WithApiVersion(new HttpRequestMessage(HttpMethod.Get, $"parts/index?searchTerm={Uri.EscapeDataString(other.PartName)}")));
+                var foreignBody = await foreign.Content.ReadAsStringAsync();
+
+                foreignBody.Should().NotContain(other.PartId.ToString(), $"{caller.Label} must not find {other.Label}'s part after a rebuild");
+                if (index.PartIndexItems.Any(p => p.Id == caller.PartId.ToString()))
+                    (await own.Content.ReadAsStringAsync()).Should().Contain(caller.PartId.ToString(), $"{caller.Label} must still find its own part, or the check proves nothing");
+            }
+        }
+        finally
+        {
+            index.PartIndexItems.Clear();
+            index.PartIndexItems.AddRange(seeded);
+        }
+    }
+}
