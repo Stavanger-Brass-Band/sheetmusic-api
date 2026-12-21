@@ -37,6 +37,13 @@ public static class Roles
     public const string Prosjektleder = "Prosjektleder";
 
     /// <summary>
+    /// Platform administrator. A plain Identity role (no <c>Membership</c> row) that only allows creating
+    /// organizations; it gives no access to any organization's sheet music. Deliberately not in <see cref="All"/>, so
+    /// organization admins cannot grant it through <c>PUT users/{id}/roles</c>.
+    /// </summary>
+    public const string PlatformAdmin = "PlatformAdmin";
+
+    /// <summary>
     /// All role names that can be assigned to a user.
     /// </summary>
     public static readonly string[] All = [Admin, Noteansvarlig, Musikant, Arkivleser, Prosjektleder];

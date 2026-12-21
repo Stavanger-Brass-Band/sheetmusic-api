@@ -18,6 +18,8 @@ public static class ConfigKeys
     public const string RateLimitingForgotPasswordWindowSeconds = "RateLimiting:ForgotPassword:WindowSeconds";
     public const string RateLimitingTokenPermitLimit = "RateLimiting:Token:PermitLimit";
     public const string RateLimitingTokenWindowSeconds = "RateLimiting:Token:WindowSeconds";
+    public const string RateLimitingPublicOrganizationPermitLimit = "RateLimiting:PublicOrganization:PermitLimit";
+    public const string RateLimitingPublicOrganizationWindowSeconds = "RateLimiting:PublicOrganization:WindowSeconds";
 
     /// <summary>
     /// Lifetime, in minutes, of issued JWT access tokens. Defaults to 15 when unset - see

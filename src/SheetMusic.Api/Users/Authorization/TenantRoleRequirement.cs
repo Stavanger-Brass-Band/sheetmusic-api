@@ -25,14 +25,21 @@ public sealed class TenantRoleRequirement : IAuthorizationRequirement
     /// <summary>Administration: Admin in the organization.</summary>
     public static readonly TenantRoleRequirement Admin = new(nameof(Admin), [Roles.Admin], []);
 
-    private TenantRoleRequirement(string name, IEnumerable<string> organizationRoles, IEnumerable<string> bandRoles)
+    /// <summary>Membership: any role in the organization, organization-wide or in one of its bands.</summary>
+    public static readonly TenantRoleRequirement Member = new(nameof(Member), Roles.All, Roles.All, anyMembership: true);
+
+    private TenantRoleRequirement(string name, IEnumerable<string> organizationRoles, IEnumerable<string> bandRoles, bool anyMembership = false)
     {
         Name = name;
+        AnyMembership = anyMembership;
         OrganizationRoles = new HashSet<string>(organizationRoles, StringComparer.OrdinalIgnoreCase);
         BandRoles = new HashSet<string>(bandRoles, StringComparer.OrdinalIgnoreCase);
     }
 
     public string Name { get; }
+
+    /// <summary>Met by being in the resource's tenant at all, regardless of role.</summary>
+    public bool AnyMembership { get; }
 
     /// <summary>Roles that satisfy the requirement when held organization-wide in the resource's organization.</summary>
     public IReadOnlySet<string> OrganizationRoles { get; }

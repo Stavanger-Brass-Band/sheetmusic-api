@@ -1,4 +1,4 @@
-﻿using Azure;
+using Azure;
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Microsoft.Extensions.Configuration;
@@ -216,7 +216,25 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
         if (identifier.HasLegacyFallback)
             await GetContainer().GetBlobClient(identifier.LegacyBlobPath).DeleteIfExistsAsync();
     }
-    public async Task AddProfilePictureAsync(string blobName, Stream contentStream, CancellationToken cancellationToken)
+    public Task AddProfilePictureAsync(string blobName, Stream contentStream, CancellationToken cancellationToken) =>
+        AddImageAsync(blobName, contentStream, "profile picture", cancellationToken);
+
+    public Task<Stream> GetProfilePictureAsync(string blobName, CancellationToken cancellationToken) =>
+        GetImageAsync(blobName, "Profile picture", cancellationToken);
+
+    public Task DeleteProfilePictureAsync(string blobName, CancellationToken cancellationToken) =>
+        DeleteImageAsync(blobName, "profile picture", cancellationToken);
+
+    public Task AddOrganizationLogoAsync(string blobName, Stream contentStream, CancellationToken cancellationToken) =>
+        AddImageAsync(blobName, contentStream, "organization logo", cancellationToken);
+
+    public Task<Stream> GetOrganizationLogoAsync(string blobName, CancellationToken cancellationToken) =>
+        GetImageAsync(blobName, "Organization logo", cancellationToken);
+
+    public Task DeleteOrganizationLogoAsync(string blobName, CancellationToken cancellationToken) =>
+        DeleteImageAsync(blobName, "organization logo", cancellationToken);
+
+    private async Task AddImageAsync(string blobName, Stream contentStream, string description, CancellationToken cancellationToken)
     {
         try
         {
@@ -229,11 +247,11 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
         }
         catch (Exception ex)
         {
-            throw new BlobInteractionError("Error occurred when uploading profile picture", ex);
+            throw new BlobInteractionError($"Error occurred when uploading {description}", ex);
         }
     }
 
-    public async Task<Stream> GetProfilePictureAsync(string blobName, CancellationToken cancellationToken)
+    private async Task<Stream> GetImageAsync(string blobName, string description, CancellationToken cancellationToken)
     {
         try
         {
@@ -241,7 +259,7 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
         }
         catch (RequestFailedException ex) when (ex.Status == 404)
         {
-            throw new FileNotFoundException("Profile picture blob was not found", blobName, ex);
+            throw new FileNotFoundException($"{description} blob was not found", blobName, ex);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -249,11 +267,11 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
         }
         catch (Exception ex)
         {
-            throw new BlobInteractionError("Error occurred when reading profile picture", ex);
+            throw new BlobInteractionError($"Error occurred when reading {description.ToLowerInvariant()}", ex);
         }
     }
 
-    public async Task DeleteProfilePictureAsync(string blobName, CancellationToken cancellationToken)
+    private async Task DeleteImageAsync(string blobName, string description, CancellationToken cancellationToken)
     {
         try
         {
@@ -265,8 +283,7 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
         }
         catch (Exception ex)
         {
-            throw new BlobInteractionError("Error occurred when deleting profile picture", ex);
+            throw new BlobInteractionError($"Error occurred when deleting {description}", ex);
         }
     }
 }
-

@@ -144,6 +144,47 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         (await db.Projects.IgnoreQueryFilters().AnyAsync(p => p.Id == orgA.ProjectId)).Should().BeTrue();
     }
 
+    [Fact]
+    public async Task OrganizationEndpoints_ShouldBeNotFound_ForOtherOrganization_AndChangeNothing()
+    {
+        var orgAClient = OrganizationsClient(TestUser.Administrator);
+        var orgBClient = OrganizationsClient(orgBAdmin);
+        var orgAPath = $"organizations/{orgA.OrganizationId}";
+        var orgBPath = $"organizations/{orgB.OrganizationId}";
+
+        (await orgAClient.GetAsync(orgAPath)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await orgBClient.GetAsync(orgBPath)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await orgAClient.GetAsync(orgBPath)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.GetAsync(orgAPath)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.GetAsync($"{orgAPath}/logo")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.PutAsJsonAsync(orgAPath, new { Name = "Hijacked", ShortName = "HJ" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        using (var logo = new MultipartFormDataContent { { new ByteArrayContent([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]), "file", "logo.png" } })
+            (await orgBClient.PutAsync($"{orgAPath}/logo", logo)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.DeleteAsync($"{orgAPath}/logo")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await db.Organizations.SingleAsync(o => o.Id == orgA.OrganizationId)).Name.Should().NotBe("Hijacked");
+    }
+
+    [Fact]
+    public async Task UpdateOrganization_ShouldBeForbidden_ForSameOrganizationNonAdmin()
+    {
+        var musikant = OrganizationsClient(TestUser.Musikant);
+
+        (await musikant.GetAsync($"organizations/{orgA.OrganizationId}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await musikant.PutAsJsonAsync($"organizations/{orgA.OrganizationId}", new { Name = "Changed", ShortName = "CH" }))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+    }
+
+    private HttpClient OrganizationsClient(TestUser user)
+    {
+        var client = factory.CreateClientWithTestToken(user);
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+        return client;
+    }
+
     // Secondary resources in a write's body (follow-up from #500): the primary resource is the caller's own, the
     // referenced one belongs to the other organization and must be not found, not attached.
 
@@ -257,6 +298,40 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         (await musikantClient.GetAsync($"sheetmusic/sets/{orgB.UnplayedSetId}/zip/token")).StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    /// <summary>
+    /// Every anonymous endpoint, and why it can't leak another organization's data. A new [AllowAnonymous] action
+    /// fails this test until it is reviewed and listed here.
+    /// </summary>
+    private static readonly string[] IntentionallyAnonymousEndpoints =
+    [
+        // Identity: no tenant data.
+        "UsersController.AuthenticateAsync",
+        "UsersController.RegisterAsync",
+        "UsersController.GetPasswordRequirementsAsync",
+        "UsersController.ForgotPasswordAsync",
+        "UsersController.ResetPasswordAsync",
+        // Download token scoped to the token owner's organizations (see AnonymousDownload test below).
+        "SheetMusicController.GetSinglePartFile",
+        "SheetMusicController.GetPartsForSetAzZip",
+        // Login page profile (#518): name, short name, slug and logo of an active organization by exact slug only.
+        "OrganizationsController.GetPublicOrganization",
+        "OrganizationsController.GetPublicLogo",
+    ];
+
+    [Fact]
+    public void AnonymousEndpoints_ShouldOnlyBeTheIntentionallyAnonymousOnes()
+    {
+        var anonymous = typeof(Program).Assembly.GetTypes()
+            .Where(t => typeof(Microsoft.AspNetCore.Mvc.ControllerBase).IsAssignableFrom(t) && !t.IsAbstract)
+            .SelectMany(t => t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly)
+                .Where(m => m.IsDefined(typeof(Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute), true)
+                    || t.IsDefined(typeof(Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute), true))
+                .Select(m => $"{t.Name}.{m.Name}"))
+            .ToList();
+
+        anonymous.Should().BeEquivalentTo(IntentionallyAnonymousEndpoints);
+    }
+
     [Fact]
     public async Task AnonymousDownload_ShouldBeScopedToTheTokenOwnersOrganizations()
     {
@@ -277,6 +352,146 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
             .StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await anonymousClient.GetAsync($"sheetmusic/sets/{orgB.SetId}/zip"))
             .StatusCode.Should().Be(HttpStatusCode.NotFound, "without a token there is no tenant, so nothing is visible");
+    }
+
+    // X-Band-Id narrows list endpoints (#502); it is not the security boundary.
+
+    public static TheoryData<string> ListRoutes => new()
+    {
+        "sheetmusic/sets",
+        "parts",
+        "categories",
+        "projects",
+        "musicians?api-version=2.0",
+    };
+
+    [Theory]
+    [MemberData(nameof(ListRoutes))]
+    public async Task Lists_ShouldBeNarrowedToHeaderBand_ForUserInSeveralBands(string route)
+    {
+        var client = factory.CreateClientWithTestToken(await CreateAdminOfBothOrganizationsAsync());
+
+        var orgAList = await GetStringAsync(client, route, orgA.BandId);
+        orgA.AssertListed(orgAList, route);
+        orgB.AssertNotListed(orgAList);
+
+        var orgBList = await GetStringAsync(client, route, orgB.BandId);
+        orgB.AssertListed(orgBList, route);
+        orgA.AssertNotListed(orgBList);
+    }
+
+    [Theory]
+    [MemberData(nameof(ListRoutes))]
+    public async Task Lists_ShouldContainEveryReachableBand_WhenHeaderIsMissingAndUserHasSeveralBands(string route)
+    {
+        var list = await GetStringAsync(factory.CreateClientWithTestToken(await CreateAdminOfBothOrganizationsAsync()), route);
+
+        orgA.AssertListed(list, route);
+        orgB.AssertListed(list, route);
+    }
+
+    [Theory]
+    [MemberData(nameof(ListRoutes))]
+    public async Task Lists_ShouldUseTheOnlyBand_WhenHeaderIsMissing(string route)
+    {
+        // Org B has a single band, so the org B admin reaches exactly one band.
+        var list = await GetStringAsync(factory.CreateClientWithTestToken(orgBAdmin), route);
+
+        orgB.AssertListed(list, route);
+        orgA.AssertNotListed(list);
+    }
+
+    [Theory]
+    [MemberData(nameof(ListRoutes))]
+    public async Task Lists_ShouldBeNotFound_WhenHeaderBandIsUnreachableUnknownOrMalformed(string route)
+    {
+        var client = factory.CreateClientWithTestToken(orgBAdmin);
+
+        foreach (var bandId in new[] { orgA.BandId.ToString(), Guid.NewGuid().ToString(), "not-a-guid" })
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, route);
+            request.Headers.Add(ActiveBandScope.HeaderName, bandId);
+            var response = await client.SendAsync(request);
+
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound, $"{route} with {bandId}");
+            orgA.AssertNotListed(await response.Content.ReadAsStringAsync());
+        }
+    }
+
+    [Theory]
+    [InlineData("sheetmusic/sets")]
+    [InlineData("categories")]
+    public async Task ArchiveLists_ShouldBeOrganizationLevel_ForUserWithOnlyOrganizationRoles(string route)
+    {
+        var arkivleser = new TestUser
+        {
+            Identifier = Guid.NewGuid(),
+            Name = "Arkivleser Org B",
+            Email = $"arkivleser-orgb-{Guid.NewGuid():N}@user.com",
+            Password = "IntgTest123!"
+        };
+        await CreateUserAsync(arkivleser, new Membership { OrganizationId = orgB.OrganizationId, Role = Roles.Arkivleser });
+
+        var list = await GetStringAsync(factory.CreateClientWithTestToken(arkivleser), route);
+
+        orgB.AssertListed(list, route);
+        orgA.AssertNotListed(list);
+    }
+
+    [Fact]
+    public async Task SingleResourceEndpoints_ShouldIgnoreHeader()
+    {
+        var client = factory.CreateClientWithTestToken(await CreateAdminOfBothOrganizationsAsync());
+
+        foreach (var header in new[] { orgB.BandId.ToString(), Guid.NewGuid().ToString() })
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, $"projects/{orgA.ProjectId}");
+            request.Headers.Add(ActiveBandScope.HeaderName, header);
+            (await client.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.OK, header);
+        }
+    }
+
+    private async Task<TestUser> CreateAdminOfBothOrganizationsAsync()
+    {
+        var user = new TestUser
+        {
+            Identifier = Guid.NewGuid(),
+            Name = "Admin A and B",
+            Email = $"admin-ab-{Guid.NewGuid():N}@user.com",
+            Password = "IntgTest123!",
+            IsAdministrator = true
+        };
+        await CreateUserAsync(user,
+            new Membership { OrganizationId = orgA.OrganizationId, Role = Roles.Admin },
+            new Membership { OrganizationId = orgB.OrganizationId, Role = Roles.Admin });
+        return user;
+    }
+
+    private async Task CreateUserAsync(TestUser user, params Membership[] memberships)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+
+        (await userManager.CreateAsync(user.AsApplicationUser(), user.Password)).Succeeded.Should().BeTrue();
+        if (user.IsAdministrator)
+            (await userManager.AddToRoleAsync((await userManager.FindByIdAsync(user.Identifier.ToString()))!, Roles.Admin)).Succeeded.Should().BeTrue();
+        foreach (var membership in memberships)
+        {
+            membership.Id = Guid.NewGuid();
+            membership.UserId = user.Identifier;
+            db.Memberships.Add(membership);
+        }
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task<string> GetStringAsync(HttpClient client, string route, Guid bandId)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, route);
+        request.Headers.Add(ActiveBandScope.HeaderName, bandId.ToString());
+        var response = await client.SendAsync(request);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, route);
+        return await response.Content.ReadAsStringAsync();
     }
 
     private static async Task<string> GetDownloadTokenAsync(HttpClient client, Guid setId)

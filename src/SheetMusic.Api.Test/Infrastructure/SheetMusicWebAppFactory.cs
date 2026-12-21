@@ -68,6 +68,8 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
         builder.UseSetting("RateLimiting:Token:WindowSeconds", "60");
         builder.UseSetting("RateLimiting:ForgotPassword:PermitLimit", "1000");
         builder.UseSetting("RateLimiting:ForgotPassword:WindowSeconds", "60");
+        builder.UseSetting("RateLimiting:PublicOrganization:PermitLimit", "1000");
+        builder.UseSetting("RateLimiting:PublicOrganization:WindowSeconds", "60");
 
         builder.ConfigureTestServices(services =>
         {
@@ -173,6 +175,7 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
         roleManager.CreateAsync(new IdentityRole<Guid> { Name = Roles.Musikant }).GetAwaiter().GetResult();
         roleManager.CreateAsync(new IdentityRole<Guid> { Name = Roles.Arkivleser }).GetAwaiter().GetResult();
         roleManager.CreateAsync(new IdentityRole<Guid> { Name = Roles.Prosjektleder }).GetAwaiter().GetResult();
+        roleManager.CreateAsync(new IdentityRole<Guid> { Name = Roles.PlatformAdmin }).GetAwaiter().GetResult();
 
         SeedStavangerBrassBand(db);
 

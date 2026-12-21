@@ -7,4 +7,5 @@ public static class RateLimitPolicies
 {
     public const string ForgotPassword = "forgot-password";
     public const string Token = "token";
+    public const string PublicOrganization = "public-organization";
 }
