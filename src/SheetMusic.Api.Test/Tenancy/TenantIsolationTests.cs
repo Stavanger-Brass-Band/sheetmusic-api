@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Parts;
 using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.Authentication;
 using SheetMusic.Api.Users.Authorization;
@@ -318,6 +319,47 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
             .StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await anonymousClient.GetAsync($"sheetmusic/sets/{orgB.SetId}/zip"))
             .StatusCode.Should().Be(HttpStatusCode.NotFound, "without a token there is no tenant, so nothing is visible");
+    }
+
+    [Fact]
+    public async Task PartSearch_ShouldOnlyReturnOwnOrganizationsParts()
+    {
+        var orgAClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var orgBClient = factory.CreateClientWithTestToken(orgBAdmin);
+
+        (await orgAClient.PostAsync("parts/index", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        // Every indexed part carries its organization, including other organizations' parts (rebuild reads all).
+        var indexed = factory.FakeIndexAdmin.PartIndexItems.ToList();
+        indexed.Should().Contain(p => p.Id == orgA.PartId.ToString() && p.OrganizationId == orgA.OrganizationId.ToString());
+        indexed.Should().Contain(p => p.Id == orgB.PartId.ToString() && p.OrganizationId == orgB.OrganizationId.ToString());
+        indexed.Should().OnlyContain(p => !string.IsNullOrEmpty(p.OrganizationId));
+
+        // Both organizations' parts match the shared prefix; each caller only gets its own.
+        var orgBResult = await GetStringAsync(orgBClient, $"parts/index?searchTerm={Uri.EscapeDataString("Isolation part")}");
+        orgBResult.Should().Contain(orgB.PartId.ToString());
+        orgA.AssertNotListed(orgBResult);
+
+        var orgAResult = await GetStringAsync(orgAClient, $"parts/index?searchTerm={Uri.EscapeDataString(orgA.AliasName)}");
+        orgAResult.Should().Contain(orgA.PartId.ToString());
+        orgB.AssertNotListed(orgAResult);
+
+        // Searching for another organization's exact alias finds nothing.
+        (await orgAClient.GetAsync($"parts/index?searchTerm={Uri.EscapeDataString(orgB.AliasName)}"))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.GetAsync($"parts/index?searchTerm={Uri.EscapeDataString(orgA.AliasName)}"))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public void PartSearchFilter_ShouldRestrictToTheGivenOrganizations_AndFailClosedWithoutAny()
+    {
+        var a = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        var b = Guid.Parse("22222222-2222-2222-2222-222222222222");
+
+        PartSearchFilter.ForOrganizations([b, a, a]).Should()
+            .Be("search.in(organizationId, '11111111-1111-1111-1111-111111111111,22222222-2222-2222-2222-222222222222', ',')");
+        PartSearchFilter.ForOrganizations([]).Should().BeNull();
     }
 
     private static async Task<string> GetDownloadTokenAsync(HttpClient client, Guid setId)
