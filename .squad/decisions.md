@@ -17,6 +17,23 @@
 - Seed rows use `InsertData` in the migration (not `HasData`), so later edits via organization endpoints (#505) don't fight the model snapshot.
 - Migrations should now be generated with dotnet-ef 11 (matches EF 11 runtime; the generator reformats the snapshot and prefixes migration class names with the timestamp).
 
+### 2026-12-21: Role → Membership mapping and dual-write (#493)
+
+#### Role → Membership mapping and dual-write (#493)
+
+- **By:** Baadsvik (Data Engineer)
+- Mapping lives in `SheetMusic.Api.Users.Authorization.RoleMembershipMapping` (Musikant, Prosjektleder → band SBB; Arkivleser, Noteansvarlig, Admin → organization Stavanger Brass Band, `BandId = null`). Unknown roles throw. Migration `CopyUserRolesToMemberships` duplicates the literals on purpose (migrations must not depend on app code that can change).
+- Until #507/#515, every writer of `AspNetUserRoles` must also write `Memberships`: `AssignRole`, `RemoveRole`, `POST users/register` (default Musikant) and the dev `DatabaseSeeder`. The `Membership` is added to the scoped `SheetMusicContext` before the `UserManager` call, so both land in one `SaveChanges`.
+- `AssignRole` also heals a missing membership when the user already has the Identity role; `RemoveRole` removes a stray membership even when the Identity role is already gone.
+- Migration `Down()` deletes only SBB-scoped memberships still backed by an `AspNetUserRoles` row; re-running `Up` recreates them. Memberships created any other way survive.
+- Any new role added to `Roles.All` must be added to both the mapping and (via a new migration) the backfill; `RoleMembershipMappingTests` fails if the mapping is missing.
+
+### 2026-12-21: Reconcile Memberships before Membership becomes source of truth (#507)
+
+- **By:** Lead (review, user-approved)
+- #507 must reconcile `Memberships` against `AspNetUserRoles` before Membership becomes the source of truth: re-run the #493 backfill, and delete SBB memberships with a mapped role that is not backed by an `AspNetUserRoles` row.
+- Unmapped roles on assign/remove return `409 RoleNotMappedError` (refines the #493 "unknown roles throw" behavior at the API boundary).
+
 ## Governance
 
 - All meaningful changes require team consensus
