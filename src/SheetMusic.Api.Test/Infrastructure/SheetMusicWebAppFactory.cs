@@ -173,6 +173,24 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
         SeedUser(userManager, db, TestUser.Administrator, Roles.Admin);
         SeedUser(userManager, db, TestUser.Prosjektleder, Roles.Prosjektleder);
 
+        // The in-memory database doesn't run the migration that seeds the SBB organization and bands, and
+        // AuthResolver only lets users reach existing, active tenants.
+        if (!db.Organizations.Any(o => o.Id == TenantSeed.StavangerBrassBandOrganizationId))
+        {
+            db.Organizations.Add(new Organization
+            {
+                Id = TenantSeed.StavangerBrassBandOrganizationId,
+                Name = "Stavanger Brass Band",
+                ShortName = "SBB",
+                Slug = "sbb",
+                Bands =
+                [
+                    new Band { Id = TenantSeed.SbbBandId, Name = "Stavanger Brass Band", ShortName = "SBB" },
+                    new Band { Id = TenantSeed.SbbUngBandId, Name = "SBB Ung", ShortName = "SBB Ung", SortOrder = 1 }
+                ]
+            });
+        }
+
         db.SaveChanges();
     }
 

@@ -19,12 +19,12 @@ namespace SheetMusic.Api.Sets;
 /// This controller contains endpoints for managing Category resources.
 /// Categories are used to tag sheet music sets.
 ///
-/// PS! Creating, updating and deleting categories require Noteansvarlig or Administrator privileges.
+/// PS! Creating, updating and deleting categories require Noteansvarlig or Administrator in the resource's organization.
 /// </summary>
 [Authorize]
 [ApiController]
 [Produces("application/json")]
-public class CategoriesController(IMediator mediator) : ControllerBase
+public class CategoriesController(IMediator mediator, IAuthorizationService authorizationService) : ControllerBase
 {
     /// <summary>
     /// Gets a list of all available categories. OData filtering is supported, e.g. $filter=name eq 'march'.
@@ -60,18 +60,22 @@ public class CategoriesController(IMediator mediator) : ControllerBase
 
     /// <summary>
     /// Adds a new category.
-    /// Requires Noteansvarlig or Administrator privileges.
+    /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="request">Details about the new category</param>
     /// <response code="200">Details about the newly created category</response>
     /// <response code="400">If provided input is invalid. Should include a body with ProblemDetails-formatted errors.</response>
     /// <response code="409">A category with the same name already exists</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpPost("categories")]
     public async Task<ActionResult<ApiCategory>> AddNewCategory(CategoryRequest request)
     {
+        // Categories are created in Stavanger Brass Band (see AddCategory).
+        if (await this.AuthorizeTenantAsync(authorizationService, OrganizationResource.StavangerBrassBand, TenantRoleRequirement.ManageMusic, "categories") is { } denied)
+            return denied;
+
         var category = await mediator.Send(new AddCategory(request.Name, request.Inactive ?? false));
 
         return new ApiCategory(category);
@@ -79,7 +83,7 @@ public class CategoriesController(IMediator mediator) : ControllerBase
 
     /// <summary>
     /// Updates the category identified by <paramref name="categoryIdentifier"/>.
-    /// Requires Noteansvarlig or Administrator privileges.
+    /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="categoryIdentifier">A value uniquely identifying the category. Either guid or name</param>
     /// <param name="request">Updated details for the category</param>
@@ -87,7 +91,7 @@ public class CategoriesController(IMediator mediator) : ControllerBase
     /// <response code="404">Category not found</response>
     /// <response code="409">A different category with the same name already exists</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpPut("categories/{categoryIdentifier}")]
     public async Task<ActionResult<ApiCategory>> UpdateCategory(string categoryIdentifier, CategoryRequest request)
@@ -96,6 +100,9 @@ public class CategoriesController(IMediator mediator) : ControllerBase
 
         if (category is null)
             return NotFound(new ProblemDetails { Detail = $"Category '{categoryIdentifier}' was not found" });
+
+        if (await AuthorizeManageCategoryAsync(category, categoryIdentifier) is { } denied)
+            return denied;
 
         await mediator.Send(new UpdateCategory(category.Id, request));
 
@@ -109,14 +116,14 @@ public class CategoriesController(IMediator mediator) : ControllerBase
 
     /// <summary>
     /// Deletes the category identified by <paramref name="categoryIdentifier"/>.
-    /// Requires Noteansvarlig or Administrator privileges.
+    /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="categoryIdentifier">A value uniquely identifying the category. Either guid or name</param>
     /// <response code="204">Category was deleted successfully</response>
     /// <response code="404">Category not found</response>
     /// <response code="409">Category is assigned to one or more sets and cannot be deleted</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Noteansvarlig or Administrator)</response>
+    /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpDelete("categories/{categoryIdentifier}")]
     public async Task<ActionResult> DeleteCategory(string categoryIdentifier)
@@ -126,9 +133,15 @@ public class CategoriesController(IMediator mediator) : ControllerBase
         if (category is null)
             return NotFound(new ProblemDetails { Detail = $"Category '{categoryIdentifier}' was not found" });
 
+        if (await AuthorizeManageCategoryAsync(category, categoryIdentifier) is { } denied)
+            return denied;
+
         await mediator.Send(new DeleteCategory(category.Id));
 
         return NoContent();
     }
+
+    private Task<ActionResult?> AuthorizeManageCategoryAsync(Database.Entities.Category category, string categoryIdentifier) =>
+        this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(category.OrganizationId), TenantRoleRequirement.ManageMusic, $"categories/{categoryIdentifier}");
 }
 

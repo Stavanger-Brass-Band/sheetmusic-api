@@ -1,26 +1,30 @@
 ﻿namespace SheetMusic.Api.Users.Authorization;
 
 /// <summary>
-/// Names of the authorization policies registered in <c>AddSheetMusicAuthentication</c>. Kept separate
-/// from the role names in <see cref="Roles"/> so the set of roles satisfying a policy is defined in one
-/// place instead of being duplicated across every <c>[Authorize]</c> attribute.
+/// Names of the authorization policies registered in <c>AddSheetMusicAuthentication</c>. Each policy is backed by a
+/// tenant-aware <see cref="TenantRoleRequirement"/> instead of a context-free role check: as an endpoint attribute it
+/// only admits users holding a qualifying role in some tenant, and controllers then call
+/// <see cref="TenantAuthorizationExtensions.AuthorizeTenantAsync"/> with the loaded resource (or, for creates, the
+/// target organization/band) to check the role in the resource's own organization or band.
 /// </summary>
 public static class AuthPolicy
 {
     /// <summary>
-    /// Requires the <see cref="Roles.Admin"/> role. Used for user administration and rebuilding the part index.
+    /// <see cref="TenantRoleRequirement.Admin"/>: <see cref="Roles.Admin"/> in the organization. Used for user
+    /// administration and rebuilding the part index.
     /// </summary>
     public const string Admin = "AdminOnly";
 
     /// <summary>
-    /// Requires <see cref="Roles.Admin"/> or <see cref="Roles.Noteansvarlig"/>. Used for every write
-    /// operation on the music catalogue: sets, parts and categories.
+    /// <see cref="TenantRoleRequirement.ManageMusic"/>: <see cref="Roles.Noteansvarlig"/> or <see cref="Roles.Admin"/>
+    /// in the resource's organization. Used for every write operation on the music catalogue: sets, parts and categories.
     /// </summary>
     public const string ManageMusic = "ManageMusic";
 
     /// <summary>
-    /// Requires <see cref="Roles.Admin"/>, <see cref="Roles.Noteansvarlig"/> or <see cref="Roles.Prosjektleder"/>.
-    /// Used for every write operation on Projects.
+    /// <see cref="TenantRoleRequirement.ManageProjects"/>: <see cref="Roles.Prosjektleder"/> in the project's band, or
+    /// <see cref="Roles.Noteansvarlig"/>/<see cref="Roles.Admin"/> in the band's organization. Used for every write
+    /// operation on Projects.
     /// </summary>
     public const string ManageProjects = "ManageProjects";
 }
