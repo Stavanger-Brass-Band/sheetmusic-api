@@ -394,6 +394,30 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
+    /// Add an existing account, by e-mail, as <c>Musikant</c> in a band of the caller's organization (#562), e.g. a
+    /// member of another organization. Admin in the band's organization only. Idempotent: an existing membership
+    /// returns 204 as well. Only the new membership is written; the response carries no data about the account or its
+    /// other memberships.
+    /// </summary>
+    /// <param name="request">The account's e-mail and the band it joins</param>
+    /// <response code="204">The account is a member of the band</response>
+    /// <response code="400">The e-mail or band is missing or invalid</response>
+    /// <response code="401">Authorization header (bearer token) is invalid</response>
+    /// <response code="403">Forbidden. User is not Admin in the band's organization</response>
+    /// <response code="404">The band is not in the caller's organizations, or no account has that e-mail</response>
+    [Authorize(AuthPolicy.Admin)]
+    [HttpPost("users/memberships")]
+    public async Task<IActionResult> AddMemberAsync([FromBody] AddMemberRequest request)
+    {
+        var (organizationId, denied) = await AuthorizeRoleScopeAsync(request.BandId, null);
+        if (denied is not null)
+            return denied;
+
+        await mediator.Send(new AddMember(request.Email, organizationId, request.BandId!.Value));
+        return NoContent();
+    }
+
+    /// <summary>
     /// Delete a user. Defaults to a soft delete (deactivation). Pass <paramref name="hardDelete"/>=true to permanently remove the user. Admin only.
     /// </summary>
     /// <param name="id">The guid of the user to delete</param>

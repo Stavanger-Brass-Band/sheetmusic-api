@@ -184,6 +184,8 @@ public static class IsolationCatalog
             c => Json(HttpMethod.Put, $"users/{c.Target.TargetUser.User.Identifier}/roles", new { RoleName = Roles.Admin, OrganizationId = c.Target.OrganizationId })),
         new ForeignIdCase("DELETE users/{id}/roles/{roleName}", "band role in other organization's band",
             c => Send(HttpMethod.Delete, $"users/{c.Target.TargetUser.User.Identifier}/roles/{Roles.Musikant}?bandId={c.Target.BandId}")),
+        new ForeignIdCase("POST users/memberships", "band in other organization",
+            c => Json(HttpMethod.Post, "users/memberships", new { Email = c.Caller.TargetUser.User.Email, BandId = c.Target.BandId })),
         new ForeignIdCase("GET users/{identifier:guid}/profile-picture", "member of other organization", c => Get($"users/{c.Target.TargetUser.User.Identifier}/profile-picture")),
         new ForeignIdCase("PUT users/{identifier:guid}/profile-picture", "member of other organization",
             c => Multipart($"users/{c.Target.TargetUser.User.Identifier}/profile-picture", "File", "picture.png")),
