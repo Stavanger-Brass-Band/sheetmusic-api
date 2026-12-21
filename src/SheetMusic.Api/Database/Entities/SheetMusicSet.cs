@@ -15,6 +15,7 @@ public class SheetMusicSet(int archiveNumber, string title)
     public string? RecordingUrl { get; internal set; }
     public string? BorrowedFrom { get; set; }
     public DateTimeOffset? BorrowedDateTime { get; set; }
+    public Guid? OrganizationId { get; set; }
 
     public List<SheetMusicPart> Parts { get; set; } = new List<SheetMusicPart>();
     public List<SheetMusicCategory> Categories { get; set; } = new List<SheetMusicCategory>();

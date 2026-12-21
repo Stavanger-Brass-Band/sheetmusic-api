@@ -1,6 +1,7 @@
 using FluentAssertions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using PdfSharp.Pdf;
 using SheetMusic.Api.BlobStorage;
@@ -281,6 +282,21 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>(JsonDefaults.Options);
         apiSet.Should().NotBeNull();
         apiSet!.RecordingUrl.Should().Be("https://example.com/recording.mp3");
+    }
+
+    [Fact]
+    public async Task AddNewSet_ShouldAssignSbbOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+
+        var response = await adminClient.PostAsJsonAsync("sheetmusic/sets", new { Title = $"Tenant set - {Guid.NewGuid()}" });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>(JsonDefaults.Options);
+        using var scope = factory.TestServices.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var set = await db.SheetMusicSets.SingleAsync(s => s.Id == apiSet!.Id);
+        set.OrganizationId.Should().Be(TenantSeed.StavangerBrassBandOrganizationId);
     }
 
     [Fact]

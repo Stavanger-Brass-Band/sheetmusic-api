@@ -32,7 +32,8 @@ public class AddPart(string name, int sortOrder, bool indexable, bool alwaysDisp
                 Indexable = request.Indexable,
                 AlwaysDisplay = request.AlwaysDisplay,
                 SortOrder = request.SortOrder,
-                InstrumentGroup = request.InstrumentGroup
+                InstrumentGroup = request.InstrumentGroup,
+                OrganizationId = TenantSeed.StavangerBrassBandOrganizationId
             };
 
             db.MusicParts.Add(part);

@@ -95,5 +95,36 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options) : Id
                 .IsUnique()
                 .HasFilter(null);
         });
+
+        // Tenant ownership columns (#492). Nullable until #495; no navigations so API contracts stay unchanged.
+        modelBuilder.Entity<SheetMusicSet>()
+            .HasOne<Organization>()
+            .WithMany()
+            .HasForeignKey(s => s.OrganizationId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<MusicPart>()
+            .HasOne<Organization>()
+            .WithMany()
+            .HasForeignKey(p => p.OrganizationId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<Category>()
+            .HasOne<Organization>()
+            .WithMany()
+            .HasForeignKey(c => c.OrganizationId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<Project>()
+            .HasOne<Band>()
+            .WithMany()
+            .HasForeignKey(p => p.BandId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        modelBuilder.Entity<Musician>()
+            .HasOne<Band>()
+            .WithMany()
+            .HasForeignKey(m => m.BandId)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 }

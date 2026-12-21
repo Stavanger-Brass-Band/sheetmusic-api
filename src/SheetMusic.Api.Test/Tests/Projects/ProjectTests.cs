@@ -330,6 +330,25 @@ public class ProjectTests(SheetMusicWebAppFactory factory) : IClassFixture<Sheet
     }
 
     [Fact]
+    public async Task CreateProject_ShouldAssignSbbBand()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+
+        var response = await adminClient.PostAsJsonAsync("projects", new
+        {
+            Name = $"Tenant project - {Guid.NewGuid():N}",
+            StartDate = DateTimeOffset.UtcNow.AddMonths(-1),
+            EndDate = DateTimeOffset.UtcNow.AddMonths(1)
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var createdProject = await response.Content.ReadFromJsonAsync<ApiProject>(JsonDefaults.Options);
+        using var scope = factory.TestServices.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.Projects.Single(p => p.Id == createdProject!.Id).BandId.Should().Be(TenantSeed.SbbBandId);
+    }
+
+    [Fact]
     public async Task CreateProject_ShouldPersistComments_WhenProvided()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);

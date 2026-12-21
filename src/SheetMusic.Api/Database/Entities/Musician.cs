@@ -7,6 +7,7 @@ public class Musician
 {
     public Guid Id { get; set; }
     public string? Name { get; set; }
+    public Guid? BandId { get; set; }
 
     public List<MusicianMusicPart> MusicianMusicParts { get; set; } = null!;
 

@@ -14,6 +14,7 @@ public class MusicPart
     public bool AlwaysDisplay { get; set; }
     [Column(TypeName = "varchar(50)")]
     public InstrumentGroup? InstrumentGroup { get; set; }
+    public Guid? OrganizationId { get; set; }
 
     public List<SheetMusicPart> Parts { get; set; } = null!;
     public List<MusicianMusicPart> MusicianMusicParts { get; set; } = null!;

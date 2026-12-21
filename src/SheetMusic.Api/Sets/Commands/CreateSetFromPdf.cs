@@ -34,7 +34,12 @@ public sealed class CreateSetFromPdf(Stream pdfContent) : IRequest<SheetMusicSet
             var archiveNumber = await db.SheetMusicSets.AnyAsync(cancellationToken)
                 ? await db.SheetMusicSets.MaxAsync(set => set.ArchiveNumber, cancellationToken) + 1
                 : 1;
-            var set = new SheetMusicSet(archiveNumber, metadata.Title) { Composer = metadata.Composer, Arranger = metadata.Arranger };
+            var set = new SheetMusicSet(archiveNumber, metadata.Title)
+            {
+                Composer = metadata.Composer,
+                Arranger = metadata.Arranger,
+                OrganizationId = TenantSeed.StavangerBrassBandOrganizationId
+            };
             db.SheetMusicSets.Add(set);
             await db.SaveChangesAsync(cancellationToken);
             try
