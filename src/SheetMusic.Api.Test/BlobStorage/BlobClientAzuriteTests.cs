@@ -184,7 +184,7 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         mediator.Setup(instance => instance.Send(It.IsAny<GetPartOnSet>(), It.IsAny<CancellationToken>())).ReturnsAsync(assignment);
         mediator.Setup(instance => instance.Send(It.IsAny<GetMusicPart>(), It.IsAny<CancellationToken>())).ReturnsAsync(replacementPart);
 
-        await new ChangePartOnSet.Handler(db, mediator.Object, blobClient)
+        await new ChangePartOnSet.Handler(db, mediator.Object, blobClient, NullLogger<ChangePartOnSet.Handler>.Instance)
             .Handle(new ChangePartOnSet(set.Id.ToString(), currentPart.Id.ToString(), replacementPart.Id.ToString()), CancellationToken.None);
 
         (await container.GetBlobClient($"{organizationId}/{set.Id}/{replacementPart.Id}.pdf").DownloadContentAsync()).Value.Content.ToString().Should().Be("pdf");
