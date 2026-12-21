@@ -184,6 +184,7 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
         var bandId = await AddBandAsync(SbbOrganizationId, sortOrder: 50, inactive: false);
         var client = await CreateClientAsync((role, scope));
         client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+        var renamed = $"Renamed band {Guid.NewGuid():N}";
 
         var post = await client.PostAsJsonAsync($"organizations/{SbbOrganizationId}/bands", new { Name = $"New band {Guid.NewGuid():N}", ShortName = "NB", SortOrder = 99 });
         var put = await client.PutAsJsonAsync($"organizations/{SbbOrganizationId}/bands/{bandId}", new { Name = renamed, ShortName = "RN", SortOrder = 51, Inactive = true });
