@@ -535,6 +535,75 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         }
     }
 
+    // Musician membership is per band (#509).
+
+    [Fact]
+    public async Task AssignParts_ShouldKeepDifferentPartsPerBand_AndListOnlyTheHeaderBandsMusicians()
+    {
+        var client = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var player = new TestUser
+        {
+            Identifier = Guid.NewGuid(),
+            Name = "Two Band Player",
+            Email = $"two-bands-{Guid.NewGuid():N}@user.com",
+            Password = "IntgTest123!"
+        };
+        await CreateUserAsync(player,
+            new Membership { OrganizationId = orgA.OrganizationId, BandId = TenantSeed.SbbBandId, Role = Roles.Musikant },
+            new Membership { OrganizationId = orgA.OrganizationId, BandId = TenantSeed.SbbUngBandId, Role = Roles.Musikant });
+        var ungPartId = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.MusicParts.Add(new MusicPart { Id = ungPartId, Name = $"Ung part {Guid.NewGuid():N}", OrganizationId = orgA.OrganizationId });
+            await db.SaveChangesAsync();
+        }
+
+        (await client.PutAsJsonAsync($"users/{player.Identifier}/parts?api-version=2.0&bandId={TenantSeed.SbbBandId}", new { PartIds = new[] { orgA.PartId } }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        var headerRequest = new HttpRequestMessage(HttpMethod.Put, $"users/{player.Identifier}/parts?api-version=2.0") { Content = JsonContent.Create(new { PartIds = new[] { ungPartId } }) };
+        headerRequest.Headers.Add(ActiveBandScope.HeaderName, TenantSeed.SbbUngBandId.ToString());
+        (await client.SendAsync(headerRequest)).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            var musicians = await db.Musicians.IgnoreQueryFilters().Include(m => m.MusicianMusicParts)
+                .Where(m => m.ApplicationUserId == player.Identifier).ToListAsync();
+            musicians.Should().HaveCount(2);
+            musicians.Single(m => m.BandId == TenantSeed.SbbBandId).MusicianMusicParts.Select(p => p.MusicPartId).Should().Equal(orgA.PartId);
+            musicians.Single(m => m.BandId == TenantSeed.SbbUngBandId).MusicianMusicParts.Select(p => p.MusicPartId).Should().Equal(ungPartId);
+        }
+
+        var sbbList = await GetStringAsync(client, "musicians?api-version=2.0", TenantSeed.SbbBandId);
+        sbbList.Should().Contain(orgA.PartId.ToString()).And.NotContain(ungPartId.ToString());
+        var ungList = await GetStringAsync(client, "musicians?api-version=2.0", TenantSeed.SbbUngBandId);
+        ungList.Should().Contain(ungPartId.ToString()).And.NotContain(orgA.PartId.ToString());
+    }
+
+    [Fact]
+    public async Task AssignParts_ShouldBeNotFound_ForOtherOrganizationsBandOrPart_AndChangeNothing()
+    {
+        var orgBClient = factory.CreateClientWithTestToken(orgBAdmin);
+        var target = $"users/{orgBAdmin.Identifier}/parts?api-version=2.0";
+
+        (await orgBClient.PutAsJsonAsync($"{target}&bandId={orgA.BandId}", new { PartIds = new[] { orgB.PartId } }))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.PutAsJsonAsync($"{target}&bandId={orgB.BandId}", new { PartIds = new[] { orgA.PartId } }))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        // A part from another organization the caller administers is still not in this band's catalog.
+        var bothClient = factory.CreateClientWithTestToken(await CreateAdminOfBothOrganizationsAsync());
+        (await bothClient.PutAsJsonAsync($"{target}&bandId={orgB.BandId}", new { PartIds = new[] { orgA.PartId } }))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await db.Musicians.IgnoreQueryFilters().AnyAsync(m => m.ApplicationUserId == orgBAdmin.Identifier && m.BandId == orgA.BandId)).Should().BeFalse();
+        (await db.Set<MusicianMusicPart>().IgnoreQueryFilters().Where(p => p.Musician.ApplicationUserId == orgBAdmin.Identifier).Select(p => p.MusicPartId).ToListAsync())
+            .Should().Equal(orgB.PartId);
+    }
+
     private async Task<TestUser> CreateAdminOfBothOrganizationsAsync()
     {
         var user = new TestUser
