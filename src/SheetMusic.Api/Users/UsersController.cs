@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Net.Http.Headers;
 using Microsoft.Extensions.Options;
 using SheetMusic.Api.Configuration;
+using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Users.Authorization;
@@ -31,7 +32,7 @@ namespace SheetMusic.Api.Users;
 [Authorize]
 [ApiController]
 [Produces("application/json")]
-public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions) : ControllerBase
+public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db) : ControllerBase
 {
     /// <summary>
     /// Authenticate using Identity and receive a JWT access token and refresh token. Supports two
@@ -82,6 +83,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
         if (!result.Succeeded)
             throw PasswordRequirementsNotMetError.FromFailedResult(result, ApiPasswordRequirements.FromPasswordOptions(identityOptions.Value.Password));
 
+        // Tracked on the context behind userManager, so AddToRoleAsync saves both stores together (#493).
+        db.Memberships.Add(RoleMembershipMapping.CreateMembership(user.Id, RoleMembershipMapping.GetScope(Roles.Musikant)));
         await userManager.AddToRoleAsync(user, Roles.Musikant);
 
         return new CreatedResult("users", new ApiUser(user));
@@ -315,6 +318,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">User or role not found</response>
+    /// <response code="409">The role has no Membership mapping</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPut("users/{id}/roles")]
     public async Task<IActionResult> AssignRoleAsync(Guid id, [FromBody] AssignRoleRequest request)
@@ -333,6 +337,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">User not found</response>
+    /// <response code="409">The user holds a role that has no Membership mapping</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpDelete("users/{id}/roles/{roleName}")]
     public async Task<IActionResult> RemoveRoleAsync(Guid id, string roleName)
