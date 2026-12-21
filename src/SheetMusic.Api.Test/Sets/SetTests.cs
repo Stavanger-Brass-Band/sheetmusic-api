@@ -385,6 +385,22 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
     }
 
     [Fact]
+    public async Task DeletePartOnSet_ShouldRemovePart_WhenBlobCleanupFails()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        await AddPartToSetAsync(testSet, part);
+        factory.BlobMock.Setup(b => b.DeletePartContentAsync(It.Is<PartRelatedToSet>(r => r.SetId == testSet.Id && r.PartId == part.Id)))
+            .ThrowsAsync(new InvalidOperationException("Blob storage is unavailable"));
+
+        var response = await adminClient.DeleteAsync($"sheetmusic/sets/{testSet.Id}/parts/{part.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await adminClient.DeleteAsync($"sheetmusic/sets/{testSet.Id}/parts/{part.Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
     public async Task DeletePartOnSet_ShouldReturn404_WhenRelationshipDoesNotExist()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
