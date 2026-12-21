@@ -1,56 +1,54 @@
 using MediatR;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
-using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Users.Authorization;
-using SheetMusic.Api.Users.Errors;
 using System;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Users.Commands;
 
-public class AssignRole(Guid userId, string roleName) : IRequest
+/// <summary>
+/// Grants <see cref="RoleName"/> to a user at band level (<see cref="BandId"/> set) or organization level
+/// (<see cref="BandId"/> null) in <see cref="OrganizationId"/>. The caller must already be authorized as Admin in
+/// that organization.
+/// </summary>
+public class AssignRole(Guid userId, string roleName, Guid organizationId, Guid? bandId) : IRequest
 {
     public Guid UserId { get; } = userId;
     public string RoleName { get; } = roleName;
+    public Guid OrganizationId { get; } = organizationId;
+    public Guid? BandId { get; } = bandId;
 
     /// <remarks>
-    /// Writes the role to both <c>AspNetUserRoles</c> and <c>Memberships</c> (#493) until the role endpoints become
-    /// tenant-aware (#507). The membership is tracked on the same scoped <see cref="SheetMusicContext"/> that backs
-    /// <see cref="UserManager{TUser}"/>, so <c>AddToRoleAsync</c> persists both in a single <c>SaveChanges</c>.
+    /// <c>Memberships</c> is the source of truth (#507); <c>AspNetUserRoles</c> is no longer written.
     /// </remarks>
-    public class Handler(UserManager<ApplicationUser> userManager, RoleManager<IdentityRole<Guid>> roleManager, SheetMusicContext db) : IRequestHandler<AssignRole>
+    public class Handler(SheetMusicContext db) : IRequestHandler<AssignRole>
     {
         public async Task Handle(AssignRole request, CancellationToken cancellationToken)
         {
-            if (!await roleManager.RoleExistsAsync(request.RoleName))
-                throw new RoleNotFoundError(request.RoleName);
+            if (!await db.IsMemberOfOrganizationAsync(request.UserId, request.OrganizationId, cancellationToken))
+                throw new NotFoundError($"users/{request.UserId}", "User not found");
 
-            var user = await userManager.FindByIdAsync(request.UserId.ToString())
-                ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
+            var role = RoleScope.Canonical(request.RoleName);
+            var exists = await db.Memberships.AnyAsync(m => m.UserId == request.UserId
+                && m.OrganizationId == request.OrganizationId
+                && m.BandId == request.BandId
+                && m.Role == role, cancellationToken);
 
-            if (!RoleMembershipMapping.TryGetScope(request.RoleName, out var scope))
-                throw new RoleNotMappedError(request.RoleName);
-
-            var hasMembership = await db.Memberships.WhereMatches(user.Id, scope).AnyAsync(cancellationToken);
-            if (!hasMembership)
-                db.Memberships.Add(RoleMembershipMapping.CreateMembership(user.Id, scope));
-
-            if (await userManager.IsInRoleAsync(user, request.RoleName))
-            {
-                if (!hasMembership)
-                    await db.SaveChangesAsync(cancellationToken);
+            if (exists)
                 return;
-            }
 
-            var result = await userManager.AddToRoleAsync(user, request.RoleName);
-
-            if (!result.Succeeded)
-                throw new IdentityOperationError(result.Errors.Select(e => e.Description));
+            db.Memberships.Add(new()
+            {
+                Id = Guid.NewGuid(),
+                UserId = request.UserId,
+                OrganizationId = request.OrganizationId,
+                BandId = request.BandId,
+                Role = role
+            });
+            await db.SaveChangesAsync(cancellationToken);
         }
     }
 }

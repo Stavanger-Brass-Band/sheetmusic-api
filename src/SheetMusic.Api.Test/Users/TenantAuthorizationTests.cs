@@ -175,6 +175,157 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
         db.Categories.Any(c => c.Id == category.Id).Should().BeTrue();
     }
 
+    // --- Role endpoints scoped to band or organization (#507) ---
+
+    [Theory]
+    [InlineData(Roles.Musikant, Sbb)]
+    [InlineData(Roles.Prosjektleder, Sbb)]
+    [InlineData(Roles.Musikant, SbbUng)]
+    [InlineData(Roles.Prosjektleder, SbbUng)]
+    [InlineData(Roles.Arkivleser, Org)]
+    [InlineData(Roles.Noteansvarlig, Org)]
+    [InlineData(Roles.Admin, Org)]
+    public async Task OrganizationAdmin_ShouldAssignAndRemoveRole_AtTheRolesLevel(string role, string scope)
+    {
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+        var target = await CreateUserAsync((Roles.Musikant, Sbb));
+        var (organizationId, bandId) = Resolve(scope);
+
+        (await admin.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(role, scope))).StatusCode.Should().Be(HttpStatusCode.OK);
+        MembershipsOf(target.Identifier).Should().ContainSingle(m => m.Role == role && m.OrganizationId == organizationId && m.BandId == bandId);
+
+        (await admin.DeleteAsync($"users/{target.Identifier}/roles/{role}?{RoleQuery(scope)}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        MembershipsOf(target.Identifier).Should().NotContain(m => m.Role == role && m.OrganizationId == organizationId && m.BandId == bandId);
+    }
+
+    [Fact]
+    public async Task RemoveRole_ShouldOnlyRemoveTheMembershipInTheGivenBand()
+    {
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+        var target = await CreateUserAsync((Roles.Musikant, Sbb), (Roles.Musikant, SbbUng));
+
+        (await admin.DeleteAsync($"users/{target.Identifier}/roles/{Roles.Musikant}?{RoleQuery(SbbUng)}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        MembershipsOf(target.Identifier).Should().ContainSingle().Which.BandId.Should().Be(TenantSeed.SbbBandId);
+    }
+
+    [Theory]
+    [InlineData(Roles.Musikant, Org)]
+    [InlineData(Roles.Prosjektleder, Org)]
+    [InlineData(Roles.Arkivleser, Sbb)]
+    [InlineData(Roles.Noteansvarlig, Sbb)]
+    [InlineData(Roles.Admin, SbbUng)]
+    [InlineData(Roles.Admin, "both")]
+    [InlineData(Roles.Musikant, "none")]
+    [InlineData("Dirigent", Org)]
+    public async Task RoleEndpoints_ShouldReturn400_WhenScopeDoesNotMatchTheRolesLevel(string role, string scope)
+    {
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+        var target = await CreateUserAsync((Roles.Musikant, Sbb));
+
+        (await admin.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(role, scope))).StatusCode.Should().Be(HttpStatusCode.BadRequest, "PUT");
+        (await admin.DeleteAsync($"users/{target.Identifier}/roles/{role}?{RoleQuery(scope)}")).StatusCode.Should().Be(HttpStatusCode.BadRequest, "DELETE");
+        MembershipsOf(target.Identifier).Should().ContainSingle("nothing is written or removed");
+    }
+
+    [Theory]
+    [InlineData(Roles.Noteansvarlig, Org)]
+    [InlineData(Roles.Arkivleser, Org)]
+    [InlineData(Roles.Prosjektleder, Sbb)]
+    [InlineData(Roles.Musikant, Sbb)]
+    public async Task RoleEndpoints_ShouldReturn403_WhenCallerIsNotAdminInTheOrganization(string callerRole, string callerScope)
+    {
+        var caller = await CreateV2ClientAsync((callerRole, callerScope));
+        var target = await CreateUserAsync((Roles.Musikant, Sbb));
+
+        (await caller.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(Roles.Admin, Org))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await caller.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(Roles.Prosjektleder, Sbb))).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await caller.DeleteAsync($"users/{target.Identifier}/roles/{Roles.Musikant}?{RoleQuery(Sbb)}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        MembershipsOf(target.Identifier).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task RoleEndpoints_ShouldReturn404_WhenScopeIsInAnotherOrganization()
+    {
+        // Admin in SBB only; the scope points at the other organization.
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+        var target = await CreateUserAsync((Roles.Musikant, OtherBand));
+
+        (await admin.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(Roles.Admin, Other))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await admin.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(Roles.Musikant, OtherBand))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await admin.DeleteAsync($"users/{target.Identifier}/roles/{Roles.Musikant}?{RoleQuery(OtherBand)}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        MembershipsOf(target.Identifier).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task RoleEndpoints_ShouldReturn404_WhenTargetUserIsOnlyInAnotherOrganization()
+    {
+        // Admin in SBB, valid SBB scope, but the user belongs to the other organization only: granting would pull a
+        // foreign user into SBB, and a 403/200 would reveal that the user exists.
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+        var target = await CreateUserAsync((Roles.Admin, Other));
+
+        (await admin.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(Roles.Admin, Org))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await admin.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(Roles.Musikant, Sbb))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await admin.DeleteAsync($"users/{target.Identifier}/roles/{Roles.Admin}?{RoleQuery(Org)}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        MembershipsOf(target.Identifier).Should().ContainSingle().Which.OrganizationId.Should().Be(otherOrganization.Id);
+    }
+
+    [Fact]
+    public async Task CrossOrganizationAdmin_ShouldGet404_ForSbbScopes_AndNotTouchSbbUsers()
+    {
+        var foreignAdmin = await CreateV2ClientAsync((Roles.Admin, Other));
+        var target = await CreateUserAsync((Roles.Musikant, Sbb));
+
+        (await foreignAdmin.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(Roles.Admin, Org))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await foreignAdmin.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(Roles.Prosjektleder, Sbb))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await foreignAdmin.DeleteAsync($"users/{target.Identifier}/roles/{Roles.Musikant}?{RoleQuery(Sbb)}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        // Its own organization's scope, but the SBB user isn't a member there.
+        (await foreignAdmin.PutAsJsonAsync($"users/{target.Identifier}/roles", RoleBody(Roles.Admin, Other))).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        MembershipsOf(target.Identifier).Should().ContainSingle().Which.BandId.Should().Be(TenantSeed.SbbBandId);
+    }
+
+    [Fact]
+    public async Task RoleEndpoints_ShouldReturn404_WhenBandOrOrganizationDoesNotExist()
+    {
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+        var target = await CreateUserAsync((Roles.Musikant, Sbb));
+
+        (await admin.PutAsJsonAsync($"users/{target.Identifier}/roles", new { RoleName = Roles.Musikant, BandId = Guid.NewGuid() })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await admin.PutAsJsonAsync($"users/{target.Identifier}/roles", new { RoleName = Roles.Admin, OrganizationId = Guid.NewGuid() })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    private async Task<HttpClient> CreateV2ClientAsync(params (string Role, string Scope)[] memberships)
+    {
+        var client = await CreateClientAsync(memberships);
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+        return client;
+    }
+
+    private object RoleBody(string role, string scope) => scope switch
+    {
+        "both" => new { RoleName = role, BandId = TenantSeed.SbbBandId, OrganizationId = SbbOrganizationId },
+        "none" => new { RoleName = role },
+        _ when Resolve(scope).BandId is { } bandId => new { RoleName = role, BandId = bandId },
+        _ => new { RoleName = role, OrganizationId = Resolve(scope).OrganizationId }
+    };
+
+    private string RoleQuery(string scope) => scope switch
+    {
+        "both" => $"bandId={TenantSeed.SbbBandId}&organizationId={SbbOrganizationId}",
+        "none" => "",
+        _ when Resolve(scope).BandId is { } bandId => $"bandId={bandId}",
+        _ => $"organizationId={Resolve(scope).OrganizationId}"
+    };
+
+    private Membership[] MembershipsOf(Guid userId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        return [.. db.Memberships.Where(m => m.UserId == userId)];
+    }
+
     [Theory]
     [InlineData(Roles.Admin, Org, HttpStatusCode.Created, HttpStatusCode.OK)]
     [InlineData(Roles.Noteansvarlig, Org, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden)]
@@ -303,6 +454,12 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
 
     private async Task<HttpClient> CreateClientAsync(params (string Role, string Scope)[] memberships)
     {
+        var testUser = await CreateUserAsync(memberships);
+        return factory.CreateClientWithTestToken(testUser);
+    }
+
+    private async Task<TestUser> CreateUserAsync(params (string Role, string Scope)[] memberships)
+    {
         var testUser = new TestUser
         {
             Identifier = Guid.NewGuid(),
@@ -323,7 +480,7 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
         }));
         await db.SaveChangesAsync();
 
-        return factory.CreateClientWithTestToken(testUser);
+        return testUser;
     }
 
     private (Guid OrganizationId, Guid? BandId) Resolve(string scope) => scope switch

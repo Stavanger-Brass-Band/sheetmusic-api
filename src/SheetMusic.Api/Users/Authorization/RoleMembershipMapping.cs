@@ -3,6 +3,9 @@ using SheetMusic.Api.Database.Entities;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.EntityFrameworkCore;
 using System.Linq;
 
 namespace SheetMusic.Api.Users.Authorization;
@@ -64,4 +67,19 @@ public static class RoleMembershipMapping
             && m.OrganizationId == scope.OrganizationId
             && m.BandId == scope.BandId
             && m.Role == scope.Role);
+
+    /// <summary>
+    /// Whether <paramref name="userId"/> (active or not) belongs to <paramref name="organizationId"/>: holds a
+    /// membership there, or - read fallback until #515 - has no memberships at all but legacy <c>AspNetUserRoles</c>
+    /// rows, which map to the organizations in <see cref="OrganizationIds"/>.
+    /// </summary>
+    public static async Task<bool> IsMemberOfOrganizationAsync(this SheetMusicContext db, Guid userId, Guid organizationId, CancellationToken cancellationToken = default)
+    {
+        if (await db.Memberships.AnyAsync(m => m.UserId == userId && m.OrganizationId == organizationId, cancellationToken))
+            return true;
+
+        return OrganizationIds.Contains(organizationId)
+            && !await db.Memberships.AnyAsync(m => m.UserId == userId, cancellationToken)
+            && await db.UserRoles.AnyAsync(userRole => userRole.UserId == userId, cancellationToken);
+    }
 }

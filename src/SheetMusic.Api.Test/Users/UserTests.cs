@@ -196,6 +196,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         await client.PostAsJsonAsync("users/register", new
         {
+            BandId = TenantSeed.SbbBandId,
             Id = Guid.NewGuid(),
             Name = "Inactive User",
             Email = email,
@@ -221,6 +222,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         var response = await client.PostAsJsonAsync("users/register", new
         {
+            BandId = TenantSeed.SbbBandId,
             Id = Guid.NewGuid(),
             Name = "New User",
             Email = $"new-{Guid.NewGuid():N}@user.com",
@@ -239,6 +241,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         var response = await client.PostAsJsonAsync("users/register", new
         {
+            BandId = TenantSeed.SbbBandId,
             Id = Guid.NewGuid(),
             Name = "Duplicate User",
             Email = TestUser.Testesen.Email,
@@ -254,6 +257,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         var response = await client.PostAsJsonAsync("users/register", new
         {
+            BandId = TenantSeed.SbbBandId,
             Id = Guid.NewGuid(),
             Name = "Weak Password User",
             Email = $"weak-{Guid.NewGuid():N}@user.com",
@@ -603,7 +607,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     {
         var client = CreateV2ClientWithTestToken(TestUser.Noteansvarlig);
 
-        var response = await client.PutAsJsonAsync($"users/{TestUser.Testesen.Identifier}/roles", new { RoleName = "Admin" });
+        var response = await client.PutAsJsonAsync($"users/{TestUser.Testesen.Identifier}/roles", OrganizationScope(Roles.Admin));
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
@@ -622,7 +626,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         (await userClient.GetAsync("parts")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
 
-        var assignResponse = await adminClient.PutAsJsonAsync($"users/{id}/roles", new { RoleName = "Noteansvarlig" });
+        var assignResponse = await adminClient.PutAsJsonAsync($"users/{id}/roles", OrganizationScope(Roles.Noteansvarlig));
         assignResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
         (await userClient.GetAsync("parts")).StatusCode.Should().Be(HttpStatusCode.OK);
@@ -1100,6 +1104,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         var registerResponse = await anonymousClient.PostAsJsonAsync("users/register", new
         {
+            BandId = TenantSeed.SbbBandId,
             Id = userId,
             Name = "Original User",
             Email = originalEmail,
@@ -1176,6 +1181,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         await anonymousClient.PostAsJsonAsync("users/register", new
         {
+            BandId = TenantSeed.SbbBandId,
             Id = Guid.NewGuid(),
             Name = "Weak Update User",
             Email = email,
@@ -1253,6 +1259,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         await client.PostAsJsonAsync("users/register", new
         {
+            BandId = TenantSeed.SbbBandId,
             Id = id,
             Name = namePrefix,
             Email = email,
@@ -1263,7 +1270,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     [Fact]
-    public async Task V2_Register_ShouldAssignMusikantRole()
+    public async Task V2_Register_ShouldCreateMusikantMembershipInBand_WithoutIdentityRole()
     {
         var anonymousClient = CreateV2Client();
         var (id, _) = await RegisterInactiveUserAsync(anonymousClient, "default-role");
@@ -1272,9 +1279,61 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var user = await userManager.FindByIdAsync(id.ToString());
 
-        (await userManager.GetRolesAsync(user!)).Should().BeEquivalentTo(["Musikant"]);
+        (await userManager.GetRolesAsync(user!)).Should().BeEmpty("Memberships is the source of truth (#507)");
         (await GetMembershipsAsync(id)).Should().ContainSingle()
             .Which.Should().BeEquivalentTo(new { OrganizationId = TenantSeed.StavangerBrassBandOrganizationId, BandId = (Guid?)TenantSeed.SbbBandId, Role = Roles.Musikant });
+    }
+
+    [Fact]
+    public async Task V2_Register_ShouldJoinTheGivenBand()
+    {
+        var id = Guid.NewGuid();
+        var response = await CreateV2Client().PostAsJsonAsync("users/register", new
+        {
+            BandId = TenantSeed.SbbUngBandId,
+            Id = id,
+            Name = "Ung",
+            Email = $"ung-{Guid.NewGuid():N}@user.com",
+            Password = "SecurePassword123!"
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        (await GetMembershipsAsync(id)).Should().ContainSingle()
+            .Which.Should().BeEquivalentTo(new { OrganizationId = TenantSeed.StavangerBrassBandOrganizationId, BandId = (Guid?)TenantSeed.SbbUngBandId, Role = Roles.Musikant });
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task V2_Register_ShouldReturnBadRequest_AndCreateNoUser_WhenBandIsMissingOrUnknown(bool unknownBand)
+    {
+        var email = $"no-band-{Guid.NewGuid():N}@user.com";
+        object request = unknownBand
+            ? new { BandId = Guid.NewGuid(), Name = "No band", Email = email, Password = "SecurePassword123!" }
+            : new { Name = "No band", Email = email, Password = "SecurePassword123!" };
+
+        var response = await CreateV2Client().PostAsJsonAsync("users/register", request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        using var scope = factory.Services.CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(email)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task V2_Register_ShouldNotAddMembership_WhenEmailAlreadyExists()
+    {
+        var (id, email) = await RegisterInactiveUserAsync(CreateV2Client(), "existing-email");
+
+        var response = await CreateV2Client().PostAsJsonAsync("users/register", new
+        {
+            BandId = TenantSeed.SbbUngBandId,
+            Name = "Again",
+            Email = email,
+            Password = "SecurePassword123!"
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await GetMembershipsAsync(id)).Should().ContainSingle().Which.BandId.Should().Be(TenantSeed.SbbBandId);
     }
 
     private async Task<List<Membership>> GetMembershipsAsync(Guid userId)
@@ -1355,75 +1414,15 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
-    [Fact]
-    public async Task V2_AssignRole_ShouldAddRoleToUser_WhenAdmin()
-    {
-        var anonymousClient = CreateV2Client();
-        var (id, _) = await RegisterInactiveUserAsync(anonymousClient, "assign-role");
+    private static object OrganizationScope(string roleName) => new { RoleName = roleName, OrganizationId = TenantSeed.StavangerBrassBandOrganizationId };
 
-        var adminClient = CreateV2ClientWithTestToken(TestUser.Administrator);
-        var response = await adminClient.PutAsJsonAsync($"users/{id}/roles", new { RoleName = "Admin" });
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    private static object ScopeFor(string roleName) => RoleScope.BandRoles.Contains(roleName)
+        ? new { RoleName = roleName, BandId = TenantSeed.SbbBandId }
+        : OrganizationScope(roleName);
 
-        using var scope = factory.Services.CreateScope();
-        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-        var user = await userManager.FindByIdAsync(id.ToString());
-        (await userManager.IsInRoleAsync(user!, "Admin")).Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task V2_AssignRole_ShouldReturnBadRequest_WhenRoleIsNotAKnownRole()
-    {
-        var adminClient = CreateV2ClientWithTestToken(TestUser.Administrator);
-        var response = await adminClient.PutAsJsonAsync($"users/{TestUser.Testesen.Identifier}/roles", new { RoleName = "NonExistentRole" });
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-    }
-
-    [Theory]
-    [InlineData("Admin")]
-    [InlineData("Noteansvarlig")]
-    [InlineData("Musikant")]
-    public async Task V2_AssignRole_ShouldAcceptRole_WhenRoleIsKnown(string roleName)
-    {
-        var anonymousClient = CreateV2Client();
-        var (id, _) = await RegisterInactiveUserAsync(anonymousClient, $"assign-{roleName.ToLowerInvariant()}");
-
-        var adminClient = CreateV2ClientWithTestToken(TestUser.Administrator);
-        var response = await adminClient.PutAsJsonAsync($"users/{id}/roles", new { RoleName = roleName });
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-
-        using var scope = factory.Services.CreateScope();
-        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-        var user = await userManager.FindByIdAsync(id.ToString());
-        (await userManager.IsInRoleAsync(user!, roleName)).Should().BeTrue();
-    }
-
-    [Fact]
-    public async Task V2_AssignRole_ShouldBeForbidden_WhenNonAdmin()
-    {
-        var client = CreateV2ClientWithTestToken(TestUser.Testesen);
-        var response = await client.PutAsJsonAsync($"users/{TestUser.Testesen.Identifier}/roles", new { RoleName = "Admin" });
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-    }
-
-    [Fact]
-    public async Task V2_RemoveRole_ShouldRemoveRoleFromUser_WhenAdmin()
-    {
-        var anonymousClient = CreateV2Client();
-        var (id, _) = await RegisterInactiveUserAsync(anonymousClient, "remove-role");
-
-        var adminClient = CreateV2ClientWithTestToken(TestUser.Administrator);
-        await adminClient.PutAsJsonAsync($"users/{id}/roles", new { RoleName = "Admin" });
-
-        var response = await adminClient.DeleteAsync($"users/{id}/roles/Admin");
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
-
-        using var scope = factory.Services.CreateScope();
-        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-        var user = await userManager.FindByIdAsync(id.ToString());
-        (await userManager.IsInRoleAsync(user!, "Admin")).Should().BeFalse();
-        (await GetMembershipsAsync(id)).Should().NotContain(m => m.Role == Roles.Admin);
-    }
+    private static string ScopeQuery(string roleName) => RoleScope.BandRoles.Contains(roleName)
+        ? $"bandId={TenantSeed.SbbBandId}"
+        : $"organizationId={TenantSeed.StavangerBrassBandOrganizationId}";
 
     [Theory]
     [InlineData(Roles.Musikant, true)]
@@ -1431,91 +1430,73 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     [InlineData(Roles.Arkivleser, false)]
     [InlineData(Roles.Noteansvarlig, false)]
     [InlineData(Roles.Admin, false)]
-    public async Task V2_AssignAndRemoveRole_ShouldKeepMembershipInSyncWithIdentityRole(string roleName, bool isSbbBandRole)
+    public async Task V2_AssignAndRemoveRole_ShouldWriteOnlyMemberships(string roleName, bool isBandRole)
     {
         var (id, _) = await RegisterInactiveUserAsync(CreateV2Client(), $"membership-{roleName.ToLowerInvariant()}");
         var adminClient = CreateV2ClientWithTestToken(TestUser.Administrator);
 
-        (await adminClient.PutAsJsonAsync($"users/{id}/roles", new { RoleName = roleName })).StatusCode.Should().Be(HttpStatusCode.OK);
-        (await adminClient.PutAsJsonAsync($"users/{id}/roles", new { RoleName = roleName })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await adminClient.PutAsJsonAsync($"users/{id}/roles", ScopeFor(roleName))).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await adminClient.PutAsJsonAsync($"users/{id}/roles", ScopeFor(roleName))).StatusCode.Should().Be(HttpStatusCode.OK, "assigning twice is a no-op");
 
-        (await GetMembershipsAsync(id)).Where(m => m.Role == roleName).Should().ContainSingle()
-            .Which.Should().BeEquivalentTo(new
-            {
-                OrganizationId = TenantSeed.StavangerBrassBandOrganizationId,
-                BandId = isSbbBandRole ? TenantSeed.SbbBandId : (Guid?)null
-            });
+        (await GetMembershipsAsync(id)).Where(m => m.Role == roleName && m.BandId == (isBandRole ? TenantSeed.SbbBandId : null)).Should().ContainSingle()
+            .Which.OrganizationId.Should().Be(TenantSeed.StavangerBrassBandOrganizationId);
+        using (var scope = factory.Services.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            (await userManager.GetRolesAsync((await userManager.FindByIdAsync(id.ToString()))!)).Should().BeEmpty("AspNetUserRoles is no longer written (#507)");
+        }
 
-        // Lower-case on purpose: Identity matches role names case-insensitively, so the membership must still be found.
-        (await adminClient.DeleteAsync($"users/{id}/roles/{roleName.ToLowerInvariant()}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        // Lower-case on purpose: role names match case-insensitively.
+        (await adminClient.DeleteAsync($"users/{id}/roles/{roleName.ToLowerInvariant()}?{ScopeQuery(roleName)}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
-        (await GetMembershipsAsync(id)).Should().NotContain(m => m.Role == roleName);
-        using var scope = factory.Services.CreateScope();
-        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-        (await userManager.IsInRoleAsync((await userManager.FindByIdAsync(id.ToString()))!, roleName)).Should().BeFalse();
+        var remaining = await GetMembershipsAsync(id);
+        remaining.Should().NotContain(m => m.Role == roleName && m.BandId == (isBandRole ? TenantSeed.SbbBandId : null));
     }
 
     [Fact]
-    public async Task V2_AssignRole_ShouldAddMissingMembership_WhenUserAlreadyHasIdentityRole()
+    public async Task V2_RemoveRole_ShouldAlsoRevokeLegacyIdentityRole_SoTheReadFallbackCannotRestoreIt()
     {
-        var (id, _) = await RegisterInactiveUserAsync(CreateV2Client(), "repair-assign");
+        var (id, email) = await RegisterInactiveUserAsync(CreateV2Client(), "legacy-revoke");
         using (var scope = factory.Services.CreateScope())
         {
+            // A pre-#493 user: only AspNetUserRoles, no memberships.
             var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
             db.Memberships.RemoveRange(db.Memberships.Where(m => m.UserId == id));
             await db.SaveChangesAsync();
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            (await userManager.AddToRoleAsync((await userManager.FindByIdAsync(id.ToString()))!, Roles.Noteansvarlig)).Succeeded.Should().BeTrue();
         }
+        var adminClient = CreateV2ClientWithTestToken(TestUser.Administrator);
+        await adminClient.PutAsJsonAsync($"users/{id}/activate", new { });
+        var userClient = factory.CreateClientWithTestToken(new TestUser { Identifier = id, Email = email, Name = "legacy-revoke", Password = "SecurePassword123!" });
+        (await userClient.GetAsync("parts")).StatusCode.Should().Be(HttpStatusCode.OK, "precondition: the fallback grants Noteansvarlig");
 
-        var response = await CreateV2ClientWithTestToken(TestUser.Administrator).PutAsJsonAsync($"users/{id}/roles", new { RoleName = Roles.Musikant });
+        (await adminClient.DeleteAsync($"users/{id}/roles/{Roles.Noteansvarlig}?{ScopeQuery(Roles.Noteansvarlig)}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        (await GetMembershipsAsync(id)).Should().ContainSingle()
-            .Which.Should().BeEquivalentTo(new { OrganizationId = TenantSeed.StavangerBrassBandOrganizationId, BandId = (Guid?)TenantSeed.SbbBandId, Role = Roles.Musikant });
+        (await userClient.GetAsync("parts")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]
-    public async Task V2_RemoveRole_ShouldRemoveLeftoverMembership_WhenUserNoLongerHasIdentityRole()
+    public async Task V2_AssignRole_ShouldReturnBadRequest_WhenRoleIsNotAKnownRole()
     {
-        var (id, _) = await RegisterInactiveUserAsync(CreateV2Client(), "repair-remove");
-        using (var scope = factory.Services.CreateScope())
-        {
-            // UserManager alone bypasses the dual-write, leaving the Musikant membership behind.
-            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-            (await userManager.RemoveFromRoleAsync((await userManager.FindByIdAsync(id.ToString()))!, Roles.Musikant)).Succeeded.Should().BeTrue();
-        }
-        (await GetMembershipsAsync(id)).Should().ContainSingle(m => m.Role == Roles.Musikant, "precondition: the membership is left over");
-
-        var response = await CreateV2ClientWithTestToken(TestUser.Administrator).DeleteAsync($"users/{id}/roles/{Roles.Musikant}");
-
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        (await GetMembershipsAsync(id)).Should().BeEmpty();
+        var adminClient = CreateV2ClientWithTestToken(TestUser.Administrator);
+        var response = await adminClient.PutAsJsonAsync($"users/{TestUser.Testesen.Identifier}/roles", OrganizationScope("NonExistentRole"));
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]
-    public async Task V2_RemoveRole_ShouldReturnConflict_WhenUserHoldsRoleWithoutMembershipMapping()
+    public async Task V2_AssignRole_ShouldBeForbidden_WhenNonAdmin()
     {
-        var (id, _) = await RegisterInactiveUserAsync(CreateV2Client(), "remove-unmapped-role");
-        var roleName = $"Unmapped{Guid.NewGuid():N}";
-
-        using (var scope = factory.Services.CreateScope())
-        {
-            var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
-            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
-            (await roleManager.CreateAsync(new IdentityRole<Guid>(roleName))).Succeeded.Should().BeTrue();
-            (await userManager.AddToRoleAsync((await userManager.FindByIdAsync(id.ToString()))!, roleName)).Succeeded.Should().BeTrue();
-        }
-
-        var response = await CreateV2ClientWithTestToken(TestUser.Administrator).DeleteAsync($"users/{id}/roles/{roleName}");
-
-        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
-        (await response.Content.ReadAsStringAsync()).Should().Contain(nameof(RoleNotMappedError));
+        var client = CreateV2ClientWithTestToken(TestUser.Testesen);
+        var response = await client.PutAsJsonAsync($"users/{TestUser.Testesen.Identifier}/roles", OrganizationScope(Roles.Admin));
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
     [Fact]
     public async Task V2_RemoveRole_ShouldBeForbidden_WhenNonAdmin()
     {
         var client = CreateV2ClientWithTestToken(TestUser.Testesen);
-        var response = await client.DeleteAsync($"users/{TestUser.Testesen.Identifier}/roles/Musikant");
+        var response = await client.DeleteAsync($"users/{TestUser.Testesen.Identifier}/roles/Musikant?{ScopeQuery(Roles.Musikant)}");
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
@@ -1523,7 +1504,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     public async Task V2_RemoveRole_ShouldBeForbidden_WhenNoteansvarlig()
     {
         var client = CreateV2ClientWithTestToken(TestUser.Noteansvarlig);
-        var response = await client.DeleteAsync($"users/{TestUser.Testesen.Identifier}/roles/Musikant");
+        var response = await client.DeleteAsync($"users/{TestUser.Testesen.Identifier}/roles/Musikant?{ScopeQuery(Roles.Musikant)}");
         response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
@@ -1718,6 +1699,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         var email = $"pw-org-{Guid.NewGuid():N}@user.com";
         await client.PostAsJsonAsync("users/register", new
         {
+            BandId = TenantSeed.SbbBandId,
             Id = Guid.NewGuid(),
             Name = "Org Reset User",
             Email = email,
@@ -1795,6 +1777,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         var email = $"inactive-fp-{Guid.NewGuid():N}@user.com";
         await client.PostAsJsonAsync("users/register", new
         {
+            BandId = TenantSeed.SbbBandId,
             Id = Guid.NewGuid(),
             Name = "Inactive FP User",
             Email = email,
@@ -1850,6 +1833,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         await client.PostAsJsonAsync("users/register", new
         {
+            BandId = TenantSeed.SbbBandId,
             Id = Guid.NewGuid(),
             Name = "Reset PW User",
             Email = email,
@@ -1914,6 +1898,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         await client.PostAsJsonAsync("users/register", new
         {
+            BandId = TenantSeed.SbbBandId,
             Id = Guid.NewGuid(),
             Name = "Reset Weak User",
             Email = email,
@@ -1977,6 +1962,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         await client.PostAsJsonAsync("users/register", new
         {
+            BandId = TenantSeed.SbbBandId,
             Id = Guid.NewGuid(),
             Name = "Lockout Test User",
             Email = email,
