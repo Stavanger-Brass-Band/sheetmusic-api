@@ -238,6 +238,36 @@ partial class AddIsScoreToMusicPart
                 b.ToTable("AspNetUsers");
             });
 
+        modelBuilder.Entity("SheetMusic.Api.Database.Entities.Band", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<bool>("Inactive")
+                    .HasColumnType("bit");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<Guid>("OrganizationId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("ShortName")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<int>("SortOrder")
+                    .HasColumnType("int");
+
+                b.HasKey("Id");
+
+                b.HasIndex("OrganizationId");
+
+                b.ToTable("Bands");
+            });
+
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Category", b =>
             {
                 b.Property<Guid>("Id")
@@ -253,6 +283,38 @@ partial class AddIsScoreToMusicPart
                 b.HasKey("Id");
 
                 b.ToTable("Categories");
+            });
+
+        modelBuilder.Entity("SheetMusic.Api.Database.Entities.Membership", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid?>("BandId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<Guid>("OrganizationId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<string>("Role")
+                    .IsRequired()
+                    .HasMaxLength(256)
+                    .HasColumnType("nvarchar(256)");
+
+                b.Property<Guid>("UserId")
+                    .HasColumnType("uniqueidentifier");
+
+                b.HasKey("Id");
+
+                b.HasIndex("BandId");
+
+                b.HasIndex("OrganizationId");
+
+                b.HasIndex("UserId", "OrganizationId", "BandId", "Role")
+                    .IsUnique();
+
+                b.ToTable("Memberships");
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.MusicPart", b =>
@@ -348,6 +410,39 @@ partial class AddIsScoreToMusicPart
                 b.HasIndex("MusicianId");
 
                 b.ToTable("MusicianMusicPart");
+            });
+
+        modelBuilder.Entity("SheetMusic.Api.Database.Entities.Organization", b =>
+            {
+                b.Property<Guid>("Id")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("uniqueidentifier");
+
+                b.Property<bool>("Inactive")
+                    .HasColumnType("bit");
+
+                b.Property<string>("LogoBlobName")
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<string>("ShortName")
+                    .IsRequired()
+                    .HasColumnType("nvarchar(max)");
+
+                b.Property<string>("Slug")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("nvarchar(100)");
+
+                b.HasKey("Id");
+
+                b.HasIndex("Slug")
+                    .IsUnique();
+
+                b.ToTable("Organizations");
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Project", b =>
@@ -593,6 +688,43 @@ partial class AddIsScoreToMusicPart
                     .IsRequired();
             });
 
+        modelBuilder.Entity("SheetMusic.Api.Database.Entities.Band", b =>
+            {
+                b.HasOne("SheetMusic.Api.Database.Entities.Organization", "Organization")
+                    .WithMany("Bands")
+                    .HasForeignKey("OrganizationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Organization");
+            });
+
+        modelBuilder.Entity("SheetMusic.Api.Database.Entities.Membership", b =>
+            {
+                b.HasOne("SheetMusic.Api.Database.Entities.Band", "Band")
+                    .WithMany("Memberships")
+                    .HasForeignKey("BandId")
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                b.HasOne("SheetMusic.Api.Database.Entities.Organization", "Organization")
+                    .WithMany("Memberships")
+                    .HasForeignKey("OrganizationId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.HasOne("SheetMusic.Api.Database.Entities.ApplicationUser", "User")
+                    .WithMany()
+                    .HasForeignKey("UserId")
+                    .OnDelete(DeleteBehavior.Cascade)
+                    .IsRequired();
+
+                b.Navigation("Band");
+
+                b.Navigation("Organization");
+
+                b.Navigation("User");
+            });
+
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.MusicPartAlias", b =>
             {
                 b.HasOne("SheetMusic.Api.Database.Entities.MusicPart", "MusicPart")
@@ -705,6 +837,11 @@ partial class AddIsScoreToMusicPart
                 b.Navigation("Musician");
             });
 
+        modelBuilder.Entity("SheetMusic.Api.Database.Entities.Band", b =>
+            {
+                b.Navigation("Memberships");
+            });
+
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Category", b =>
             {
                 b.Navigation("SheetMusicCategories");
@@ -722,6 +859,13 @@ partial class AddIsScoreToMusicPart
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Musician", b =>
             {
                 b.Navigation("MusicianMusicParts");
+            });
+
+        modelBuilder.Entity("SheetMusic.Api.Database.Entities.Organization", b =>
+            {
+                b.Navigation("Bands");
+
+                b.Navigation("Memberships");
             });
 
         modelBuilder.Entity("SheetMusic.Api.Database.Entities.Project", b =>
