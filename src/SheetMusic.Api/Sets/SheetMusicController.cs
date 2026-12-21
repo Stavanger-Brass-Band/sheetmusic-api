@@ -101,7 +101,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
                     : null,
                 Projects = expandProjects
                     ? s.ProjectConnections
-                        .Where(connection => catalogAccess.CanAccessProject(connection.Project.StartDate, connection.Project.EndDate))
+                        .Where(connection => catalogAccess.CanAccessProject(connection.Project.BandId, connection.Project.StartDate, connection.Project.EndDate))
                         .Select(connection => new ApiProjectSummary(connection.Project))
                         .ToList()
                     : null
