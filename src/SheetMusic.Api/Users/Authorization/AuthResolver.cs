@@ -26,6 +26,31 @@ public class AuthResolver(SheetMusicContext db, TenantContext tenantContext, ILo
     /// </summary>
     public async Task<ResolvedIdentity?> ResolveAsync(Guid claimUserId)
     {
+        var resolved = await LoadAsync(claimUserId);
+        if (resolved is null)
+            return null;
+
+        if (!resolved.Identity.IsInactive)
+            tenantContext.Initialize(resolved.Identity.User.Id, resolved.Identity.Memberships, resolved.BandOrganizationIds);
+
+        return resolved.Identity;
+    }
+
+    /// <summary>
+    /// Gets the reachable memberships of the active user <paramref name="userId"/> without touching the request's
+    /// <see cref="TenantContext"/>; empty for an unknown or inactive user. For callers that act on behalf of a user
+    /// other than the authenticated one, e.g. a download token holder.
+    /// </summary>
+    public async Task<IReadOnlyList<TenantMembership>> GetMembershipsAsync(Guid userId)
+    {
+        var resolved = await LoadAsync(userId);
+        return resolved is null || resolved.Identity.IsInactive ? [] : resolved.Identity.Memberships;
+    }
+
+    private sealed record LoadedIdentity(ResolvedIdentity Identity, IReadOnlyDictionary<Guid, Guid> BandOrganizationIds);
+
+    private async Task<LoadedIdentity?> LoadAsync(Guid claimUserId)
+    {
         var fallbackOrganizationIds = RoleMembershipMapping.OrganizationIds;
 
         // No query splitting is configured, so EF loads the user and all three collections in one SQL statement.
@@ -80,10 +105,7 @@ public class AuthResolver(SheetMusicContext db, TenantContext tenantContext, ILo
                 && (m.BandId is null || activeBandOrganizationIds.ContainsKey(m.BandId.Value)))
         ];
 
-        if (!loaded.User.Inactive)
-            tenantContext.Initialize(loaded.User.Id, memberships, activeBandOrganizationIds);
-
-        return new ResolvedIdentity(loaded.User, roles, memberships);
+        return new LoadedIdentity(new ResolvedIdentity(loaded.User, roles, memberships), activeBandOrganizationIds);
     }
 
     /// <summary>

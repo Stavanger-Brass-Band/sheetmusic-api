@@ -38,7 +38,7 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     {
         var projects = await mediator.Send(new GetProjectCollection(query));
 
-        return projects.Where(project => catalogAccess.CanAccessProject(project.StartDate, project.EndDate)).Select(p => new ApiProject(p)).ToList();
+        return projects.Where(project => catalogAccess.CanAccessProject(project.BandId, project.StartDate, project.EndDate)).Select(p => new ApiProject(p)).ToList();
     }
 
     /// <summary>
@@ -53,7 +53,7 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     {
         var project = await mediator.Send(new GetProject(projectIdentifier));
 
-        if (!catalogAccess.CanAccessProject(project.StartDate, project.EndDate))
+        if (!catalogAccess.CanAccessProject(project.BandId, project.StartDate, project.EndDate))
             return Forbid();
 
         return new ApiProject(project);
@@ -71,7 +71,7 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     {
         var project = await mediator.Send(new GetProject(projectIdentifier));
 
-        if (!catalogAccess.CanAccessProject(project.StartDate, project.EndDate))
+        if (!catalogAccess.CanAccessProject(project.BandId, project.StartDate, project.EndDate))
             return Forbid();
 
         var sets = await mediator.Send(new GetSetsForProject(project.Id));
