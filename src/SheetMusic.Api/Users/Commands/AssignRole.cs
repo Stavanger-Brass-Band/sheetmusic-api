@@ -33,7 +33,9 @@ public class AssignRole(Guid userId, string roleName) : IRequest
             var user = await userManager.FindByIdAsync(request.UserId.ToString())
                 ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
 
-            var scope = RoleMembershipMapping.GetScope(request.RoleName);
+            if (!RoleMembershipMapping.TryGetScope(request.RoleName, out var scope))
+                throw new RoleNotMappedError(request.RoleName);
+
             var hasMembership = await db.Memberships.WhereMatches(user.Id, scope).AnyAsync(cancellationToken);
             if (!hasMembership)
                 db.Memberships.Add(RoleMembershipMapping.CreateMembership(user.Id, scope));

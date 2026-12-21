@@ -318,6 +318,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">User or role not found</response>
+    /// <response code="409">The role has no Membership mapping</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPut("users/{id}/roles")]
     public async Task<IActionResult> AssignRoleAsync(Guid id, [FromBody] AssignRoleRequest request)
@@ -336,6 +337,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">User not found</response>
+    /// <response code="409">The user holds a role that has no Membership mapping</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpDelete("users/{id}/roles/{roleName}")]
     public async Task<IActionResult> RemoveRoleAsync(Guid id, string roleName)

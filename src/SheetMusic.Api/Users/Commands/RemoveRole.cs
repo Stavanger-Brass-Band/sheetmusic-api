@@ -36,7 +36,7 @@ public class RemoveRole(Guid userId, string roleName) : IRequest
             {
                 if (!isInRole)
                     return;
-                scope = RoleMembershipMapping.GetScope(request.RoleName);
+                throw new RoleNotMappedError(request.RoleName);
             }
 
             var memberships = await db.Memberships.WhereMatches(user.Id, scope).ToListAsync(cancellationToken);

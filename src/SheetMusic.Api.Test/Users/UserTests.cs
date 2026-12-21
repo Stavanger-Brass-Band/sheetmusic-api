@@ -1233,6 +1233,26 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     [Fact]
+    public async Task V2_RemoveRole_ShouldReturnConflict_WhenUserHoldsRoleWithoutMembershipMapping()
+    {
+        var (id, _) = await RegisterInactiveUserAsync(CreateV2Client(), "remove-unmapped-role");
+        var roleName = $"Unmapped{Guid.NewGuid():N}";
+
+        using (var scope = factory.Services.CreateScope())
+        {
+            var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            (await roleManager.CreateAsync(new IdentityRole<Guid>(roleName))).Succeeded.Should().BeTrue();
+            (await userManager.AddToRoleAsync((await userManager.FindByIdAsync(id.ToString()))!, roleName)).Succeeded.Should().BeTrue();
+        }
+
+        var response = await CreateV2ClientWithTestToken(TestUser.Administrator).DeleteAsync($"users/{id}/roles/{roleName}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(nameof(RoleNotMappedError));
+    }
+
+    [Fact]
     public async Task V2_RemoveRole_ShouldBeForbidden_WhenNonAdmin()
     {
         var client = CreateV2ClientWithTestToken(TestUser.Testesen);
