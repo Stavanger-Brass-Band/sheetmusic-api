@@ -563,6 +563,43 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         body.Should().NotContain(TenantSeed.StavangerBrassBandOrganizationId.ToString()).And.NotContain(TenantSeed.SbbBandId.ToString());
     }
 
+    [Fact]
+    public async Task V2_PlatformAdmin_ShouldListViewAndDeleteUsersWithoutMemberships_WhileOrgAdminCannotSeeThem()
+    {
+        using var warmup = CreateV2Client();
+        var orphan = await CreateUserWithMembershipsAsync();
+        var member = await CreateUserWithMembershipsAsync((TenantSeed.StavangerBrassBandOrganizationId, null, Roles.Musikant));
+        var platformAdmin = await CreateUserWithMembershipsAsync();
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            (await userManager.AddToRoleAsync((await userManager.FindByIdAsync(platformAdmin.Identifier.ToString()))!, Roles.PlatformAdmin)).Succeeded.Should().BeTrue();
+        }
+
+        var orgAdmin = CreateV2ClientWithTestToken(TestUser.Administrator);
+        (await orgAdmin.GetAsync("users/without-memberships")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await orgAdmin.GetAsync($"users/{orphan.Identifier}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgAdmin.DeleteAsync($"users/{orphan.Identifier}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        var client = CreateV2ClientWithTestToken(platformAdmin);
+        var list = await client.GetAsync("users/without-memberships");
+        list.StatusCode.Should().Be(HttpStatusCode.OK);
+        using (var document = JsonDocument.Parse(await list.Content.ReadAsStringAsync()))
+        {
+            var ids = document.RootElement.EnumerateArray().Select(user => user.GetProperty("id").GetGuid()).ToList();
+            ids.Should().Contain(orphan.Identifier).And.NotContain(member.Identifier);
+        }
+
+        (await client.GetAsync($"users/{orphan.Identifier}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.PutAsync($"users/{orphan.Identifier}/deactivate", null)).IsSuccessStatusCode.Should().BeTrue();
+        // Platform admins still cannot reach users inside an organization (#505).
+        (await client.GetAsync($"users/{member.Identifier}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.DeleteAsync($"users/{member.Identifier}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+
+        (await client.DeleteAsync($"users/{orphan.Identifier}?hardDelete=true")).IsSuccessStatusCode.Should().BeTrue();
+        (await client.GetAsync($"users/{orphan.Identifier}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
     private static IEnumerable<string?> RolesOf(JsonElement membership) =>
         membership.GetProperty("roles").EnumerateArray().Select(role => role.GetString());
 

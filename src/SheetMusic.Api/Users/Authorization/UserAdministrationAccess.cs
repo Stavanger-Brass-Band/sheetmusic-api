@@ -59,6 +59,10 @@ public sealed class UserAdministrationAccess(SheetMusicContext db, ITenantContex
 
         var targetOrganizationIds = await GetOrganizationIdsAsync(targetUserId, cancellationToken);
 
+        // #580: users without any membership are outside every organization; only platform admins may manage them.
+        if (targetOrganizationIds.Count == 0 && caller.IsInRole(Roles.PlatformAdmin))
+            return UserAccessResult.Allowed;
+
         var sharedOrganizationIds = targetOrganizationIds.Where(tenant.OrganizationIds.Contains).ToList();
         if (sharedOrganizationIds.Count == 0)
             return UserAccessResult.NotFound;
