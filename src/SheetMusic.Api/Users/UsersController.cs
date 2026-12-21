@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Net.Http.Headers;
 using Microsoft.Extensions.Options;
 using SheetMusic.Api.Configuration;
@@ -59,16 +60,24 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Register a new user. User is created as inactive and must be activated by an admin.
+    /// Register a new user in a band. The user is created as inactive with a <c>Musikant</c> membership in the band
+    /// given by <c>bandId</c>, and must be activated by an admin.
     /// </summary>
-    /// <param name="request">Details about the new user</param>
+    /// <param name="request">Details about the new user, including the band they join</param>
     /// <response code="201">Details about the newly created user</response>
-    /// <response code="400">If provided input is invalid. A password that does not meet the requirements
+    /// <response code="400">If provided input is invalid: the band is missing, unknown or inactive, or the e-mail is
+    /// already registered (in any organization). A password that does not meet the requirements
     /// returned by <c>GET users/password-requirements</c> produces a <see cref="PasswordRequirementsNotMetError"/></response>
     [AllowAnonymous]
     [HttpPost("users/register")]
     public async Task<IActionResult> RegisterAsync([FromBody] UserRequest request)
     {
+        var bandId = request.BandId!.Value;
+        var organizationId = await db.Bands
+            .Where(band => band.Id == bandId && !band.Inactive && !band.Organization.Inactive)
+            .Select(band => (Guid?)band.OrganizationId)
+            .SingleOrDefaultAsync() ?? throw new BandNotAvailableError(bandId);
+
         var user = new ApplicationUser
         {
             Id = request.Id ?? Guid.NewGuid(),
@@ -78,14 +87,19 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
             Inactive = true
         };
 
+        // Tracked on the context behind userManager, so CreateAsync saves the user and its initial membership together.
+        // An existing e-mail fails with the same DuplicateUserName error whichever organization holds the user, and no
+        // membership is added (decision: gillespie-507-existing-email).
+        var membership = new Membership { Id = Guid.NewGuid(), UserId = user.Id, OrganizationId = organizationId, BandId = bandId, Role = Roles.Musikant };
+        db.Memberships.Add(membership);
+
         var result = await userManager.CreateAsync(user, request.Password);
 
         if (!result.Succeeded)
+        {
+            db.Entry(membership).State = EntityState.Detached;
             throw PasswordRequirementsNotMetError.FromFailedResult(result, ApiPasswordRequirements.FromPasswordOptions(identityOptions.Value.Password));
-
-        // Tracked on the context behind userManager, so AddToRoleAsync saves both stores together (#493).
-        db.Memberships.Add(RoleMembershipMapping.CreateMembership(user.Id, RoleMembershipMapping.GetScope(Roles.Musikant)));
-        await userManager.AddToRoleAsync(user, Roles.Musikant);
+        }
 
         return new CreatedResult("users", new ApiUser(user));
     }
@@ -321,46 +335,54 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Assign a role to a user. Admin only.
+    /// Assign a role to a user at band or organization level. Admin in the target organization only.
     /// </summary>
     /// <param name="id">The guid of the user to assign the role to</param>
-    /// <param name="request">The name of the role to assign</param>
+    /// <param name="request">The role to assign, with <c>bandId</c> for band roles (Musikant, Prosjektleder) or
+    /// <c>organizationId</c> for organization roles (Arkivleser, Noteansvarlig, Admin)</param>
     /// <response code="200">Role was assigned successfully</response>
-    /// <response code="400">The identity operation failed</response>
+    /// <response code="400">Unknown role, or the scope doesn't match the role's level</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
-    /// <response code="404">User or role not found</response>
-    /// <response code="409">The role has no Membership mapping</response>
+    /// <response code="403">Forbidden. User is not Admin in the target organization</response>
+    /// <response code="404">The band, organization or user is not in the caller's organizations</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPut("users/{id}/roles")]
     public async Task<IActionResult> AssignRoleAsync(Guid id, [FromBody] AssignRoleRequest request)
     {
-        if (await AuthorizeUserAdministrationAsync() is { } denied)
+        var (organizationId, denied) = await AuthorizeRoleScopeAsync(request.BandId, request.OrganizationId);
+        if (denied is not null)
             return denied;
 
-        await mediator.Send(new AssignRole(id, request.RoleName));
+        await mediator.Send(new AssignRole(id, request.RoleName, organizationId, request.BandId));
         return Ok();
     }
 
     /// <summary>
-    /// Remove a role from a user. Admin only.
+    /// Remove a role from a user at band or organization level. Admin in the target organization only.
     /// </summary>
     /// <param name="id">The guid of the user to remove the role from</param>
     /// <param name="roleName">The name of the role to remove</param>
-    /// <response code="204">Role was removed successfully</response>
-    /// <response code="400">The identity operation failed</response>
+    /// <param name="bandId">The band, for band roles (Musikant, Prosjektleder)</param>
+    /// <param name="organizationId">The organization, for organization roles (Arkivleser, Noteansvarlig, Admin)</param>
+    /// <response code="204">Role was removed successfully (or the user didn't hold it)</response>
+    /// <response code="400">Unknown role, or the scope doesn't match the role's level</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
-    /// <response code="404">User not found</response>
-    /// <response code="409">The user holds a role that has no Membership mapping</response>
+    /// <response code="403">Forbidden. User is not Admin in the target organization</response>
+    /// <response code="404">The band, organization or user is not in the caller's organizations</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpDelete("users/{id}/roles/{roleName}")]
-    public async Task<IActionResult> RemoveRoleAsync(Guid id, string roleName)
+    public async Task<IActionResult> RemoveRoleAsync(Guid id, string roleName, [FromQuery] Guid? bandId, [FromQuery] Guid? organizationId)
     {
-        if (await AuthorizeUserAdministrationAsync() is { } denied)
+        if (!RoleScope.IsValid(roleName, bandId, organizationId))
+            throw new InvalidQueryParametersError(Roles.All.Contains(roleName, StringComparer.OrdinalIgnoreCase)
+                ? RoleScope.Describe(roleName)
+                : $"Role name must be one of: {string.Join(", ", Roles.All)}.");
+
+        var (targetOrganizationId, denied) = await AuthorizeRoleScopeAsync(bandId, organizationId);
+        if (denied is not null)
             return denied;
 
-        await mediator.Send(new RemoveRole(id, roleName));
+        await mediator.Send(new RemoveRole(id, roleName, targetOrganizationId, bandId));
         return NoContent();
     }
 
@@ -421,5 +443,32 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
         var result = await authorizationService.AuthorizeAsync(User, OrganizationResource.StavangerBrassBand, TenantRoleRequirement.Admin);
 
         return result.Succeeded ? null : Forbid();
+    }
+
+    /// <summary>
+    /// Resolves the organization a role scope targets (the band's organization, or the organization itself) and checks
+    /// that the caller is Admin there. Unknown bands/organizations and those outside the caller's organizations are
+    /// 404; Admin missing inside the caller's organization is 403.
+    /// </summary>
+    private async Task<(Guid OrganizationId, ActionResult? Denied)> AuthorizeRoleScopeAsync(Guid? bandId, Guid? organizationId)
+    {
+        Guid targetOrganizationId;
+        string resourcePath;
+        if (bandId is { } band)
+        {
+            resourcePath = $"bands/{band}";
+            targetOrganizationId = await db.Bands.Where(b => b.Id == band).Select(b => (Guid?)b.OrganizationId).SingleOrDefaultAsync()
+                ?? throw new NotFoundError(resourcePath);
+        }
+        else
+        {
+            targetOrganizationId = organizationId!.Value;
+            resourcePath = $"organizations/{targetOrganizationId}";
+            if (!await db.Organizations.AnyAsync(o => o.Id == targetOrganizationId))
+                throw new NotFoundError(resourcePath);
+        }
+
+        var denied = await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(targetOrganizationId), TenantRoleRequirement.Admin, resourcePath);
+        return (targetOrganizationId, denied);
     }
 }

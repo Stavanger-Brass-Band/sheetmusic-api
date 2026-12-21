@@ -1,4 +1,5 @@
-﻿using System;
+using FluentValidation;
+using System;
 
 namespace SheetMusic.Api.Users.RequestModels;
 
@@ -8,4 +9,19 @@ public class UserRequest
     public string Name { get; set; } = null!;
     public string Email { get; set; } = null!;
     public string Password { get; set; } = null!;
+
+    /// <summary>
+    /// The band the new user joins. Required: the user is created with a <c>Musikant</c> membership in this band, so
+    /// no user exists without an affiliation.
+    /// </summary>
+    public Guid? BandId { get; set; }
+
+    public class Validator : AbstractValidator<UserRequest>
+    {
+        public Validator()
+        {
+            RuleFor(r => r.BandId)
+                .NotEmpty().WithMessage("The band the user joins (bandId) is required.");
+        }
+    }
 }

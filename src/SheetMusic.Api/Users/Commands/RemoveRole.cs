@@ -1,11 +1,8 @@
 using MediatR;
-using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
-using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Users.Authorization;
-using SheetMusic.Api.Users.Errors;
 using System;
 using System.Linq;
 using System.Threading;
@@ -13,46 +10,52 @@ using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Users.Commands;
 
-public class RemoveRole(Guid userId, string roleName) : IRequest
+/// <summary>
+/// Revokes <see cref="RoleName"/> from a user at band level (<see cref="BandId"/> set) or organization level
+/// (<see cref="BandId"/> null) in <see cref="OrganizationId"/>. The caller must already be authorized as Admin in
+/// that organization. Removing a role the user doesn't hold is a no-op.
+/// </summary>
+public class RemoveRole(Guid userId, string roleName, Guid organizationId, Guid? bandId) : IRequest
 {
     public Guid UserId { get; } = userId;
     public string RoleName { get; } = roleName;
+    public Guid OrganizationId { get; } = organizationId;
+    public Guid? BandId { get; } = bandId;
 
     /// <remarks>
-    /// Removes the role from both <c>AspNetUserRoles</c> and <c>Memberships</c> (#493) until the role endpoints become
-    /// tenant-aware (#507). Both deletions are persisted by the single <c>SaveChanges</c> inside <c>RemoveFromRoleAsync</c>.
+    /// <c>Memberships</c> is the source of truth (#507). A legacy <c>AspNetUserRoles</c> row for the same grant (the
+    /// #493 mapping scope) is deleted as well, so the read fallback in <see cref="AuthResolver"/> can't bring a revoked
+    /// role back once the user's last membership is gone. Nothing is ever added to <c>AspNetUserRoles</c>.
     /// </remarks>
-    public class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db) : IRequestHandler<RemoveRole>
+    public class Handler(SheetMusicContext db) : IRequestHandler<RemoveRole>
     {
         public async Task Handle(RemoveRole request, CancellationToken cancellationToken)
         {
-            var user = await userManager.FindByIdAsync(request.UserId.ToString())
-                ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
+            if (!await db.IsMemberOfOrganizationAsync(request.UserId, request.OrganizationId, cancellationToken))
+                throw new NotFoundError($"users/{request.UserId}", "User not found");
 
-            var isInRole = await userManager.IsInRoleAsync(user, request.RoleName);
-
-            // Removing a role nobody holds stays a no-op, even for names that aren't roles at all.
-            if (!RoleMembershipMapping.TryGetScope(request.RoleName, out var scope))
-            {
-                if (!isInRole)
-                    return;
-                throw new RoleNotMappedError(request.RoleName);
-            }
-
-            var memberships = await db.Memberships.WhereMatches(user.Id, scope).ToListAsync(cancellationToken);
+            var role = RoleScope.Canonical(request.RoleName);
+            var memberships = await db.Memberships
+                .Where(m => m.UserId == request.UserId
+                    && m.OrganizationId == request.OrganizationId
+                    && m.BandId == request.BandId
+                    && m.Role == role)
+                .ToListAsync(cancellationToken);
             db.Memberships.RemoveRange(memberships);
 
-            if (!isInRole)
+            if (RoleMembershipMapping.TryGetScope(role, out var legacyScope)
+                && legacyScope.OrganizationId == request.OrganizationId
+                && legacyScope.BandId == request.BandId)
             {
-                if (memberships.Count > 0)
-                    await db.SaveChangesAsync(cancellationToken);
-                return;
+                var normalizedName = role.ToUpperInvariant();
+                var legacyRows = await db.UserRoles
+                    .Where(userRole => userRole.UserId == request.UserId
+                        && db.Roles.Any(r => r.Id == userRole.RoleId && r.NormalizedName == normalizedName))
+                    .ToListAsync(cancellationToken);
+                db.UserRoles.RemoveRange(legacyRows);
             }
 
-            var result = await userManager.RemoveFromRoleAsync(user, request.RoleName);
-
-            if (!result.Succeeded)
-                throw new IdentityOperationError(result.Errors.Select(e => e.Description));
+            await db.SaveChangesAsync(cancellationToken);
         }
     }
 }
