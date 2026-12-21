@@ -59,7 +59,10 @@ public class GetUser(Guid userId, IReadOnlySet<Guid>? visibleOrganizationIds = n
                     && (membership.Band == null || !membership.Band.Inactive));
 
             if (request.VisibleOrganizationIds is { } visible)
-                membershipQuery = membershipQuery.Where(membership => visible.Contains(membership.OrganizationId));
+            {
+                var visibleIds = visible.ToList();
+                membershipQuery = membershipQuery.Where(membership => visibleIds.Contains(membership.OrganizationId));
+            }
 
             return await membershipQuery.ToListAsync(cancellationToken);
         }
