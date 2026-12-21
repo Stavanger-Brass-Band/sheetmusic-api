@@ -1,0 +1,57 @@
+using SheetMusic.Api.Database;
+using SheetMusic.Api.Database.Entities;
+using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
+
+namespace SheetMusic.Api.Users.Authorization;
+
+/// <summary>
+/// Where a global Identity role lives once it is tied to a tenant: band roles go to the SBB band,
+/// organization roles to Stavanger Brass Band with <c>BandId = null</c>.
+/// </summary>
+public sealed record RoleMembershipScope(string Role, Guid OrganizationId, Guid? BandId);
+
+/// <summary>
+/// Maps the global Identity roles in <see cref="Roles"/> to <see cref="Membership"/> rows, so the role endpoints
+/// can write to both <c>AspNetUserRoles</c> and <c>Memberships</c> until the role endpoints become tenant-aware (#507).
+/// Mirrors the mapping used by the <c>CopyUserRolesToMemberships</c> migration (#493); keep the two in sync.
+/// </summary>
+public static class RoleMembershipMapping
+{
+    private static readonly Dictionary<string, RoleMembershipScope> Scopes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        [Roles.Musikant] = new(Roles.Musikant, TenantSeed.StavangerBrassBandOrganizationId, TenantSeed.SbbBandId),
+        [Roles.Prosjektleder] = new(Roles.Prosjektleder, TenantSeed.StavangerBrassBandOrganizationId, TenantSeed.SbbBandId),
+        [Roles.Arkivleser] = new(Roles.Arkivleser, TenantSeed.StavangerBrassBandOrganizationId, null),
+        [Roles.Noteansvarlig] = new(Roles.Noteansvarlig, TenantSeed.StavangerBrassBandOrganizationId, null),
+        [Roles.Admin] = new(Roles.Admin, TenantSeed.StavangerBrassBandOrganizationId, null),
+    };
+
+    public static bool TryGetScope(string roleName, [NotNullWhen(true)] out RoleMembershipScope? scope) =>
+        Scopes.TryGetValue(roleName, out scope);
+
+    /// <summary>
+    /// Throws for a role with no mapping, so a new role can never be silently left out of <c>Memberships</c>.
+    /// </summary>
+    public static RoleMembershipScope GetScope(string roleName) =>
+        TryGetScope(roleName, out var scope)
+            ? scope
+            : throw new InvalidOperationException($"Role '{roleName}' has no Membership mapping. Add it to {nameof(RoleMembershipMapping)}.");
+
+    public static Membership CreateMembership(Guid userId, RoleMembershipScope scope) => new()
+    {
+        Id = Guid.NewGuid(),
+        UserId = userId,
+        OrganizationId = scope.OrganizationId,
+        BandId = scope.BandId,
+        Role = scope.Role
+    };
+
+    public static IQueryable<Membership> WhereMatches(this IQueryable<Membership> memberships, Guid userId, RoleMembershipScope scope) =>
+        memberships.Where(m => m.UserId == userId
+            && m.OrganizationId == scope.OrganizationId
+            && m.BandId == scope.BandId
+            && m.Role == scope.Role);
+}

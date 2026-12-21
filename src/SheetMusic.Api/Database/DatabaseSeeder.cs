@@ -49,7 +49,8 @@ public static class DatabaseSeeder
             };
 
             await userManager.CreateAsync(adminUser, "Admin123!");
-            await userManager.AddToRoleAsync(adminUser, "Admin");
+            db.Memberships.Add(RoleMembershipMapping.CreateMembership(adminUser.Id, RoleMembershipMapping.GetScope(Roles.Admin)));
+            await userManager.AddToRoleAsync(adminUser, Roles.Admin);
 
             db.Musicians.Add(new Musician
             {

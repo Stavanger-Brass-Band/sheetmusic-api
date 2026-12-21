@@ -1050,6 +1050,15 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         var user = await userManager.FindByIdAsync(id.ToString());
 
         (await userManager.GetRolesAsync(user!)).Should().BeEquivalentTo(["Musikant"]);
+        (await GetMembershipsAsync(id)).Should().ContainSingle()
+            .Which.Should().BeEquivalentTo(new { OrganizationId = TenantSeed.StavangerBrassBandOrganizationId, BandId = (Guid?)TenantSeed.SbbBandId, Role = Roles.Musikant });
+    }
+
+    private async Task<List<Membership>> GetMembershipsAsync(Guid userId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        return await db.Memberships.AsNoTracking().Where(m => m.UserId == userId).ToListAsync();
     }
 
     [Fact]
@@ -1190,6 +1199,37 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var user = await userManager.FindByIdAsync(id.ToString());
         (await userManager.IsInRoleAsync(user!, "Admin")).Should().BeFalse();
+        (await GetMembershipsAsync(id)).Should().NotContain(m => m.Role == Roles.Admin);
+    }
+
+    [Theory]
+    [InlineData(Roles.Musikant, true)]
+    [InlineData(Roles.Prosjektleder, true)]
+    [InlineData(Roles.Arkivleser, false)]
+    [InlineData(Roles.Noteansvarlig, false)]
+    [InlineData(Roles.Admin, false)]
+    public async Task V2_AssignAndRemoveRole_ShouldKeepMembershipInSyncWithIdentityRole(string roleName, bool isSbbBandRole)
+    {
+        var (id, _) = await RegisterInactiveUserAsync(CreateV2Client(), $"membership-{roleName.ToLowerInvariant()}");
+        var adminClient = CreateV2ClientWithTestToken(TestUser.Administrator);
+
+        (await adminClient.PutAsJsonAsync($"users/{id}/roles", new { RoleName = roleName })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await adminClient.PutAsJsonAsync($"users/{id}/roles", new { RoleName = roleName })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        (await GetMembershipsAsync(id)).Where(m => m.Role == roleName).Should().ContainSingle()
+            .Which.Should().BeEquivalentTo(new
+            {
+                OrganizationId = TenantSeed.StavangerBrassBandOrganizationId,
+                BandId = isSbbBandRole ? TenantSeed.SbbBandId : (Guid?)null
+            });
+
+        // Lower-case on purpose: Identity matches role names case-insensitively, so the membership must still be found.
+        (await adminClient.DeleteAsync($"users/{id}/roles/{roleName.ToLowerInvariant()}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await GetMembershipsAsync(id)).Should().NotContain(m => m.Role == roleName);
+        using var scope = factory.Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        (await userManager.IsInRoleAsync((await userManager.FindByIdAsync(id.ToString()))!, roleName)).Should().BeFalse();
     }
 
     [Fact]

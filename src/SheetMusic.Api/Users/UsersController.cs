@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Net.Http.Headers;
 using Microsoft.Extensions.Options;
 using SheetMusic.Api.Configuration;
+using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Users.Authorization;
@@ -31,7 +32,7 @@ namespace SheetMusic.Api.Users;
 [Authorize]
 [ApiController]
 [Produces("application/json")]
-public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions) : ControllerBase
+public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db) : ControllerBase
 {
     /// <summary>
     /// Authenticate using Identity and receive a JWT access token and refresh token. Supports two
@@ -82,6 +83,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
         if (!result.Succeeded)
             throw PasswordRequirementsNotMetError.FromFailedResult(result, ApiPasswordRequirements.FromPasswordOptions(identityOptions.Value.Password));
 
+        // Tracked on the context behind userManager, so AddToRoleAsync saves both stores together (#493).
+        db.Memberships.Add(RoleMembershipMapping.CreateMembership(user.Id, RoleMembershipMapping.GetScope(Roles.Musikant)));
         await userManager.AddToRoleAsync(user, Roles.Musikant);
 
         return new CreatedResult("users", new ApiUser(user));
