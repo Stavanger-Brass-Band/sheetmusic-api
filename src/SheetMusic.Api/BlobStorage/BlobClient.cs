@@ -53,14 +53,21 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
     {
         try
         {
-            return await read(GetBlob(identifier));
+            try
+            {
+                return await read(GetBlob(identifier));
+            }
+            catch (RequestFailedException error) when (error.Status == 404 && identifier.HasLegacyFallback)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = await read(GetContainer().GetBlobClient(identifier.LegacyBlobPath));
+                LogLegacyFallback(identifier);
+                return result;
+            }
         }
-        catch (RequestFailedException error) when (error.Status == 404 && identifier.HasLegacyFallback)
+        catch (RequestFailedException error) when (error.Status == 404)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var result = await read(GetContainer().GetBlobClient(identifier.LegacyBlobPath));
-            LogLegacyFallback(identifier);
-            return result;
+            throw new NotFoundError($"sets/{identifier.SetId}/parts/{identifier.PartId}", "Part file was not found");
         }
     }
 
