@@ -360,6 +360,43 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    [Fact]
+    public async Task AddMember_ShouldAddExistingAccount_ByUserId()
+    {
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+        var target = await CreateUserAsync((Roles.Admin, Other));
+
+        var response = await admin.PostAsJsonAsync("users/memberships", new { UserId = target.Identifier, BandId = TenantSeed.SbbBandId });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await response.Content.ReadAsStringAsync()).Should().BeEmpty();
+        MembershipsOf(target.Identifier).Should().ContainSingle(m => m.BandId == TenantSeed.SbbBandId && m.Role == Roles.Musikant);
+    }
+
+    [Fact]
+    public async Task AddMember_ShouldReturn204WithoutChanges_WhenUserIdIsUnknown()
+    {
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+        var unknownId = Guid.NewGuid();
+
+        var response = await admin.PostAsJsonAsync("users/memberships", new { UserId = unknownId, BandId = TenantSeed.SbbBandId });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await response.Content.ReadAsStringAsync()).Should().BeEmpty();
+        MembershipsOf(unknownId).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AddMember_ShouldReturn400_WhenNeitherOrBothOfEmailAndUserIdAreGiven()
+    {
+        var admin = await CreateV2ClientAsync((Roles.Admin, Org));
+        var target = await CreateUserAsync((Roles.Musikant, Other));
+
+        (await admin.PostAsJsonAsync("users/memberships", new { BandId = TenantSeed.SbbBandId })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await admin.PostAsJsonAsync("users/memberships", new { target.Email, UserId = target.Identifier, BandId = TenantSeed.SbbBandId })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        MembershipsOf(target.Identifier).Should().ContainSingle();
+    }
+
     [Theory]
     [InlineData(Roles.Noteansvarlig, Org, HttpStatusCode.Forbidden)]
     [InlineData(Roles.Prosjektleder, Sbb, HttpStatusCode.Forbidden)]

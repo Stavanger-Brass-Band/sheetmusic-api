@@ -416,14 +416,14 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Add an existing account, by e-mail, as <c>Musikant</c> in a band of the caller's organization (#562), e.g. a
+    /// Add an existing account, by e-mail or user id (#581), as <c>Musikant</c> in a band of the caller's organization (#562), e.g. a
     /// member of another organization. Admin in the band's organization only. Idempotent: an existing membership
     /// returns 204 as well. Only the new membership is written; the response carries no data about the account or its
-    /// other memberships.
+    /// other memberships. An unknown user id also returns 204 and changes nothing, so ids cannot be probed (#517).
     /// </summary>
-    /// <param name="request">The account's e-mail and the band it joins</param>
-    /// <response code="204">The account is a member of the band</response>
-    /// <response code="400">The e-mail or band is missing or invalid</response>
+    /// <param name="request">The account's e-mail or user id (exactly one) and the band it joins</param>
+    /// <response code="204">The account is a member of the band, or no account has the given user id</response>
+    /// <response code="400">Neither or both of e-mail and user id given, or the e-mail or band is invalid</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Admin in the band's organization</response>
     /// <response code="404">The band is not in the caller's organizations, or no account has that e-mail</response>
@@ -435,7 +435,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
         if (denied is not null)
             return denied;
 
-        await mediator.Send(new AddMember(request.Email, organizationId, request.BandId!.Value));
+        await mediator.Send(new AddMember(request.Email, request.UserId, organizationId, request.BandId!.Value));
         return NoContent();
     }
 
