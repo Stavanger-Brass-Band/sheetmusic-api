@@ -1,0 +1,156 @@
+using FluentAssertions;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Database;
+using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Test.Infrastructure;
+using SheetMusic.Api.Test.Infrastructure.TestCollections;
+using System;
+using System.Linq;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace SheetMusic.Api.Test.Database;
+
+/// <summary>
+/// Per-tenant unique indexes and required owner columns from <c>MakeTenantColumnsRequired</c> (#495). The in-memory
+/// provider used by the API tests enforces neither, so these run against a real SQL Server.
+/// </summary>
+[Collection(Collections.SqlServer)]
+public class TenantUniqueIndexesTests(SqlServerFixture sqlServer) : IAsyncLifetime
+{
+    private const string MigrationId = "20261221110417_MakeTenantColumnsRequired";
+
+    private static readonly Guid SbbOrganizationId = TenantSeed.StavangerBrassBandOrganizationId;
+    private readonly Guid otherOrganizationId = Guid.NewGuid();
+    private readonly SheetMusicContext db = sqlServer.CreateContextForNewDatabase();
+
+    public async Task InitializeAsync() => await db.Database.MigrateAsync();
+
+    public async Task DisposeAsync()
+    {
+        await db.Database.EnsureDeletedAsync();
+        await db.DisposeAsync();
+    }
+
+    [Fact]
+    public async Task SheetMusicSet_ArchiveNumber_ShouldBeUniquePerOrganization()
+    {
+        await AddOtherOrganizationAsync();
+        await SaveAsync(new SheetMusicSet(42, "Original") { OrganizationId = SbbOrganizationId });
+
+        await SaveAsync(new SheetMusicSet(42, "Other organization") { OrganizationId = otherOrganizationId });
+        var duplicate = () => SaveAsync(new SheetMusicSet(42, "Duplicate") { OrganizationId = SbbOrganizationId });
+
+        await duplicate.Should().ThrowAsync<DbUpdateException>();
+        (await db.SheetMusicSets.CountAsync(s => s.ArchiveNumber == 42)).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task MusicPart_Name_ShouldBeUniquePerOrganization()
+    {
+        await AddOtherOrganizationAsync();
+        await SaveAsync(NewPart("Kornett 1", SbbOrganizationId));
+
+        await SaveAsync(NewPart("Kornett 1", otherOrganizationId));
+        var duplicate = () => SaveAsync(NewPart("kornett 1", SbbOrganizationId));
+
+        await duplicate.Should().ThrowAsync<DbUpdateException>("the column collation is case-insensitive, like the #494 duplicate check");
+        (await db.MusicParts.CountAsync(p => p.Name == "Kornett 1")).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Category_Name_ShouldBeUniquePerOrganization_ButAllowSeveralWithoutName()
+    {
+        await AddOtherOrganizationAsync();
+        await SaveAsync(NewCategory("Marsj", SbbOrganizationId), NewCategory(null, SbbOrganizationId));
+
+        await SaveAsync(NewCategory("Marsj", otherOrganizationId), NewCategory(null, SbbOrganizationId));
+        var duplicate = () => SaveAsync(NewCategory("Marsj", SbbOrganizationId));
+
+        await duplicate.Should().ThrowAsync<DbUpdateException>();
+        (await db.Categories.CountAsync(c => c.Name == "Marsj")).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Musician_ShouldAllowSameUserInTwoBands_ButNotTwiceInOneBand()
+    {
+        var user = new ApplicationUser { Id = Guid.NewGuid(), UserName = $"{Guid.NewGuid():N}@user.com" };
+        await SaveAsync(user);
+        await SaveAsync(NewMusician(user.Id, TenantSeed.SbbBandId));
+
+        await SaveAsync(NewMusician(user.Id, TenantSeed.SbbUngBandId));
+        var duplicate = () => SaveAsync(NewMusician(user.Id, TenantSeed.SbbBandId));
+
+        await duplicate.Should().ThrowAsync<DbUpdateException>();
+        (await db.Musicians.Where(m => m.ApplicationUserId == user.Id).Select(m => m.BandId).ToListAsync())
+            .Should().BeEquivalentTo([TenantSeed.SbbBandId, TenantSeed.SbbUngBandId]);
+    }
+
+    [Fact]
+    public async Task Migration_ShouldThrow50495_AndChangeNothing_WhenDuplicatesOrNullOwnersRemain()
+    {
+        var migrations = db.Database.GetMigrations().ToList();
+        await db.Database.MigrateAsync(migrations[migrations.IndexOf(MigrationId) - 1]);
+        await db.Database.ExecuteSqlAsync($@"
+INSERT INTO [MusicParts] ([Id], [Name], [SortOrder], [Indexable], [AlwaysDisplay], [IsScore], [OrganizationId])
+VALUES (NEWID(), N'Tuba', 1, 1, 0, 0, {SbbOrganizationId}), (NEWID(), N'TUBA', 2, 1, 0, 0, {SbbOrganizationId});
+INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) VALUES (NEWID(), 1, N'Unowned', NULL);");
+
+        var act = () => db.Database.MigrateAsync(MigrationId);
+
+        (await act.Should().ThrowAsync<SqlException>()).Which.Should().Match<SqlException>(e =>
+            e.Number == 50495
+            && e.Message.Contains("SheetMusicSets.OrganizationId is NULL in 1 rows")
+            && e.Message.Contains("MusicParts has 1 duplicate (OrganizationId, Name) groups"));
+        (await db.Database.GetAppliedMigrationsAsync()).Should().NotContain(MigrationId);
+        (await db.Database.SqlQuery<int>($"SELECT COUNT(*) AS [Value] FROM [MusicParts] WHERE [Name] = N'tuba'").SingleAsync()).Should().Be(2);
+        (await db.Database.SqlQuery<int>($"SELECT COUNT(*) AS [Value] FROM [SheetMusicSets] WHERE [OrganizationId] IS NULL").SingleAsync()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Down_ShouldRefuse_WhileAUserIsAMusicianInTwoBands_AndSucceedOnceResolved()
+    {
+        var migrations = db.Database.GetMigrations().ToList();
+        var previousMigrationId = migrations[migrations.IndexOf(MigrationId) - 1];
+        var user = new ApplicationUser { Id = Guid.NewGuid(), UserName = $"{Guid.NewGuid():N}@user.com" };
+        var secondBand = NewMusician(user.Id, TenantSeed.SbbUngBandId);
+        await SaveAsync(user, NewMusician(user.Id, TenantSeed.SbbBandId), secondBand);
+
+        var act = () => db.Database.MigrateAsync(previousMigrationId);
+
+        (await act.Should().ThrowAsync<SqlException>()).Which.Number.Should().Be(50495);
+        (await db.Database.GetAppliedMigrationsAsync()).Should().Contain(MigrationId);
+
+        await db.Database.ExecuteSqlAsync($"DELETE FROM [Musicians] WHERE [Id] = {secondBand.Id}");
+        await db.Database.MigrateAsync(previousMigrationId);
+
+        (await db.Database.GetAppliedMigrationsAsync()).Should().NotContain(MigrationId);
+    }
+
+    private async Task AddOtherOrganizationAsync() =>
+        await SaveAsync(new Organization { Id = otherOrganizationId, Name = "Other Brass Band", ShortName = "OBB", Slug = $"obb-{otherOrganizationId:N}" });
+
+    /// <summary>Saves in its own unit of work so a rejected insert doesn't stay tracked and fail the next save.</summary>
+    private async Task SaveAsync(params object[] entities)
+    {
+        try
+        {
+            db.AddRange(entities);
+            await db.SaveChangesAsync();
+        }
+        finally
+        {
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    private static MusicPart NewPart(string name, Guid organizationId) =>
+        new() { Id = Guid.NewGuid(), Name = name, OrganizationId = organizationId };
+
+    private static Category NewCategory(string? name, Guid organizationId) =>
+        new() { Id = Guid.NewGuid(), Name = name, OrganizationId = organizationId };
+
+    private static Musician NewMusician(Guid userId, Guid bandId) =>
+        new() { Id = Guid.NewGuid(), Name = "Musician", ApplicationUserId = userId, BandId = bandId };
+}

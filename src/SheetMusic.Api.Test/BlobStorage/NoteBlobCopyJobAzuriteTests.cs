@@ -29,18 +29,15 @@ public class NoteBlobCopyJobAzuriteTests(AzuriteFixture azurite)
         var organizationId = Guid.NewGuid();
         var (container, db, job) = await CreateJobAsync();
         var set = AddSet(db, organizationId);
-        var unownedSet = AddSet(db, null);
         var corruptSet = AddSet(db, organizationId);
         await db.SaveChangesAsync();
 
         var first = new PartRelatedToSet(set.Id, Guid.NewGuid(), organizationId);
         var second = new PartRelatedToSet(set.Id, Guid.NewGuid(), organizationId);
-        var unowned = new PartRelatedToSet(unownedSet.Id, Guid.NewGuid(), null);
         var orphan = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), null);
         var corrupt = new PartRelatedToSet(corruptSet.Id, Guid.NewGuid(), organizationId);
         await UploadAsync(container, first.LegacyBlobPath, "first");
         await UploadAsync(container, second.LegacyBlobPath, "second");
-        await UploadAsync(container, unowned.LegacyBlobPath, "unowned");
         await UploadAsync(container, orphan.LegacyBlobPath, "orphan");
         await UploadAsync(container, corrupt.LegacyBlobPath, "corrupt");
         await container.GetBlobClient(corrupt.LegacyBlobPath).SetHttpHeadersAsync(new BlobHttpHeaders { ContentType = "application/pdf", ContentHash = new byte[16] });
@@ -48,7 +45,7 @@ public class NoteBlobCopyJobAzuriteTests(AzuriteFixture azurite)
 
         var report = await job.RunAsync();
 
-        report.Should().Be(new NoteBlobCopyReport(Copied: 2, Skipped: 2, Failed: 1));
+        report.Should().Be(new NoteBlobCopyReport(Copied: 2, Skipped: 1, Failed: 1));
         (await container.GetBlobClient(first.BlobPath).DownloadContentAsync()).Value.Content.ToString().Should().Be("first");
         (await container.GetBlobClient(second.BlobPath).DownloadContentAsync()).Value.Content.ToString().Should().Be("second");
         (await container.GetBlobClient(first.LegacyBlobPath).ExistsAsync()).Value.Should().BeTrue("legacy files are kept until #515");
@@ -56,7 +53,7 @@ public class NoteBlobCopyJobAzuriteTests(AzuriteFixture azurite)
 
         var rerun = await job.RunAsync();
 
-        rerun.Should().Be(new NoteBlobCopyReport(Copied: 0, Skipped: 4, Failed: 1));
+        rerun.Should().Be(new NoteBlobCopyReport(Copied: 0, Skipped: 3, Failed: 1));
     }
 
     [Fact]
@@ -166,7 +163,7 @@ public class NoteBlobCopyJobAzuriteTests(AzuriteFixture azurite)
         return (container, db, new NoteBlobCopyJob(serviceClient, configuration, db, NullLogger<NoteBlobCopyJob>.Instance));
     }
 
-    private static SheetMusicSet AddSet(SheetMusicContext db, Guid? organizationId)
+    private static SheetMusicSet AddSet(SheetMusicContext db, Guid organizationId)
     {
         var set = new SheetMusicSet(Random.Shared.Next(1, int.MaxValue), $"Set {Guid.NewGuid()}") { Id = Guid.NewGuid(), OrganizationId = organizationId };
         db.SheetMusicSets.Add(set);
