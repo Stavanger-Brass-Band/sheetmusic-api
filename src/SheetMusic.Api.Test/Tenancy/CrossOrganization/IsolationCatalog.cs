@@ -189,7 +189,7 @@ public static class IsolationCatalog
             c => Multipart($"users/{c.Target.TargetUser.User.Identifier}/profile-picture", "File", "picture.png")),
         new ForeignIdCase("DELETE users/{identifier:guid}/profile-picture", "member of other organization", c => Send(HttpMethod.Delete, $"users/{c.Target.TargetUser.User.Identifier}/profile-picture")),
         new ExemptCase("POST users/register",
-            "Anonymous self-registration into a band given in the body; any active band may be joined (as an inactive Musikant awaiting activation by that organization's Admin)."),
+            "Anonymous self-registration into a band given in the body; only active bands whose organization opted in (Band.AllowSelfRegistration, #563) may be joined, as an inactive Musikant awaiting activation by that organization's Admin."),
         new ExemptCase("POST token", "Anonymous login and refresh; returns only the caller's own tokens."),
         new ExemptCase("GET users/password-requirements", "Anonymous, static password policy; no organization data."),
         new ExemptCase("POST users/forgot-password", "Anonymous; always 200 regardless of the e-mail, so nothing is revealed."),

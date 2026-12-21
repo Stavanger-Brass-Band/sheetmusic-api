@@ -11,5 +11,7 @@ public class Band
     public string ShortName { get; set; } = null!;
     public int SortOrder { get; set; }
     public bool Inactive { get; set; }
+    /// <summary>Whether anonymous <c>POST users/register</c> may join this band (organization opt-in, #563).</summary>
+    public bool AllowSelfRegistration { get; set; }
     public List<Membership> Memberships { get; set; } = [];
 }

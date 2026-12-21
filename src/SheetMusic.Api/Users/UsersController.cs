@@ -65,7 +65,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// </summary>
     /// <param name="request">Details about the new user, including the band they join</param>
     /// <response code="201">Details about the newly created user</response>
-    /// <response code="400">If provided input is invalid: the band is missing, unknown or inactive, or the e-mail is
+    /// <response code="400">If provided input is invalid: the band is missing, unknown, inactive or not open for self-registration, or the e-mail is
     /// already registered (in any organization). A password that does not meet the requirements
     /// returned by <c>GET users/password-requirements</c> produces a <see cref="PasswordRequirementsNotMetError"/></response>
     [AllowAnonymous]
@@ -74,7 +74,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     {
         var bandId = request.BandId!.Value;
         var organizationId = await db.Bands
-            .Where(band => band.Id == bandId && !band.Inactive && !band.Organization.Inactive)
+            .Where(band => band.Id == bandId && !band.Inactive && band.AllowSelfRegistration && !band.Organization.Inactive)
             .Select(band => (Guid?)band.OrganizationId)
             .SingleOrDefaultAsync() ?? throw new BandNotAvailableError(bandId);
 

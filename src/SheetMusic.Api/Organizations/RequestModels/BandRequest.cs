@@ -16,4 +16,7 @@ public class BandRequest
     public int SortOrder { get; set; }
 
     public bool Inactive { get; set; }
+
+    /// <summary>Whether anonymous self-registration may join this band. Defaults to false.</summary>
+    public bool AllowSelfRegistration { get; set; }
 }

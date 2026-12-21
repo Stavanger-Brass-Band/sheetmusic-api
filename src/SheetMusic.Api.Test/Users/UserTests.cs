@@ -1305,6 +1305,51 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task V2_Register_ShouldOnlyJoinBandsOpenForSelfRegistration(bool allowSelfRegistration)
+    {
+        var organizationId = Guid.NewGuid();
+        var bandId = Guid.NewGuid();
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Organizations.Add(new Organization
+            {
+                Id = organizationId,
+                Name = "Register target",
+                ShortName = "RT",
+                Slug = $"register-{organizationId:N}",
+                Bands = [new Band { Id = bandId, OrganizationId = organizationId, Name = "Target band", ShortName = "TB", AllowSelfRegistration = allowSelfRegistration }]
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var id = Guid.NewGuid();
+        var email = $"foreign-band-{Guid.NewGuid():N}@user.com";
+        var response = await CreateV2Client().PostAsJsonAsync("users/register", new
+        {
+            BandId = bandId,
+            Id = id,
+            Name = "Foreign",
+            Email = email,
+            Password = "SecurePassword123!"
+        });
+
+        if (allowSelfRegistration)
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.Created);
+            (await GetMembershipsAsync(id)).Should().ContainSingle().Which.BandId.Should().Be(bandId);
+            return;
+        }
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await GetMembershipsAsync(id)).Should().BeEmpty();
+        using var verifyScope = factory.Services.CreateScope();
+        (await verifyScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(email)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task V2_Register_ShouldReturnBadRequest_AndCreateNoUser_WhenBandIsMissingOrUnknown(bool unknownBand)
     {
         var email = $"no-band-{Guid.NewGuid():N}@user.com";
