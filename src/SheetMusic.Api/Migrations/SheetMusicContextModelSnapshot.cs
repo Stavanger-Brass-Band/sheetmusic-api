@@ -16,7 +16,7 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261221121634_AddPlatformAdminRole";
+    public override string LastMigrationId => "20261221123500_AddPlatformAdminRole";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -251,7 +251,8 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasColumnType("nvarchar(max)");
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
                 b.Property<Guid>("OrganizationId")
                     .HasColumnType("uniqueidentifier");
@@ -265,7 +266,8 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id");
 
-                b.HasIndex("OrganizationId");
+                b.HasIndex("OrganizationId", "Name")
+                    .IsUnique();
 
                 b.ToTable("Bands");
             });

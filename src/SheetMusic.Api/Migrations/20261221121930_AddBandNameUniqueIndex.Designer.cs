@@ -12,8 +12,8 @@ using SheetMusic.Api.Database;
 namespace SheetMusic.Api.Migrations;
 
 [DbContext(typeof(SheetMusicContext))]
-[Migration("20261221121634_AddPlatformAdminRole")]
-partial class _20261221121634_AddPlatformAdminRole
+[Migration("20261221121930_AddBandNameUniqueIndex")]
+partial class _20261221121930_AddBandNameUniqueIndex
 {
     /// <inheritdoc />
     protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -249,7 +249,8 @@ partial class _20261221121634_AddPlatformAdminRole
 
                 b.Property<string>("Name")
                     .IsRequired()
-                    .HasColumnType("nvarchar(max)");
+                    .HasMaxLength(200)
+                    .HasColumnType("nvarchar(200)");
 
                 b.Property<Guid>("OrganizationId")
                     .HasColumnType("uniqueidentifier");
@@ -263,7 +264,8 @@ partial class _20261221121634_AddPlatformAdminRole
 
                 b.HasKey("Id");
 
-                b.HasIndex("OrganizationId");
+                b.HasIndex("OrganizationId", "Name")
+                    .IsUnique();
 
                 b.ToTable("Bands");
             });
