@@ -34,6 +34,7 @@ namespace SheetMusic.Api.Sets;
 [Route("sheetmusic")]
 [ApiVersion("1.0", Deprecated = true)]
 [ApiVersion("2.0")]
+[SheetMusic.Api.Versioning.IncludeOwnerIdsInV2]
 public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCache, IMediator mediator, CatalogAccessService catalogAccess, SheetMusicAgent agent, AuthResolver authResolver, ITenantContext tenantContext, IAuthorizationService authorizationService) : ControllerBase
 {
     private const long MaxFileSize = 300000000L; //300 MB
