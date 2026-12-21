@@ -26,7 +26,7 @@ public class DeleteUser(Guid userId, bool hardDelete = false) : IRequest
                 ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
 
             if (request.HardDelete)
-                await DetachMusicianAsync(request.UserId, cancellationToken);
+                await DetachMusiciansAsync(request.UserId, cancellationToken);
 
             var result = request.HardDelete
                 ? await userManager.DeleteAsync(user)
@@ -57,13 +57,17 @@ public class DeleteUser(Guid userId, bool hardDelete = false) : IRequest
                 return await userManager.UpdateAsync(userToDeactivate);
             }
 
-            async Task DetachMusicianAsync(Guid applicationUserId, CancellationToken ct)
+            async Task DetachMusiciansAsync(Guid applicationUserId, CancellationToken ct)
             {
-                var musician = await db.Musicians.SingleOrDefaultAsync(m => m.ApplicationUserId == applicationUserId, ct);
-                if (musician is null)
+                var musicians = await db.Musicians
+                    .Where(m => m.ApplicationUserId == applicationUserId)
+                    .ToListAsync(ct);
+                if (musicians.Count == 0)
                     return;
 
-                musician.ApplicationUserId = null;
+                foreach (var musician in musicians)
+                    musician.ApplicationUserId = null;
+
                 await db.SaveChangesAsync(ct);
             }
         }
