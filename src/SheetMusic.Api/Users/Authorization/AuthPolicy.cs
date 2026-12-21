@@ -1,4 +1,4 @@
-﻿namespace SheetMusic.Api.Users.Authorization;
+namespace SheetMusic.Api.Users.Authorization;
 
 /// <summary>
 /// Names of the authorization policies registered in <c>AddSheetMusicAuthentication</c>. Each policy is backed by a
@@ -27,4 +27,11 @@ public static class AuthPolicy
     /// operation on Projects.
     /// </summary>
     public const string ManageProjects = "ManageProjects";
+
+    /// <summary>
+    /// Endpoint gate for account-level user administration (activate, deactivate, delete): organization-wide
+    /// <see cref="Roles.Admin"/> in some organization, or <see cref="Roles.PlatformAdmin"/> so users without any
+    /// membership can still be managed (#580). <see cref="UserAdministrationAccess"/> decides per user.
+    /// </summary>
+    public const string ManageUserAccounts = "ManageUserAccounts";
 }

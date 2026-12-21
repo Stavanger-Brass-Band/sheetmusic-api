@@ -22,6 +22,7 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Security.Claims;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Users;
@@ -237,6 +238,23 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
+    /// Users without any organization membership (#580). Platform admins only; they can then view, activate,
+    /// deactivate or delete these users through the regular <c>users/{id}</c> endpoints.
+    /// </summary>
+    /// <response code="200">Users that belong to no organization</response>
+    /// <response code="401">Authorization header (bearer token) is invalid</response>
+    /// <response code="403">The caller is not a platform admin</response>
+    [Authorize(Roles = Roles.PlatformAdmin)]
+    [ProducesResponseType(typeof(ApiUserDetail[]), (int)HttpStatusCode.OK)]
+    [HttpGet("users/without-memberships")]
+    public async Task<IActionResult> GetUsersWithoutMembershipsAsync(CancellationToken cancellationToken)
+    {
+        var users = await mediator.Send(new GetUsersWithoutMemberships(), cancellationToken);
+
+        return Ok(users.Select(user => new ApiUserDetail(user, [], [])));
+    }
+
+    /// <summary>
     /// Get a user by ID or "me" for the current user. Admins can view any user; other users may only view themselves.
     /// </summary>
     /// <remarks>
@@ -332,7 +350,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">User not found</response>
-    [Authorize(AuthPolicy.Admin)]
+    [Authorize(AuthPolicy.ManageUserAccounts)]
     [HttpPut("users/{id}/activate")]
     public async Task<IActionResult> ActivateUserAsync(Guid id)
     {
@@ -352,7 +370,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">User not found</response>
-    [Authorize(AuthPolicy.Admin)]
+    [Authorize(AuthPolicy.ManageUserAccounts)]
     [HttpPut("users/{id}/deactivate")]
     public async Task<IActionResult> DeactivateUserAsync(Guid id)
     {
@@ -449,7 +467,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">User not found</response>
-    [Authorize(AuthPolicy.Admin)]
+    [Authorize(AuthPolicy.ManageUserAccounts)]
     [HttpDelete("users/{id}")]
     public async Task<IActionResult> DeleteUserAsync(Guid id, [FromQuery] bool hardDelete = false)
     {

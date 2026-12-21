@@ -201,10 +201,12 @@ public static class IServiceCollectionExtensions
             options.AddPolicy(AuthPolicy.Admin, policy => policy.RequireAuthenticatedUser().AddRequirements(TenantRoleRequirement.Admin));
             options.AddPolicy(AuthPolicy.ManageMusic, policy => policy.RequireAuthenticatedUser().AddRequirements(TenantRoleRequirement.ManageMusic));
             options.AddPolicy(AuthPolicy.ManageProjects, policy => policy.RequireAuthenticatedUser().AddRequirements(TenantRoleRequirement.ManageProjects));
+            options.AddPolicy(AuthPolicy.ManageUserAccounts, policy => policy.RequireAuthenticatedUser().AddRequirements(new UserAccountAdministrationRequirement()));
         });
         services.AddScoped<IAuthorizationHandler, TenantRoleGateAuthorizationHandler>();
         services.AddScoped<IAuthorizationHandler, OrganizationRoleAuthorizationHandler>();
         services.AddScoped<IAuthorizationHandler, BandRoleAuthorizationHandler>();
+        services.AddScoped<IAuthorizationHandler, UserAccountAdministrationAuthorizationHandler>();
         services.AddHttpContextAccessor();
         services.AddScoped<AuthResolver>();
         services.AddScoped<TenantContext>();
