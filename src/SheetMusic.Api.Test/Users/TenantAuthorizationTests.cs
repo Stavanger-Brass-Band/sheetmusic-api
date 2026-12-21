@@ -185,8 +185,8 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
         var client = await CreateClientAsync((role, scope));
         client.DefaultRequestHeaders.Add("x-api-version", "2.0");
 
-        var post = await client.PostAsJsonAsync($"organizations/{SbbOrganizationId}/bands", new { Name = "New band", ShortName = "NB", SortOrder = 99 });
-        var put = await client.PutAsJsonAsync($"organizations/{SbbOrganizationId}/bands/{bandId}", new { Name = "Renamed", ShortName = "RN", SortOrder = 51, Inactive = true });
+        var post = await client.PostAsJsonAsync($"organizations/{SbbOrganizationId}/bands", new { Name = $"New band {Guid.NewGuid():N}", ShortName = "NB", SortOrder = 99 });
+        var put = await client.PutAsJsonAsync($"organizations/{SbbOrganizationId}/bands/{bandId}", new { Name = renamed, ShortName = "RN", SortOrder = 51, Inactive = true });
 
         post.StatusCode.Should().Be(expectedPost, "POST band");
         put.StatusCode.Should().Be(expectedPut, "PUT band");
@@ -194,9 +194,9 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
         using var scope2 = factory.Services.CreateScope();
         var band = scope2.ServiceProvider.GetRequiredService<SheetMusicContext>().Bands.Single(b => b.Id == bandId);
         if (expectedPut == HttpStatusCode.OK)
-            (band.Name, band.ShortName, band.SortOrder, band.Inactive).Should().Be(("Renamed", "RN", 51, true));
+            (band.Name, band.ShortName, band.SortOrder, band.Inactive).Should().Be((renamed, "RN", 51, true));
         else
-            band.Name.Should().NotBe("Renamed");
+            band.Name.Should().NotBe(renamed);
     }
 
     [Fact]
@@ -228,6 +228,43 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
         (await client.PutAsJsonAsync($"organizations/{SbbOrganizationId}/bands/{bandId}", new { Name = "X", ShortName = "X" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
         // A band of another organization addressed through the caller's own organization is not found either.
         (await client.PutAsJsonAsync($"organizations/{otherOrganization.Id}/bands/{bandId}", new { Name = "X", ShortName = "X" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task PostBand_WithNameAlreadyUsedInOrganization_ShouldReturn409()
+    {
+        var existingName = await GetBandNameAsync(await AddBandAsync(SbbOrganizationId, sortOrder: 70, inactive: false));
+        var client = await CreateClientAsync((Roles.Admin, Org));
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+
+        var response = await client.PostAsJsonAsync($"organizations/{SbbOrganizationId}/bands", new { Name = $" {existingName.ToUpperInvariant()} ", ShortName = "DUP" });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        using var scope = factory.Services.CreateScope();
+        scope.ServiceProvider.GetRequiredService<SheetMusicContext>().Bands.Count(b => b.OrganizationId == SbbOrganizationId && b.Name == existingName).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task PutBand_WithNameOfAnotherBandInOrganization_ShouldReturn409_ButAllowKeepingOwnName()
+    {
+        var takenName = await GetBandNameAsync(await AddBandAsync(SbbOrganizationId, sortOrder: 71, inactive: false));
+        var bandId = await AddBandAsync(SbbOrganizationId, sortOrder: 72, inactive: false);
+        var ownName = await GetBandNameAsync(bandId);
+        var client = await CreateClientAsync((Roles.Admin, Org));
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+
+        var duplicate = await client.PutAsJsonAsync($"organizations/{SbbOrganizationId}/bands/{bandId}", new { Name = takenName, ShortName = "DUP" });
+        var unchangedName = await client.PutAsJsonAsync($"organizations/{SbbOrganizationId}/bands/{bandId}", new { Name = ownName, ShortName = "OWN", SortOrder = 73 });
+
+        duplicate.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        unchangedName.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await GetBandNameAsync(bandId)).Should().Be(ownName);
+    }
+
+    private async Task<string> GetBandNameAsync(Guid bandId)
+    {
+        using var scope = factory.Services.CreateScope();
+        return scope.ServiceProvider.GetRequiredService<SheetMusicContext>().Bands.Single(b => b.Id == bandId).Name;
     }
 
     private sealed record BandDto(Guid Id, Guid OrganizationId, string Name, string ShortName, int SortOrder, bool Inactive);

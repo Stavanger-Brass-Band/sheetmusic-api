@@ -2,6 +2,8 @@ namespace SheetMusic.Api.Database.Entities;
 
 public class Band
 {
+    public const int NameMaxLength = 200;
+
     public Guid Id { get; set; }
     public Guid OrganizationId { get; set; }
     public Organization Organization { get; set; } = null!;

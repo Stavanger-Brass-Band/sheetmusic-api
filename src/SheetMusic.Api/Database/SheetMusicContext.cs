@@ -1,4 +1,4 @@
-﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database.Entities;
@@ -63,11 +63,15 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options) : Id
             organization.HasIndex(o => o.Slug).IsUnique();
         });
 
-        modelBuilder.Entity<Band>()
-            .HasOne(b => b.Organization)
-            .WithMany(o => o.Bands)
-            .HasForeignKey(b => b.OrganizationId)
-            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<Band>(band =>
+        {
+            band.Property(b => b.Name).HasMaxLength(Band.NameMaxLength);
+            band.HasOne(b => b.Organization)
+                .WithMany(o => o.Bands)
+                .HasForeignKey(b => b.OrganizationId)
+                .OnDelete(DeleteBehavior.Cascade);
+            band.HasIndex(b => new { b.OrganizationId, b.Name }).IsUnique();
+        });
 
         modelBuilder.Entity<Membership>(membership =>
         {

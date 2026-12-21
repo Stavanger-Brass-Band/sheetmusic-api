@@ -6,6 +6,7 @@ public class BandRequest
 {
     [Required]
     [MinLength(1)]
+    [MaxLength(Database.Entities.Band.NameMaxLength)]
     public string Name { get; set; } = null!;
 
     [Required]
