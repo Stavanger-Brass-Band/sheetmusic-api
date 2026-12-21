@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Search;
+using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Linq;
 using System.Threading;
@@ -17,10 +18,12 @@ public class SearchForPart(params string[] searchFragments) : IRequest<MusicPart
 {
     public string[] SearchFragments { get; } = searchFragments;
 
-    public class Handler(IIndexAdminService indexAdminService, SheetMusicContext db, ILogger<SearchForPart.Handler> logger) : IRequestHandler<SearchForPart, MusicPart?>
+    public class Handler(IIndexAdminService indexAdminService, SheetMusicContext db, ITenantContext tenantContext, ILogger<SearchForPart.Handler> logger) : IRequestHandler<SearchForPart, MusicPart?>
     {
         public async Task<MusicPart?> Handle(SearchForPart request, CancellationToken cancellationToken)
         {
+            var filter = PartSearchFilter.ForOrganizations(tenantContext.OrganizationIds);
+            if (filter is null) return null;
             var client = indexAdminService.GetQueryClient<PartIndex>();
 
             try
@@ -31,7 +34,7 @@ public class SearchForPart(params string[] searchFragments) : IRequest<MusicPart
                     .Replace("'", "")
                     .Replace("`", "");
 
-                var options = new SearchOptions { QueryType = SearchQueryType.Full, SearchMode = SearchMode.All };
+                var options = new SearchOptions { QueryType = SearchQueryType.Full, SearchMode = SearchMode.All, Filter = filter };
                 var searchResult = await client.SearchAsync<PartIndex>($"{searchTerm}~", options, cancellationToken);
                 var foundPart = searchResult.Value.GetResults().FirstOrDefault();
 
