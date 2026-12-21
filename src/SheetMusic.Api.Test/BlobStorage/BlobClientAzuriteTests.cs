@@ -1,7 +1,17 @@
 using FluentAssertions;
+using MediatR;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 using SheetMusic.Api.BlobStorage;
+using SheetMusic.Api.Database;
+using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Parts.Queries;
 using SheetMusic.Api.Sets;
+using SheetMusic.Api.Sets.Commands;
+using SheetMusic.Api.Sets.Queries;
 using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.TestCollections;
 using System;
@@ -47,7 +57,7 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         cancellationSource.Cancel();
 
         Func<Task> upload = () => blobClient.AddMusicPartContentAsync(
-            new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid()),
+            new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), null),
             new MemoryStream(Encoding.UTF8.GetBytes("content")),
             cancellationSource.Token);
 
@@ -61,7 +71,7 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         var container = serviceClient.GetBlobContainerClient("sheet-music");
         await container.DeleteIfExistsAsync();
         var blobClient = CreateBlobClient(serviceClient);
-        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid());
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), null);
 
         await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("content")), CancellationToken.None);
 
@@ -77,7 +87,7 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         var blobClient = CreateBlobClient(serviceClient);
         await blobClient.EnsureContainerExistsAsync();
         await container.DeleteIfExistsAsync();
-        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid());
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), null);
 
         await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("content")), CancellationToken.None);
 
@@ -93,7 +103,7 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         var blobClient = CreateBlobClient(serviceClient);
         await blobClient.EnsureContainerExistsAsync();
         await container.DeleteIfExistsAsync();
-        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid());
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), null);
         await using var content = new NonSeekableStream(new MemoryStream(Encoding.UTF8.GetBytes("content")));
 
         await blobClient.AddMusicPartContentAsync(identifier, content, CancellationToken.None);
@@ -108,7 +118,7 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         var blobServiceClient = azurite.CreateClientFromConnectionString();
         var source = CreateBlobClient(blobServiceClient, $"sheet-music-{Guid.NewGuid():N}");
         var isolated = CreateBlobClient(blobServiceClient, $"sheet-music-{Guid.NewGuid():N}");
-        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid());
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), null);
 
         await source.EnsureContainerExistsAsync();
         await source.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("content")), CancellationToken.None);
@@ -116,11 +126,152 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         (await isolated.HasPdfFileAsync(identifier)).Should().BeFalse();
     }
 
+    [Fact]
+    public async Task AddMusicPartContentAsync_DualWritesSameBytesToOrganizationAndLegacyPaths_AndOverwritesBothOnReupload()
+    {
+        var serviceClient = azurite.CreateClientFromConnectionString();
+        var container = serviceClient.GetBlobContainerClient("sheet-music");
+        var blobClient = CreateBlobClient(serviceClient);
+        var organizationId = Guid.NewGuid();
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), organizationId);
+        var organizationPath = container.GetBlobClient($"{organizationId}/{identifier.SetId}/{identifier.PartId}.pdf");
+        var legacyPath = container.GetBlobClient($"{identifier.SetId}/{identifier.PartId}.pdf");
+
+        await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("first upload")), CancellationToken.None);
+
+        (await organizationPath.DownloadContentAsync()).Value.Content.ToString().Should().Be("first upload");
+        (await legacyPath.DownloadContentAsync()).Value.Content.ToString().Should().Be("first upload", "the legacy path is dual-written for rollback safety until #515");
+
+        await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("second")), CancellationToken.None);
+
+        (await organizationPath.DownloadContentAsync()).Value.Content.ToString().Should().Be("second");
+        (await legacyPath.DownloadContentAsync()).Value.Content.ToString().Should().Be("second", "a rollback must not serve the replaced PDF");
+    }
+
+    [Fact]
+    public async Task AddMusicPartContentAsync_WritesOnlyLegacyPath_WhenSetHasNoOrganization()
+    {
+        var serviceClient = azurite.CreateClientFromConnectionString();
+        var containerName = $"sheet-music-{Guid.NewGuid():N}";
+        var blobClient = CreateBlobClient(serviceClient, containerName);
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), null);
+
+        await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("content")), CancellationToken.None);
+
+        var names = new List<string>();
+        await foreach (var blob in serviceClient.GetBlobContainerClient(containerName).GetBlobsAsync())
+            names.Add(blob.Name);
+        names.Should().Equal($"{identifier.SetId}/{identifier.PartId}.pdf");
+    }
+
+    [Fact]
+    public async Task ChangePartOnSet_WritesReplacementToBothPaths_AndRemovesOldPartFromBoth()
+    {
+        var serviceClient = azurite.CreateClientFromConnectionString();
+        var containerName = $"sheet-music-{Guid.NewGuid():N}";
+        var container = serviceClient.GetBlobContainerClient(containerName);
+        var blobClient = CreateBlobClient(serviceClient, containerName);
+        var organizationId = Guid.NewGuid();
+        var set = new SheetMusicSet(1, "Set") { OrganizationId = organizationId };
+        var currentPart = new MusicPart { Id = Guid.NewGuid(), Name = "Current", Indexable = true };
+        var replacementPart = new MusicPart { Id = Guid.NewGuid(), Name = "Replacement", Indexable = true };
+        var assignment = new SheetMusicPart { Id = Guid.NewGuid(), SetId = set.Id, MusicPartId = currentPart.Id };
+        await using var db = new SheetMusicContext(new DbContextOptionsBuilder<SheetMusicContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        await db.AddRangeAsync(set, currentPart, replacementPart, assignment);
+        await db.SaveChangesAsync();
+        await blobClient.AddMusicPartContentAsync(new PartRelatedToSet(set.Id, currentPart.Id, organizationId), new MemoryStream(Encoding.UTF8.GetBytes("pdf")), CancellationToken.None);
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(instance => instance.Send(It.IsAny<GetPartOnSet>(), It.IsAny<CancellationToken>())).ReturnsAsync(assignment);
+        mediator.Setup(instance => instance.Send(It.IsAny<GetMusicPart>(), It.IsAny<CancellationToken>())).ReturnsAsync(replacementPart);
+
+        await new ChangePartOnSet.Handler(db, mediator.Object, blobClient)
+            .Handle(new ChangePartOnSet(set.Id.ToString(), currentPart.Id.ToString(), replacementPart.Id.ToString()), CancellationToken.None);
+
+        (await container.GetBlobClient($"{organizationId}/{set.Id}/{replacementPart.Id}.pdf").DownloadContentAsync()).Value.Content.ToString().Should().Be("pdf");
+        (await container.GetBlobClient($"{set.Id}/{replacementPart.Id}.pdf").DownloadContentAsync()).Value.Content.ToString().Should().Be("pdf");
+        (await container.GetBlobClient($"{organizationId}/{set.Id}/{currentPart.Id}.pdf").ExistsAsync()).Value.Should().BeFalse();
+        (await container.GetBlobClient($"{set.Id}/{currentPart.Id}.pdf").ExistsAsync()).Value.Should().BeFalse("a rollback must not see the unassigned part");
+    }
+
+    [Fact]
+    public async Task Reads_FallBackToLegacyPath_AndLogEachHit_WhenFileOnlyExistsAtLegacyPath()
+    {
+        var serviceClient = azurite.CreateClientFromConnectionString();
+        var logger = new RecordingLogger<BlobClient>();
+        var blobClient = CreateBlobClient(serviceClient, logger: logger);
+        await blobClient.EnsureContainerExistsAsync();
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var content = Encoding.UTF8.GetBytes("legacy content");
+        await serviceClient.GetBlobContainerClient("sheet-music").GetBlobClient($"{identifier.SetId}/{identifier.PartId}.pdf").UploadAsync(new BinaryData(content));
+
+        (await blobClient.GetMusicPartContentAsync(identifier)).Should().Equal(content);
+        await using (var stream = await blobClient.GetMusicPartContentStreamAsync(identifier))
+        {
+            using var copy = new MemoryStream();
+            await stream.CopyToAsync(copy);
+            copy.ToArray().Should().Equal(content);
+        }
+        (await blobClient.HasPdfFileAsync(identifier)).Should().BeTrue();
+
+        logger.Warnings.Should().HaveCount(3).And.AllSatisfy(message => message.Should().Contain($"{identifier.SetId}/{identifier.PartId}.pdf"));
+    }
+
+    [Fact]
+    public async Task Reads_PreferOrganizationPath_WhenFileExistsAtBothPaths()
+    {
+        var serviceClient = azurite.CreateClientFromConnectionString();
+        var logger = new RecordingLogger<BlobClient>();
+        var blobClient = CreateBlobClient(serviceClient, logger: logger);
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("new")), CancellationToken.None);
+        await serviceClient.GetBlobContainerClient("sheet-music").GetBlobClient(identifier.LegacyBlobPath).UploadAsync(BinaryData.FromString("old"), overwrite: true);
+
+        (await blobClient.GetMusicPartContentAsync(identifier)).Should().Equal(Encoding.UTF8.GetBytes("new"));
+        logger.Warnings.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DeletePartContentAsync_RemovesBothPaths()
+    {
+        var serviceClient = azurite.CreateClientFromConnectionString();
+        var container = serviceClient.GetBlobContainerClient("sheet-music");
+        var blobClient = CreateBlobClient(serviceClient);
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("new")), CancellationToken.None);
+        await container.GetBlobClient(identifier.LegacyBlobPath).UploadAsync(BinaryData.FromString("old"), overwrite: true);
+
+        await blobClient.DeletePartContentAsync(identifier);
+
+        (await container.GetBlobClient(identifier.BlobPath).ExistsAsync()).Value.Should().BeFalse();
+        (await container.GetBlobClient(identifier.LegacyBlobPath).ExistsAsync()).Value.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task DeleteSetContentAsync_RemovesBothPrefixes_AndLeavesOtherSetsAlone()
+    {
+        var serviceClient = azurite.CreateClientFromConnectionString();
+        var container = serviceClient.GetBlobContainerClient("sheet-music");
+        var blobClient = CreateBlobClient(serviceClient);
+        var organizationId = Guid.NewGuid();
+        var setId = Guid.NewGuid();
+        var newPart = new PartRelatedToSet(setId, Guid.NewGuid(), organizationId);
+        var legacyPart = new PartRelatedToSet(setId, Guid.NewGuid(), organizationId);
+        var otherSetPart = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), organizationId);
+        await blobClient.AddMusicPartContentAsync(newPart, new MemoryStream(Encoding.UTF8.GetBytes("new")), CancellationToken.None);
+        await blobClient.AddMusicPartContentAsync(otherSetPart, new MemoryStream(Encoding.UTF8.GetBytes("other")), CancellationToken.None);
+        await container.GetBlobClient(legacyPart.LegacyBlobPath).UploadAsync(BinaryData.FromString("old"));
+
+        await blobClient.DeleteSetContentAsync(setId, organizationId);
+
+        (await container.GetBlobClient(newPart.BlobPath).ExistsAsync()).Value.Should().BeFalse();
+        (await container.GetBlobClient(legacyPart.LegacyBlobPath).ExistsAsync()).Value.Should().BeFalse();
+        (await container.GetBlobClient(otherSetPart.BlobPath).ExistsAsync()).Value.Should().BeTrue();
+    }
     private static async Task AssertRoundTripsContentAsync(IBlobClient blobClient)
     {
         await blobClient.EnsureContainerExistsAsync();
 
-        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid());
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), null);
         var content = Encoding.UTF8.GetBytes("Azurite round-trip content");
 
         await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(content), CancellationToken.None);
@@ -157,12 +308,12 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         }
     }
 
-    private static BlobClient CreateBlobClient(Azure.Storage.Blobs.BlobServiceClient blobServiceClient, string? containerName = null)
+    private static BlobClient CreateBlobClient(Azure.Storage.Blobs.BlobServiceClient blobServiceClient, string? containerName = null, ILogger<BlobClient>? logger = null)
     {
         var values = containerName is null
             ? []
             : new Dictionary<string, string?> { ["BlobStorage:ContainerName"] = containerName };
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
-        return new BlobClient(blobServiceClient, configuration);
+        return new BlobClient(blobServiceClient, configuration, logger ?? NullLogger<BlobClient>.Instance);
     }
 }

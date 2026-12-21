@@ -20,7 +20,7 @@ public class DeleteSet(string setIdentifier) : IRequest
 
             if (set is null) throw new NotFoundError(request.SetIdentifier, "Set was not found");
 
-            await blobClient.DeleteSetContentAsync(set.Id);
+            await blobClient.DeleteSetContentAsync(set.Id, set.OrganizationId);
             db.SheetMusicSets.Remove(set);
             await db.SaveChangesAsync(cancellationToken);
         }

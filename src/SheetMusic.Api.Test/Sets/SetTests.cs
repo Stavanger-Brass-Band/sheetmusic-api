@@ -381,7 +381,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
 
         var response = await adminClient.DeleteAsync($"sheetmusic/sets/{testSet.Id}/parts/{part.Id}");
         response.StatusCode.Should().Be(HttpStatusCode.NoContent);
-        factory.BlobMock.Verify(b => b.DeletePartContentAsync(It.Is<PartRelatedToSet>(r => r.SetId == testSet.Id && r.PartId == part.Id)), Times.Once);
+        factory.BlobMock.Verify(b => b.DeletePartContentAsync(It.Is<PartRelatedToSet>(r => r.SetId == testSet.Id && r.PartId == part.Id && r.OrganizationId == TenantSeed.StavangerBrassBandOrganizationId)), Times.Once);
     }
 
     [Fact]
@@ -441,7 +441,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
 
         var response = await adminClient.DeleteAsync($"sheetmusic/sets/{testSet.ArchiveNumber}");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        factory.BlobMock.Verify(b => b.DeleteSetContentAsync(testSet.Id), Times.Once);
+        factory.BlobMock.Verify(b => b.DeleteSetContentAsync(testSet.Id, TenantSeed.StavangerBrassBandOrganizationId), Times.Once);
     }
 
     [Fact]
@@ -479,6 +479,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var anonymousClient = factory.CreateClient();
         var response = await anonymousClient.GetAsync($"sheetmusic/sets/{testSet.Title}/parts/{part.Name}/pdf?downloadToken={token}");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+        factory.BlobMock.Verify(b => b.GetMusicPartContentAsync(It.Is<PartRelatedToSet>(r => r.SetId == testSet.Id && r.PartId == part.Id && r.OrganizationId == TenantSeed.StavangerBrassBandOrganizationId)), Times.Once);
         (await anonymousClient.GetAsync($"sheetmusic/sets/{testSet.Title}/parts/{part.Name}/pdf?downloadToken={token}"))
             .StatusCode.Should().NotBe(HttpStatusCode.OK);
     }
@@ -570,11 +571,11 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var originalPdf = Encoding.UTF8.GetBytes("original PDF content");
         byte[]? replacementPdf = null;
         factory.BlobMock.Setup(blob => blob.GetMusicPartContentStreamAsync(
-            It.Is<PartRelatedToSet>(relation => relation.SetId == testSet.Id && relation.PartId == parts[0].Id),
+            It.Is<PartRelatedToSet>(relation => relation.SetId == testSet.Id && relation.PartId == parts[0].Id && relation.OrganizationId == TenantSeed.StavangerBrassBandOrganizationId),
             It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MemoryStream(originalPdf));
         factory.BlobMock.Setup(blob => blob.AddMusicPartContentAsync(
-                It.Is<PartRelatedToSet>(relation => relation.SetId == testSet.Id && relation.PartId == parts[1].Id),
+                It.Is<PartRelatedToSet>(relation => relation.SetId == testSet.Id && relation.PartId == parts[1].Id && relation.OrganizationId == TenantSeed.StavangerBrassBandOrganizationId),
                 It.IsAny<Stream>(),
                 It.IsAny<CancellationToken>()))
             .Callback<PartRelatedToSet, Stream, CancellationToken>((_, content, _) => replacementPdf = ReadContent(content))
@@ -590,7 +591,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         (await adminClient.GetAsync($"sheetmusic/sets/{testSet.Id}/parts/{parts[0].Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
         replacementPdf.Should().Equal(originalPdf);
         factory.BlobMock.Verify(blob => blob.DeletePartContentAsync(
-            It.Is<PartRelatedToSet>(relation => relation.SetId == testSet.Id && relation.PartId == parts[0].Id)), Times.Once);
+            It.Is<PartRelatedToSet>(relation => relation.SetId == testSet.Id && relation.PartId == parts[0].Id && relation.OrganizationId == TenantSeed.StavangerBrassBandOrganizationId)), Times.Once);
     }
 
     [Fact]

@@ -26,6 +26,7 @@ public class GetPartOnSet(string setIdentifier, string partIdentifier) : IReques
 
             return await db.SheetMusicParts
                 .Include(smp => smp.Part)
+                .Include(smp => smp.Set)
                 .FirstOrDefaultAsync(smp => smp.SetId == set.Id && smp.MusicPartId == part.Id, cancellationToken: cancellationToken);
         }
     }

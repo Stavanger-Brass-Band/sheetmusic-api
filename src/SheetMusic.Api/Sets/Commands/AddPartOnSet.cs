@@ -44,7 +44,7 @@ public class AddPartOnSet(
             if (partOnSet is not null)
                 throw new MusicSetPartAlreadyAddedError(set.Title, part.Name);
 
-            await blobClient.AddMusicPartContentAsync(new PartRelatedToSet(set.Id, part.Id), request.Content, cancellationToken);
+            await blobClient.AddMusicPartContentAsync(new PartRelatedToSet(set.Id, part.Id, set.OrganizationId), request.Content, cancellationToken);
 
             db.SheetMusicParts.Add(new SheetMusicPart
             {

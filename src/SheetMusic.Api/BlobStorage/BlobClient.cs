@@ -2,6 +2,7 @@
 using Azure.Storage.Blobs;
 using Azure.Storage.Blobs.Models;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Sets;
 using System;
@@ -18,9 +19,12 @@ namespace SheetMusic.Api.BlobStorage;
 /// endpoint URI combined with a managed identity credential - so this class never needs to know which
 /// case it is running under.
 /// </summary>
-public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration configuration) : IBlobClient
+public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration configuration, ILogger<BlobClient> logger) : IBlobClient
 {
-    private readonly string containerName = configuration["BlobStorage:ContainerName"] ?? "sheet-music";
+    private readonly string containerName = GetContainerName(configuration);
+
+    internal static string GetContainerName(IConfiguration configuration) =>
+        configuration["BlobStorage:ContainerName"] ?? "sheet-music";
     private readonly SemaphoreSlim containerInitializationLock = new(1, 1);
     private bool containerInitialized;
 
@@ -36,20 +40,34 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
 
     public async Task<byte[]> GetMusicPartContentAsync(PartRelatedToSet identifier)
     {
-        var blob = GetBlob(identifier);
-        using var memoryStream = new MemoryStream();
-        await blob.DownloadToAsync(memoryStream);
-        await memoryStream.FlushAsync();
-        return memoryStream.ToArray();
+        var content = await ReadWithLegacyFallbackAsync(identifier, blob => blob.DownloadContentAsync(), CancellationToken.None);
+        return content.Value.Content.ToArray();
     }
 
     public async Task<Stream> GetMusicPartContentStreamAsync(PartRelatedToSet identifier, CancellationToken cancellationToken = default)
     {
-        var blob = GetBlob(identifier);
-
-        return await blob.OpenReadAsync(cancellationToken: cancellationToken);
+        return await ReadWithLegacyFallbackAsync(identifier, blob => blob.OpenReadAsync(cancellationToken: cancellationToken), cancellationToken);
     }
 
+    private async Task<T> ReadWithLegacyFallbackAsync<T>(PartRelatedToSet identifier, Func<Azure.Storage.Blobs.BlobClient, Task<T>> read, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await read(GetBlob(identifier));
+        }
+        catch (RequestFailedException error) when (error.Status == 404 && identifier.HasLegacyFallback)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var result = await read(GetContainer().GetBlobClient(identifier.LegacyBlobPath));
+            LogLegacyFallback(identifier);
+            return result;
+        }
+    }
+
+    private void LogLegacyFallback(PartRelatedToSet identifier) =>
+        logger.LogWarning(
+            "Note blob served from legacy path {LegacyBlobPath} because {BlobPath} does not exist (set {SetId}, part {PartId}); run the note blob copy job (#510)",
+            identifier.LegacyBlobPath, identifier.BlobPath, identifier.SetId, identifier.PartId);
     public async Task AddMusicPartContentAsync(PartRelatedToSet identifier, Stream contentStream, CancellationToken cancellationToken)
     {
         using var bufferedContent = contentStream.CanSeek ? null : new MemoryStream();
@@ -96,8 +114,20 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
         return container.GetBlobClient(identifier.BlobPath);
     }
 
-    private Task UploadAsync(PartRelatedToSet identifier, Stream contentStream, CancellationToken cancellationToken) =>
-        GetBlob(identifier).UploadAsync(contentStream, overwrite: true, cancellationToken: cancellationToken);
+    /// <summary>
+    /// Writes the organization path and, while the legacy fallback exists, the legacy path too (dual-write), so that
+    /// rolling back to a release that only reads <c>{setId}/{partId}.pdf</c> still finds every upload. Removed in #515.
+    /// </summary>
+    private async Task UploadAsync(PartRelatedToSet identifier, Stream contentStream, CancellationToken cancellationToken)
+    {
+        var initialPosition = contentStream.Position;
+        await GetBlob(identifier).UploadAsync(contentStream, overwrite: true, cancellationToken: cancellationToken);
+        if (!identifier.HasLegacyFallback)
+            return;
+
+        contentStream.Position = initialPosition;
+        await GetContainer().GetBlobClient(identifier.LegacyBlobPath).UploadAsync(contentStream, overwrite: true, cancellationToken: cancellationToken);
+    }
 
     private async Task EnsureContainerExistsAsync(CancellationToken cancellationToken)
     {
@@ -119,35 +149,54 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
         }
     }
 
-    public async Task DeleteSetContentAsync(Guid id)
+    public async Task DeleteSetContentAsync(Guid setId, Guid? organizationId)
     {
         var container = GetContainer();
+        var prefixes = organizationId is { } organization
+            ? new[] { $"{organization}/{setId}/", $"{setId}/" }
+            : new[] { $"{setId}/" };
 
-        await foreach (var blobItem in container.GetBlobsAsync(new GetBlobsOptions { Prefix = $"{id}/" }))
+        foreach (var prefix in prefixes)
         {
-            await container.DeleteBlobIfExistsAsync(blobItem.Name);
+            await foreach (var blobItem in container.GetBlobsAsync(new GetBlobsOptions { Prefix = prefix }))
+            {
+                await container.DeleteBlobIfExistsAsync(blobItem.Name);
+            }
         }
     }
 
     public async Task<bool> HasPdfFileAsync(PartRelatedToSet identifier)
     {
-        var blob = GetBlob(identifier);
-
-        if (!await blob.ExistsAsync())
+        var length = await GetContentLengthAsync(GetBlob(identifier));
+        if (length is null && identifier.HasLegacyFallback)
         {
-            return false;
+            length = await GetContentLengthAsync(GetContainer().GetBlobClient(identifier.LegacyBlobPath));
+            if (length is not null)
+                LogLegacyFallback(identifier);
         }
 
-        var properties = await blob.GetPropertiesAsync();
-        return properties.Value.ContentLength > 0;
+        return length > 0;
+    }
+
+    private static async Task<long?> GetContentLengthAsync(Azure.Storage.Blobs.BlobClient blob)
+    {
+        try
+        {
+            var properties = await blob.GetPropertiesAsync();
+            return properties.Value.ContentLength;
+        }
+        catch (RequestFailedException error) when (error.Status == 404)
+        {
+            return null;
+        }
     }
 
     public async Task DeletePartContentAsync(PartRelatedToSet identifier)
     {
-        var blob = GetBlob(identifier);
-        await blob.DeleteIfExistsAsync();
+        await GetBlob(identifier).DeleteIfExistsAsync();
+        if (identifier.HasLegacyFallback)
+            await GetContainer().GetBlobClient(identifier.LegacyBlobPath).DeleteIfExistsAsync();
     }
-
     public async Task AddProfilePictureAsync(string blobName, Stream contentStream, CancellationToken cancellationToken)
     {
         try

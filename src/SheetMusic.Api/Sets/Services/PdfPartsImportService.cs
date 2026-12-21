@@ -69,7 +69,7 @@ public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blob
 
         foreach (var pendingPart in pendingParts.Values)
         {
-            await blobClient.AddMusicPartContentAsync(new PartRelatedToSet(set.Id, pendingPart.Part.Id), new MemoryStream(CombinePdfContent(pendingPart.Content)), cancellationToken);
+            await blobClient.AddMusicPartContentAsync(new PartRelatedToSet(set.Id, pendingPart.Part.Id, set.OrganizationId), new MemoryStream(CombinePdfContent(pendingPart.Content)), cancellationToken);
             var setPart = new SheetMusicPart
             {
                 Id = Guid.NewGuid(),
