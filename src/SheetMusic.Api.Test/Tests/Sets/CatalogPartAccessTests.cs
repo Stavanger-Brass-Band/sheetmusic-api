@@ -432,10 +432,10 @@ public class CatalogPartAccessTests
 
             var sets = await client.GetFromJsonAsync<List<ApiSet>>("sheetmusic/sets?$expand=parts", JsonDefaults.Options);
             sets!.Single(set => set.Id == ownSet.Id).Parts!.Select(part => part.MusicPartId).Should().Equal(ownPart.Id);
-            sets!.Single(set => set.Id == otherSet.Id).Parts.Should().NotBeNull().And.BeEmpty();
+            sets!.Should().NotContain(set => set.Id == otherSet.Id);
             (await client.GetAsync($"sheetmusic/sets/{ownSet.Id}")).StatusCode.Should().Be(HttpStatusCode.OK);
-            (await client.GetAsync($"sheetmusic/sets/{otherSet.Id}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
-            (await client.GetAsync($"sheetmusic/sets/{otherSet.Id}/parts/{otherScore.Id}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+            (await client.GetAsync($"sheetmusic/sets/{otherSet.Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            (await client.GetAsync($"sheetmusic/sets/{otherSet.Id}/parts/{otherScore.Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
         }
     }
 

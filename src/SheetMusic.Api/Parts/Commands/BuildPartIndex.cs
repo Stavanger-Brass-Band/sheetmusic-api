@@ -17,7 +17,11 @@ public class BuildPartIndex : IRequest
             await indexAdminService.ClearIndexAsync<PartIndex>();
             await indexAdminService.EnsureIndexAsync<PartIndex>();
 
+            // The part index is still global and this rebuild clears it first, so it must read every
+            // organization's parts or an admin would wipe the others: IgnoreQueryFilters is allowlisted here
+            // (#498, see SheetMusicContext). A per-organization index is #511.
             var dbParts = await db.MusicParts
+                .IgnoreQueryFilters()
                 .Include(mp => mp.Aliases)
                 .ToListAsync(cancellationToken: cancellationToken);
 

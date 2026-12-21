@@ -27,9 +27,10 @@ public sealed class PdfPartsImportServiceTests
         var options = new DbContextOptionsBuilder<SheetMusicContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
-        await using var db = new SheetMusicContext(options);
-        var part = new MusicPart { Id = Guid.NewGuid(), Name = "Flute 1", Aliases = [] };
-        var set = new SheetMusicSet(1, "Test Set");
+        var organizationId = Guid.NewGuid();
+        await using var db = new SheetMusicContext(options, SheetMusic.Api.Test.Infrastructure.TestTenant.For(organizationId));
+        var part = new MusicPart { Id = Guid.NewGuid(), Name = "Flute 1", Aliases = [], OrganizationId = organizationId };
+        var set = new SheetMusicSet(1, "Test Set") { OrganizationId = organizationId };
         db.MusicParts.Add(part);
         db.SheetMusicSets.Add(set);
         await db.SaveChangesAsync();

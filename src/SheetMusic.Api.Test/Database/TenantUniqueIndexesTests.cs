@@ -23,7 +23,8 @@ namespace SheetMusic.Api.Test.Database;
 
 /// <summary>
 /// Per-tenant unique indexes and required owner columns from <c>MakeTenantColumnsRequired</c> (#495). The in-memory
-/// provider used by the API tests enforces neither, so these run against a real SQL Server.
+/// provider used by the API tests enforces neither, so these run against a real SQL Server. The context has no tenant,
+/// so the assertions read across organizations with <c>IgnoreQueryFilters</c> (#498).
 /// </summary>
 [Collection(Collections.SqlServer)]
 public class TenantUniqueIndexesTests(SqlServerFixture sqlServer) : IAsyncLifetime
@@ -52,7 +53,7 @@ public class TenantUniqueIndexesTests(SqlServerFixture sqlServer) : IAsyncLifeti
         var duplicate = () => SaveAsync(new SheetMusicSet(42, "Duplicate") { OrganizationId = SbbOrganizationId });
 
         await duplicate.Should().ThrowAsync<DbUpdateException>();
-        (await db.SheetMusicSets.CountAsync(s => s.ArchiveNumber == 42)).Should().Be(2);
+        (await db.SheetMusicSets.IgnoreQueryFilters().CountAsync(s => s.ArchiveNumber == 42)).Should().Be(2);
     }
 
     [Fact]
@@ -65,7 +66,7 @@ public class TenantUniqueIndexesTests(SqlServerFixture sqlServer) : IAsyncLifeti
         var duplicate = () => SaveAsync(NewPart("kornett 1", SbbOrganizationId));
 
         await duplicate.Should().ThrowAsync<DbUpdateException>("the column collation is case-insensitive, like the #494 duplicate check");
-        (await db.MusicParts.CountAsync(p => p.Name == "Kornett 1")).Should().Be(2);
+        (await db.MusicParts.IgnoreQueryFilters().CountAsync(p => p.Name == "Kornett 1")).Should().Be(2);
     }
 
     [Fact]
@@ -78,7 +79,7 @@ public class TenantUniqueIndexesTests(SqlServerFixture sqlServer) : IAsyncLifeti
         var duplicate = () => SaveAsync(NewCategory("Marsj", SbbOrganizationId));
 
         await duplicate.Should().ThrowAsync<DbUpdateException>();
-        (await db.Categories.CountAsync(c => c.Name == "Marsj")).Should().Be(2);
+        (await db.Categories.IgnoreQueryFilters().CountAsync(c => c.Name == "Marsj")).Should().Be(2);
     }
 
     [Fact]
@@ -92,7 +93,7 @@ public class TenantUniqueIndexesTests(SqlServerFixture sqlServer) : IAsyncLifeti
         var duplicate = () => SaveAsync(NewMusician(user.Id, TenantSeed.SbbBandId));
 
         await duplicate.Should().ThrowAsync<DbUpdateException>();
-        (await db.Musicians.Where(m => m.ApplicationUserId == user.Id).Select(m => m.BandId).ToListAsync())
+        (await db.Musicians.IgnoreQueryFilters().Where(m => m.ApplicationUserId == user.Id).Select(m => m.BandId).ToListAsync())
             .Should().BeEquivalentTo([TenantSeed.SbbBandId, TenantSeed.SbbUngBandId]);
     }
 
@@ -146,9 +147,9 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
 
         await new AddSet.Handler(racingDb).Handle(new AddSet(new SetRequest { Title = "Allocated" }), default);
 
-        (await db.SheetMusicSets.Where(s => s.OrganizationId == SbbOrganizationId).OrderBy(s => s.ArchiveNumber).Select(s => s.ArchiveNumber).ToListAsync())
+        (await db.SheetMusicSets.IgnoreQueryFilters().Where(s => s.OrganizationId == SbbOrganizationId).OrderBy(s => s.ArchiveNumber).Select(s => s.ArchiveNumber).ToListAsync())
             .Should().Equal(1, 2, 3);
-        (await db.SheetMusicSets.SingleAsync(s => s.Title == "Allocated")).ArchiveNumber.Should().Be(3);
+        (await db.SheetMusicSets.IgnoreQueryFilters().SingleAsync(s => s.Title == "Allocated")).ArchiveNumber.Should().Be(3);
     }
 
     [Fact]
@@ -228,7 +229,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
             .AddInterceptors(new ConcurrentSaveInterceptor(() => SaveAsync(concurrentEntity)))
             .Options;
 
-        return new SheetMusicContext(options);
+        return new SheetMusicContext(options, TestTenant.For(SbbOrganizationId));
     }
 
     private sealed class ConcurrentSaveInterceptor(Func<Task> concurrentSave) : SaveChangesInterceptor

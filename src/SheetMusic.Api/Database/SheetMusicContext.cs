@@ -1,13 +1,53 @@
-﻿using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Parts;
+using SheetMusic.Api.Users.Authorization;
 
 namespace SheetMusic.Api.Database;
 
-public class SheetMusicContext(DbContextOptions<SheetMusicContext> options) : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>(options)
+/// <summary>
+/// The application database context.
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Tenant isolation (#498).</b> Global query filters restrict every archive query to the organizations in the
+/// request's <see cref="ITenantContext"/>: <see cref="SheetMusicSet"/>, <see cref="MusicPart"/> and
+/// <see cref="Category"/> by <c>OrganizationId</c>, <see cref="Project"/> and <see cref="Musician"/> by their band's
+/// organization, and the join/child entities through their parents. An id from another organization is simply not
+/// found (404). Membership is the security boundary; band-level narrowing is done by handlers, not by the filter.
+/// Identity, roles, memberships, organizations, bands and refresh tokens are not filtered.
+/// </para>
+/// <para>
+/// A context without a tenant (anonymous request, background job, seeding, a context created by hand) reaches
+/// <b>no</b> organization: the filter fails closed. Code that legitimately needs data across organizations must
+/// call <c>IgnoreQueryFilters()</c>, and is only allowed to on these paths (enforced by
+/// <c>IgnoreQueryFiltersGuardTests</c> in SheetMusic.Api.Test):
+/// <list type="bullet">
+/// <item>Identity/auth (<see cref="AuthResolver"/>, token endpoints): reads only unfiltered entities, no bypass needed today.</item>
+/// <item>Platform admin (#505): not implemented yet.</item>
+/// <item>Seeding/migrations: <see cref="DatabaseSeeder"/>. Migrations run no entity queries.</item>
+/// <item>Background jobs: <c>NoteBlobCopyJob</c> (#510) and the global search index build <c>BuildPartIndex</c> (#511).</item>
+/// </list>
+/// Adding a new path means updating this list and the allowlist in the guard test. Test code may bypass the filters
+/// to assert on rows a tenant can't see; the guard only scans SheetMusic.Api.
+/// </para>
+/// <para>
+/// The anonymous download endpoints (<c>GetSinglePartFile</c>, <c>GetPartsForSetAzZip</c>) don't bypass the filters:
+/// they load the tenant of the user the download token was issued to, so a token only reaches that user's organizations.
+/// </para>
+/// </remarks>
+public class SheetMusicContext(DbContextOptions<SheetMusicContext> options, ITenantContext? tenantContext = null)
+    : IdentityDbContext<ApplicationUser, IdentityRole<Guid>, Guid>(options)
 {
+    /// <summary>
+    /// The organizations the current tenant can reach. Read by the query filters on every query (EF parameterizes
+    /// context members), so it reflects the scoped tenant context at query time - including when
+    /// <see cref="AuthResolver"/> fills the tenant after this context was created.
+    /// </summary>
+    private List<Guid> TenantOrganizationIds => tenantContext?.OrganizationIds.ToList() ?? [];
+
     public DbSet<SheetMusicSet> SheetMusicSets { get; set; } = null!;
     public DbSet<Category> Categories { get; set; } = null!;
     public DbSet<SheetMusicCategory> SheetMusicCategories { get; set; } = null!;
@@ -63,11 +103,15 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options) : Id
             organization.HasIndex(o => o.Slug).IsUnique();
         });
 
-        modelBuilder.Entity<Band>()
-            .HasOne(b => b.Organization)
-            .WithMany(o => o.Bands)
-            .HasForeignKey(b => b.OrganizationId)
-            .OnDelete(DeleteBehavior.Cascade);
+        modelBuilder.Entity<Band>(band =>
+        {
+            band.Property(b => b.Name).HasMaxLength(Band.NameMaxLength);
+            band.HasOne(b => b.Organization)
+                .WithMany(o => o.Bands)
+                .HasForeignKey(b => b.OrganizationId)
+                .OnDelete(DeleteBehavior.Cascade);
+            band.HasIndex(b => new { b.OrganizationId, b.Name }).IsUnique();
+        });
 
         modelBuilder.Entity<Membership>(membership =>
         {
@@ -148,5 +192,36 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options) : Id
                 .OnDelete(DeleteBehavior.Restrict);
             musician.HasIndex(m => new { m.BandId, m.ApplicationUserId }).IsUnique();
         });
+
+        ConfigureTenantQueryFilters(modelBuilder);
+    }
+
+    /// <summary>
+    /// Tenant query filters (#498), see the class remarks. Children check every required parent so a row is
+    /// never returned with a parent that the filter hides (EF warning 10622).
+    /// </summary>
+    private void ConfigureTenantQueryFilters(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<SheetMusicSet>().HasQueryFilter(s => TenantOrganizationIds.Contains(s.OrganizationId));
+        modelBuilder.Entity<MusicPart>().HasQueryFilter(p => TenantOrganizationIds.Contains(p.OrganizationId));
+        modelBuilder.Entity<Category>().HasQueryFilter(c => TenantOrganizationIds.Contains(c.OrganizationId));
+
+        // Projects and musicians belong to a band; Band itself is unfiltered.
+        modelBuilder.Entity<Project>().HasQueryFilter(p =>
+            Bands.Any(b => b.Id == p.BandId && TenantOrganizationIds.Contains(b.OrganizationId)));
+        modelBuilder.Entity<Musician>().HasQueryFilter(m =>
+            Bands.Any(b => b.Id == m.BandId && TenantOrganizationIds.Contains(b.OrganizationId)));
+
+        modelBuilder.Entity<SheetMusicPart>().HasQueryFilter(sp =>
+            TenantOrganizationIds.Contains(sp.Set.OrganizationId) && TenantOrganizationIds.Contains(sp.Part.OrganizationId));
+        modelBuilder.Entity<SheetMusicCategory>().HasQueryFilter(sc =>
+            TenantOrganizationIds.Contains(sc.SheetMusicSet.OrganizationId) && TenantOrganizationIds.Contains(sc.Category.OrganizationId));
+        modelBuilder.Entity<MusicPartAlias>().HasQueryFilter(a => TenantOrganizationIds.Contains(a.MusicPart.OrganizationId));
+        modelBuilder.Entity<ProjectSheetMusicSet>().HasQueryFilter(ps =>
+            TenantOrganizationIds.Contains(ps.Set.OrganizationId)
+            && Bands.Any(b => b.Id == ps.Project.BandId && TenantOrganizationIds.Contains(b.OrganizationId)));
+        modelBuilder.Entity<MusicianMusicPart>().HasQueryFilter(mp =>
+            TenantOrganizationIds.Contains(mp.MusicPart.OrganizationId)
+            && Bands.Any(b => b.Id == mp.Musician.BandId && TenantOrganizationIds.Contains(b.OrganizationId)));
     }
 }

@@ -1,4 +1,4 @@
-﻿using FluentAssertions;
+using FluentAssertions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -433,6 +433,151 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         collectionUser.GetProperty("lastLoginAt").GetDateTimeOffset().Should().Be(expectedLastLoginAt);
         detail.RootElement.GetProperty("lastLoginAt").GetDateTimeOffset().Should().Be(expectedLastLoginAt);
         me.RootElement.GetProperty("lastLoginAt").GetDateTimeOffset().Should().Be(expectedLastLoginAt);
+    }
+
+    [Fact]
+    public async Task V2_GetMe_ShouldReturnMembershipsGroupedPerOrganizationAndBand()
+    {
+        var user = await CreateUserWithMembershipsAsync(
+            (TenantSeed.StavangerBrassBandOrganizationId, null, Roles.Noteansvarlig),
+            (TenantSeed.StavangerBrassBandOrganizationId, TenantSeed.SbbBandId, Roles.Musikant),
+            (TenantSeed.StavangerBrassBandOrganizationId, TenantSeed.SbbBandId, Roles.Prosjektleder),
+            (TenantSeed.StavangerBrassBandOrganizationId, TenantSeed.SbbUngBandId, Roles.Musikant));
+
+        var response = await CreateV2ClientWithTestToken(user).GetAsync("users/me");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var me = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        me.GetProperty("id").GetGuid().Should().Be(user.Identifier);
+        me.GetProperty("roles").ValueKind.Should().Be(JsonValueKind.Array);
+        var memberships = me.GetProperty("memberships").EnumerateArray().ToList();
+        memberships.Should().HaveCount(3);
+        memberships.Should().OnlyContain(m => m.GetProperty("organization").GetProperty("id").GetGuid() == TenantSeed.StavangerBrassBandOrganizationId
+            && !string.IsNullOrEmpty(m.GetProperty("organization").GetProperty("name").GetString())
+            && !string.IsNullOrEmpty(m.GetProperty("organization").GetProperty("shortName").GetString()));
+
+        var orgMembership = memberships.Single(m => !m.TryGetProperty("band", out var band) || band.ValueKind == JsonValueKind.Null);
+        RolesOf(orgMembership).Should().Equal(Roles.Noteansvarlig);
+        var sbb = memberships.Single(m => BandIdOf(m) == TenantSeed.SbbBandId);
+        RolesOf(sbb).Should().BeEquivalentTo([Roles.Musikant, Roles.Prosjektleder]);
+        sbb.GetProperty("band").GetProperty("name").GetString().Should().NotBeNullOrEmpty();
+        sbb.GetProperty("band").GetProperty("shortName").GetString().Should().NotBeNullOrEmpty();
+        RolesOf(memberships.Single(m => BandIdOf(m) == TenantSeed.SbbUngBandId)).Should().Equal(Roles.Musikant);
+    }
+
+    [Fact]
+    public async Task V2_GetUser_ShouldNotExposeMembershipsInOrganizationsTheCallerIsNotMemberOf()
+    {
+        var otherOrganizationId = Guid.NewGuid();
+        var otherBandId = Guid.NewGuid();
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Organizations.Add(new Organization
+            {
+                Id = otherOrganizationId,
+                Name = "Other Organization",
+                ShortName = "OO",
+                Slug = $"other-{otherOrganizationId:N}",
+                Bands = [new Band { Id = otherBandId, OrganizationId = otherOrganizationId, Name = "Other Band", ShortName = "OB" }]
+            });
+            await db.SaveChangesAsync();
+        }
+
+        var target = await CreateUserWithMembershipsAsync(
+            (TenantSeed.StavangerBrassBandOrganizationId, TenantSeed.SbbBandId, Roles.Musikant),
+            (otherOrganizationId, null, Roles.Admin),
+            (otherOrganizationId, otherBandId, Roles.Musikant));
+
+        var adminResponse = await CreateV2ClientWithTestToken(TestUser.Administrator).GetAsync($"users/{target.Identifier}");
+        var meResponse = await CreateV2ClientWithTestToken(target).GetAsync("users/me");
+
+        adminResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        meResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var adminBody = await adminResponse.Content.ReadAsStringAsync();
+        adminBody.Should().NotContain(otherOrganizationId.ToString()).And.NotContain(otherBandId.ToString());
+        var visible = JsonDocument.Parse(adminBody).RootElement.GetProperty("memberships").EnumerateArray().ToList();
+        visible.Should().ContainSingle().Which.GetProperty("organization").GetProperty("id").GetGuid().Should().Be(TenantSeed.StavangerBrassBandOrganizationId);
+
+        var own = JsonDocument.Parse(await meResponse.Content.ReadAsStringAsync()).RootElement.GetProperty("memberships").EnumerateArray();
+        own.Select(m => m.GetProperty("organization").GetProperty("id").GetGuid()).Should().Contain(otherOrganizationId);
+    }
+
+    [Fact]
+    public async Task V2_GetUser_ShouldDeriveMembershipsFromRoles_WhenLegacyUserHasNoMembershipRows()
+    {
+        var user = await CreateUserWithMembershipsAsync();
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var appUser = await userManager.FindByIdAsync(user.Identifier.ToString());
+            (await userManager.AddToRolesAsync(appUser!, [Roles.Musikant, Roles.Noteansvarlig])).Succeeded.Should().BeTrue();
+        }
+
+        var meResponse = await CreateV2ClientWithTestToken(user).GetAsync("users/me");
+        var adminResponse = await CreateV2ClientWithTestToken(TestUser.Administrator).GetAsync($"users/{user.Identifier}");
+
+        foreach (var response in new[] { meResponse, adminResponse })
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var memberships = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("memberships").EnumerateArray().ToList();
+            memberships.Should().HaveCount(2);
+            memberships.Should().OnlyContain(m => m.GetProperty("organization").GetProperty("id").GetGuid() == TenantSeed.StavangerBrassBandOrganizationId);
+            RolesOf(memberships.Single(m => BandIdOf(m) == null)).Should().Equal(Roles.Noteansvarlig);
+            RolesOf(memberships.Single(m => BandIdOf(m) == TenantSeed.SbbBandId)).Should().Equal(Roles.Musikant);
+        }
+    }
+
+    [Fact]
+    public async Task V2_GetUser_ShouldNotExposeLegacyMemberships_WhenCallerIsOnlyInAnotherOrganization()
+    {
+        using var warmup = CreateV2Client();
+        var otherOrganizationId = Guid.NewGuid();
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Organizations.Add(new Organization { Id = otherOrganizationId, Name = "Other Organization", ShortName = "OO", Slug = $"other-{otherOrganizationId:N}" });
+            await db.SaveChangesAsync();
+        }
+
+        var legacyUser = await CreateUserWithMembershipsAsync();
+        var caller = await CreateUserWithMembershipsAsync((otherOrganizationId, null, Roles.Admin));
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var legacyAppUser = await userManager.FindByIdAsync(legacyUser.Identifier.ToString());
+            (await userManager.AddToRolesAsync(legacyAppUser!, [Roles.Musikant, Roles.Noteansvarlig])).Succeeded.Should().BeTrue();
+            var callerAppUser = await userManager.FindByIdAsync(caller.Identifier.ToString());
+            (await userManager.AddToRoleAsync(callerAppUser!, Roles.Admin)).Succeeded.Should().BeTrue();
+        }
+
+        var response = await CreateV2ClientWithTestToken(caller).GetAsync($"users/{legacyUser.Identifier}");
+
+        // #517: a user outside the caller's admin organizations is not visible at all.
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().NotContain(TenantSeed.StavangerBrassBandOrganizationId.ToString()).And.NotContain(TenantSeed.SbbBandId.ToString());
+    }
+
+    private static IEnumerable<string?> RolesOf(JsonElement membership) =>
+        membership.GetProperty("roles").EnumerateArray().Select(role => role.GetString());
+
+    private static Guid? BandIdOf(JsonElement membership) =>
+        membership.TryGetProperty("band", out var band) && band.ValueKind == JsonValueKind.Object ? band.GetProperty("id").GetGuid() : null;
+
+    private async Task<TestUser> CreateUserWithMembershipsAsync(params (Guid OrganizationId, Guid? BandId, string Role)[] memberships)
+    {
+        var id = Guid.NewGuid();
+        var user = new TestUser { Identifier = id, Name = "Membership User", Email = $"memberships-{id:N}@example.com", Password = "IntgTest123!" };
+
+        using var scope = factory.TestServices.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        (await userManager.CreateAsync(user.AsApplicationUser(), user.Password)).Succeeded.Should().BeTrue();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.Memberships.AddRange(memberships.Select(m => new Membership { Id = Guid.NewGuid(), UserId = id, OrganizationId = m.OrganizationId, BandId = m.BandId, Role = m.Role }));
+        await db.SaveChangesAsync();
+
+        return user;
     }
 
     [Fact]

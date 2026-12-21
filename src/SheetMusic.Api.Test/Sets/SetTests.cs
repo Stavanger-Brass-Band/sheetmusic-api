@@ -913,12 +913,13 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var options = new DbContextOptionsBuilder<SheetMusicContext>()
             .UseInMemoryDatabase($"ChangePartSaveFailure-{Guid.NewGuid()}")
             .Options;
-        var set = new SheetMusicSet(1, "Test set");
-        var currentPart = new MusicPart { Id = Guid.NewGuid(), Name = "Current", Indexable = true };
-        var replacementPart = new MusicPart { Id = Guid.NewGuid(), Name = "Replacement", Indexable = true };
+        var organizationId = Guid.NewGuid();
+        var set = new SheetMusicSet(1, "Test set") { OrganizationId = organizationId };
+        var currentPart = new MusicPart { Id = Guid.NewGuid(), Name = "Current", Indexable = true, OrganizationId = organizationId };
+        var replacementPart = new MusicPart { Id = Guid.NewGuid(), Name = "Replacement", Indexable = true, OrganizationId = organizationId };
         var assignment = new SheetMusicPart { Id = Guid.NewGuid(), SetId = set.Id, MusicPartId = currentPart.Id };
 
-        await using var db = new FailingSaveChangesContext(options);
+        await using var db = new FailingSaveChangesContext(options, TestTenant.For(organizationId));
         await db.AddRangeAsync(set, currentPart, replacementPart, assignment);
         await db.SaveChangesAsync();
         db.FailSaves = true;
@@ -942,7 +943,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
             It.Is<PartRelatedToSet>(relation => relation.SetId == set.Id && relation.PartId == replacementPart.Id)), Times.Once);
         assignment.MusicPartId.Should().Be(replacementPart.Id);
 
-        await using var verificationDb = new SheetMusicContext(options);
+        await using var verificationDb = new SheetMusicContext(options, TestTenant.For(organizationId));
         var persistedAssignment = await verificationDb.SheetMusicParts.SingleAsync();
         persistedAssignment.MusicPartId.Should().Be(currentPart.Id);
     }
@@ -953,12 +954,13 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var options = new DbContextOptionsBuilder<SheetMusicContext>()
             .UseInMemoryDatabase($"ChangePartCleanupFailure-{Guid.NewGuid()}")
             .Options;
-        var set = new SheetMusicSet(1, "Test set");
-        var currentPart = new MusicPart { Id = Guid.NewGuid(), Name = "Current", Indexable = true };
-        var replacementPart = new MusicPart { Id = Guid.NewGuid(), Name = "Replacement", Indexable = true };
+        var organizationId = Guid.NewGuid();
+        var set = new SheetMusicSet(1, "Test set") { OrganizationId = organizationId };
+        var currentPart = new MusicPart { Id = Guid.NewGuid(), Name = "Current", Indexable = true, OrganizationId = organizationId };
+        var replacementPart = new MusicPart { Id = Guid.NewGuid(), Name = "Replacement", Indexable = true, OrganizationId = organizationId };
         var assignment = new SheetMusicPart { Id = Guid.NewGuid(), SetId = set.Id, MusicPartId = currentPart.Id };
 
-        await using var db = new SheetMusicContext(options);
+        await using var db = new SheetMusicContext(options, TestTenant.For(organizationId));
         await db.AddRangeAsync(set, currentPart, replacementPart, assignment);
         await db.SaveChangesAsync();
 
@@ -983,7 +985,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         blobClient.Verify(instance => instance.DeletePartContentAsync(
             It.Is<PartRelatedToSet>(relation => relation.PartId == replacementPart.Id)), Times.Never);
 
-        await using var verificationDb = new SheetMusicContext(options);
+        await using var verificationDb = new SheetMusicContext(options, TestTenant.For(organizationId));
         var persistedAssignment = await verificationDb.SheetMusicParts.SingleAsync();
         persistedAssignment.MusicPartId.Should().Be(replacementPart.Id);
     }
@@ -1130,7 +1132,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         return copy.ToArray();
     }
 
-    private sealed class FailingSaveChangesContext(DbContextOptions<SheetMusicContext> options) : SheetMusicContext(options)
+    private sealed class FailingSaveChangesContext(DbContextOptions<SheetMusicContext> options, SheetMusic.Api.Users.Authorization.ITenantContext tenantContext) : SheetMusicContext(options, tenantContext)
     {
         public bool FailSaves { get; set; }
 
