@@ -2,6 +2,12 @@
 
 ## Active Decisions
 
+### 2026-12-21: User directive — focused tests locally, full suite on CI
+
+- **By:** leifbjarte (via Copilot)
+- Agents run only focused tests locally (the test classes/methods covering their change, e.g. `dotnet test --filter`). Never run the full test suite locally; the full run happens in GitHub Actions CI on the PR.
+- **Why:** User request — captured for team memory.
+
 ### 2026-12-21: Tenant seed ids and Membership conventions (#491)
 
 #### Fixed tenant seed ids and Membership conventions (#491)
