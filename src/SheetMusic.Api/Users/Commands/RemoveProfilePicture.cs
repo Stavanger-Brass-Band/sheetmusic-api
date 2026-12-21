@@ -17,17 +17,14 @@ public sealed class RemoveProfilePicture(Guid userId, ClaimsPrincipal authentica
     public Guid UserId { get; } = userId;
     public ClaimsPrincipal AuthenticatedUser { get; } = authenticatedUser;
 
-    public sealed class Handler(UserManager<ApplicationUser> userManager, IBlobClient blobClient, ILogger<Handler> logger) : IRequestHandler<RemoveProfilePicture>
+    public sealed class Handler(UserManager<ApplicationUser> userManager, UserAdministrationAccess access, IBlobClient blobClient, ILogger<Handler> logger) : IRequestHandler<RemoveProfilePicture>
     {
         public async Task Handle(RemoveProfilePicture request, CancellationToken cancellationToken)
         {
             if (!Guid.TryParse(request.AuthenticatedUser.FindFirst(ClaimTypes.Name)?.Value, out var authenticatedUserId))
                 throw new UnableToIdentifyUserError();
 
-            var authenticatedUser = await userManager.FindByIdAsync(authenticatedUserId.ToString());
-            var isAdmin = authenticatedUser is not null && await userManager.IsInRoleAsync(authenticatedUser, Roles.Admin);
-            if (authenticatedUserId != request.UserId && !isAdmin)
-                throw new ProfilePictureForbiddenError();
+            await access.EnsureProfilePictureChangeAllowedAsync(request.AuthenticatedUser, request.UserId, cancellationToken);
 
             var user = await userManager.FindByIdAsync(request.UserId.ToString())
                 ?? throw new NotFoundError($"users/{request.UserId}", "User not found");

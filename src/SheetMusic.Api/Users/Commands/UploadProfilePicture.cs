@@ -22,15 +22,12 @@ public sealed class UploadProfilePicture(Guid userId, ClaimsPrincipal authentica
     public Stream Content { get; } = content;
     public ProfilePictureCropRequest Crop { get; } = crop;
 
-    public sealed class Handler(UserManager<ApplicationUser> userManager, IBlobClient blobClient, ProfilePictureProcessor processor, ILogger<Handler> logger) : IRequestHandler<UploadProfilePicture, Guid>
+    public sealed class Handler(UserManager<ApplicationUser> userManager, UserAdministrationAccess access, IBlobClient blobClient, ProfilePictureProcessor processor, ILogger<Handler> logger) : IRequestHandler<UploadProfilePicture, Guid>
     {
         public async Task<Guid> Handle(UploadProfilePicture request, CancellationToken cancellationToken)
         {
-            var authenticatedUserId = GetAuthenticatedUserId(request.AuthenticatedUser);
-            var authenticatedUser = await userManager.FindByIdAsync(authenticatedUserId.ToString());
-            var isAdmin = authenticatedUser is not null && await userManager.IsInRoleAsync(authenticatedUser, Roles.Admin);
-            if (authenticatedUserId != request.UserId && !isAdmin)
-                throw new ProfilePictureForbiddenError();
+            _ = GetAuthenticatedUserId(request.AuthenticatedUser);
+            await access.EnsureProfilePictureChangeAllowedAsync(request.AuthenticatedUser, request.UserId, cancellationToken);
 
             var user = await userManager.FindByIdAsync(request.UserId.ToString())
                 ?? throw new NotFoundError($"users/{request.UserId}", "User not found");

@@ -35,6 +35,13 @@ public static class RoleMembershipMapping
     public static bool TryGetScope(string roleName, [NotNullWhen(true)] out RoleMembershipScope? scope) =>
         Scopes.TryGetValue(roleName, out scope);
 
+    /// <summary>The mapped roles that land in one of <paramref name="organizationIds"/>.</summary>
+    public static IReadOnlyList<string> RoleNamesIn(IEnumerable<Guid> organizationIds)
+    {
+        var organizations = organizationIds.ToHashSet();
+        return [.. Scopes.Values.Where(scope => organizations.Contains(scope.OrganizationId)).Select(scope => scope.Role)];
+    }
+
     /// <summary>
     /// Throws for a role with no mapping, so a new role can never be silently left out of <c>Memberships</c>.
     /// </summary>
