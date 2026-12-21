@@ -27,6 +27,8 @@ namespace SheetMusic.Api.Database;
 /// <list type="bullet">
 /// <item>Identity/auth (<see cref="AuthResolver"/>, token endpoints): reads only unfiltered entities, no bypass needed today.</item>
 /// <item>Platform admin (#505): not implemented yet.</item>
+/// <item>Anonymous organization profile by slug (#518, <c>GetPublicOrganizationProfile</c>): a dedicated read of
+/// <see cref="Organization"/>, which is not filtered, returning only the public profile of active organizations; no bypass needed.</item>
 /// <item>Seeding/migrations: <see cref="DatabaseSeeder"/>. Migrations run no entity queries.</item>
 /// <item>Background jobs: <c>NoteBlobCopyJob</c> (#510) and the global search index build <c>BuildPartIndex</c> (#511).</item>
 /// </list>
