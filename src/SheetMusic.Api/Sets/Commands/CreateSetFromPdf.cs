@@ -48,7 +48,7 @@ public sealed class CreateSetFromPdf(Stream pdfContent) : IRequest<SheetMusicSet
             }
             catch
             {
-                await blobClient.DeleteSetContentAsync(set.Id);
+                await blobClient.DeleteSetContentAsync(set.Id, set.OrganizationId);
                 foreach (var alias in db.ChangeTracker.Entries<MusicPartAlias>().Where(entry => entry.State == EntityState.Added))
                     alias.State = EntityState.Detached;
                 db.SheetMusicSets.Remove(set);

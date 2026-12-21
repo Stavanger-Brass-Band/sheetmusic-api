@@ -441,7 +441,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
 
         var response = await adminClient.DeleteAsync($"sheetmusic/sets/{testSet.ArchiveNumber}");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        factory.BlobMock.Verify(b => b.DeleteSetContentAsync(testSet.Id), Times.Once);
+        factory.BlobMock.Verify(b => b.DeleteSetContentAsync(testSet.Id, TenantSeed.StavangerBrassBandOrganizationId), Times.Once);
     }
 
     [Fact]

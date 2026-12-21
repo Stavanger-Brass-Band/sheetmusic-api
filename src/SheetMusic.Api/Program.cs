@@ -99,6 +99,14 @@ if (args.Any(a => string.Equals(a, "--migrate", StringComparison.OrdinalIgnoreCa
     Environment.Exit(migrationExitCode);
 }
 
+// One-off note blob layout migration (#510), run from the same image as the migration job:
+// `dotnet SheetMusic.Api.dll --copy-note-blobs`. Safe to re-run; see BlobStorage/NoteBlobCopyJob.cs.
+if (args.Any(a => string.Equals(a, NoteBlobCopyJob.CommandLineSwitch, StringComparison.OrdinalIgnoreCase)))
+{
+    var copyExitCode = await NoteBlobCopyJob.RunAsAppEntryPointAsync(app.Services);
+    Environment.Exit(copyExitCode);
+}
+
 if (MigrationRunner.ShouldRunOnStartup(builder.Configuration))
 {
     using var scope = app.Services.CreateScope();

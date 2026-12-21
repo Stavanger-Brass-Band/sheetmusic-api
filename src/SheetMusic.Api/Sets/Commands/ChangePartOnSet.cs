@@ -34,8 +34,8 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
                 throw new MusicSetPartAlreadyAddedError(set.Title, replacementPart.Name);
             }
 
-            var currentBlob = new PartRelatedToSet(partOnSet.SetId, partOnSet.MusicPartId);
-            var replacementBlob = new PartRelatedToSet(partOnSet.SetId, replacementPart.Id);
+            var currentBlob = new PartRelatedToSet(partOnSet.SetId, partOnSet.MusicPartId, partOnSet.Set?.OrganizationId);
+            var replacementBlob = new PartRelatedToSet(partOnSet.SetId, replacementPart.Id, partOnSet.Set?.OrganizationId);
 
             await using var currentContent = await blobClient.GetMusicPartContentStreamAsync(currentBlob);
             await blobClient.AddMusicPartContentAsync(replacementBlob, currentContent, cancellationToken);

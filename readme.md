@@ -103,6 +103,34 @@ dotnet ef migrations add <Name>
 
 Migrations are applied automatically at startup (unless the `SkipMigrations` configuration flag is set, as it is for the test host).
 
+## Note PDF blob layout and copy job (#510)
+
+Note PDFs are written to `{organizationId}/{setId}/{musicPartId}.pdf` in the `BlobStorage:ContainerName` container (default `sheet-music`). Files uploaded before #510 live at the legacy path `{setId}/{musicPartId}.pdf`. Until the legacy files are removed (#515):
+
+- **Reads** try the organization path first and fall back to the legacy path; every fallback hit is logged as a warning (`Note blob served from legacy path …`). A steady stream of these after the copy job has run means something was missed.
+- **Deletes** remove both paths (part and whole-set deletes).
+- Sets whose `OrganizationId` is still null keep using the legacy path only.
+- Profile pictures (`profile-pictures/{userId}/…`) are unaffected.
+
+Copy existing files to the new layout with the copy job, run from the same image/configuration as the API (it needs the `SheetMusicContext` connection string and the `blobs` storage connection):
+
+```powershell
+dotnet SheetMusic.Api.dll --copy-note-blobs
+# or, from source: dotnet run --project src/SheetMusic.Api -- --copy-note-blobs
+```
+
+It lists every legacy `{setId}/{partId}.pdf` blob, looks up the set's organization, and copies the blob to the organization path, verifying size and MD5. Output ends with a summary line, e.g.:
+
+```
+Note blob copy: copied=1234 skipped=3 failed=0
+```
+
+- **copied** — copied and verified.
+- **skipped** — target already exists (never overwritten; it may hold a newer upload — a warning is logged if size/MD5 differ), or the set is missing/has no organization.
+- **failed** — download, upload or verification failed (a copy that fails verification is removed). Details are in the log; the exit code is `1` when anything failed.
+
+The job is idempotent and safe to re-run until `failed=0`; legacy files are never deleted by it (cleanup is #515).
+
 ## Contributing
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org/) — releases and the [changelog](CHANGELOG.md) are generated automatically by [release-please](https://github.com/googleapis/release-please) based on them.

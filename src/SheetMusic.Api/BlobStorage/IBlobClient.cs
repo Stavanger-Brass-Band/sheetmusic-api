@@ -12,7 +12,7 @@ public interface IBlobClient
     Task EnsureContainerExistsAsync();
     Task<byte[]> GetMusicPartContentAsync(PartRelatedToSet identifier);
     Task<Stream> GetMusicPartContentStreamAsync(PartRelatedToSet identifier, CancellationToken cancellationToken = default);
-    Task DeleteSetContentAsync(Guid id);
+    Task DeleteSetContentAsync(Guid setId, Guid? organizationId);
     Task<bool> HasPdfFileAsync(PartRelatedToSet identifier);
     Task DeletePartContentAsync(PartRelatedToSet identifier);
     Task AddProfilePictureAsync(string blobName, Stream contentStream, CancellationToken cancellationToken);

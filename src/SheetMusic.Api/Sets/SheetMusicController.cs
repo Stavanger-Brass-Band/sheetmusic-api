@@ -204,7 +204,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
             return BadRequest();
         }
 
-        var pdf = await blobClient.GetMusicPartContentAsync(new PartRelatedToSet(partOnSet.SetId, partOnSet.MusicPartId));
+        var pdf = await blobClient.GetMusicPartContentAsync(new PartRelatedToSet(partOnSet.SetId, partOnSet.MusicPartId, partOnSet.Set?.OrganizationId));
 
         return File(pdf, "application/pdf", $"{partOnSet.Part.Name}.pdf");
     }
@@ -458,7 +458,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
 
             foreach (var part in setWithParts.Parts.Where(part => accessiblePartIds.Contains(part.Id)))
             {
-                if (await blobClient.HasPdfFileAsync(new PartRelatedToSet(setWithParts.Id, part.MusicPartId)) == false)
+                if (await blobClient.HasPdfFileAsync(new PartRelatedToSet(setWithParts.Id, part.MusicPartId, setWithParts.OrganizationId)) == false)
                 {
                     apiSet?.Parts?.Add(new ApiSheetMusicPart(part));
                 }
