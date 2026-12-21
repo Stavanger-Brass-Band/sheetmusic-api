@@ -196,6 +196,42 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     [Fact]
+    public async Task Part_ShouldRoundTripIsScore_AndPreserveItWhenOmittedOnUpdate()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var createResponse = await adminClient.PostAsJsonAsync("parts", new
+        {
+            Name = $"score-{Guid.NewGuid():N}",
+            SortOrder = 1,
+            Indexable = false,
+            IsScore = true
+        });
+        createResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        var createdBody = await createResponse.Content.ReadAsStringAsync();
+        createdBody.Should().Contain("\"isScore\":true");
+        var created = JsonSerializer.Deserialize<ApiPart>(createdBody, JsonDefaults.Options);
+
+        var renameResponse = await adminClient.PutAsJsonAsync($"parts/{created!.Id}", new
+        {
+            Name = $"renamed-score-{Guid.NewGuid():N}",
+            created.SortOrder,
+            created.Indexable
+        });
+        renameResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await renameResponse.Content.ReadFromJsonAsync<ApiPart>(JsonDefaults.Options))!.IsScore.Should().BeTrue();
+
+        var clearResponse = await adminClient.PutAsJsonAsync($"parts/{created.Id}", new
+        {
+            created.Name,
+            created.SortOrder,
+            created.Indexable,
+            IsScore = false
+        });
+        clearResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await clearResponse.Content.ReadFromJsonAsync<ApiPart>(JsonDefaults.Options))!.IsScore.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task UpdatePart_ShouldClearInstrumentGroup_WhenNoGroupIsProvided()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
