@@ -1,8 +1,59 @@
 {
   "schema": "squad-agent-provenance/v1",
   "schema_version": 1,
-  "revision": 1,
-  "generated_at": "2026-11-25T10:59:14.940Z",
-  "agents": {},
-  "transaction_id": "1c7bb344-298c-4236-b082-e7f45e466b37"
+  "revision": 2,
+  "generated_at": "2026-12-21T09:55:00.000+01:00",
+  "agents": {
+    "marsalis": {
+      "display_name": "Marsalis",
+      "persistent_name": "Marsalis",
+      "role": "Lead",
+      "universe": "Famous brass musicians",
+      "status": "active",
+      "legacy_named": false,
+      "created_at": "2026-12-21T09:55:00.000+01:00",
+      "updated_at": "2026-12-21T09:55:00.000+01:00"
+    },
+    "gillespie": {
+      "display_name": "Gillespie",
+      "persistent_name": "Gillespie",
+      "role": "API Dev",
+      "universe": "Famous brass musicians",
+      "status": "active",
+      "legacy_named": false,
+      "created_at": "2026-12-21T09:55:00.000+01:00",
+      "updated_at": "2026-12-21T09:55:00.000+01:00"
+    },
+    "baadsvik": {
+      "display_name": "Baadsvik",
+      "persistent_name": "Baadsvik",
+      "role": "Data Engineer",
+      "universe": "Famous brass musicians",
+      "status": "active",
+      "legacy_named": false,
+      "created_at": "2026-12-21T09:55:00.000+01:00",
+      "updated_at": "2026-12-21T09:55:00.000+01:00"
+    },
+    "hardenberger": {
+      "display_name": "Hardenberger",
+      "persistent_name": "Hardenberger",
+      "role": "Platform",
+      "universe": "Famous brass musicians",
+      "status": "active",
+      "legacy_named": false,
+      "created_at": "2026-12-21T09:55:00.000+01:00",
+      "updated_at": "2026-12-21T09:55:00.000+01:00"
+    },
+    "helseth": {
+      "display_name": "Helseth",
+      "persistent_name": "Helseth",
+      "role": "Tester",
+      "universe": "Famous brass musicians",
+      "status": "active",
+      "legacy_named": false,
+      "created_at": "2026-12-21T09:55:00.000+01:00",
+      "updated_at": "2026-12-21T09:55:00.000+01:00"
+    }
+  },
+  "transaction_id": "f2fe7e57-e265-476b-87d9-2b549eebfb23"
 }

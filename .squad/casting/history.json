@@ -1,6 +1,23 @@
 {
-  "assignment_cast_snapshots": {},
-  "universe_usage_history": [],
-  "transaction_id": "1c7bb344-298c-4236-b082-e7f45e466b37",
-  "registry_revision": 1
+  "assignment_cast_snapshots": {
+    "famous-brass-musicians-r2": {
+      "universe": "Famous brass musicians",
+      "agents": [
+        "marsalis",
+        "gillespie",
+        "baadsvik",
+        "hardenberger",
+        "helseth"
+      ],
+      "created_at": "2026-12-21T09:55:00.000+01:00"
+    }
+  },
+  "universe_usage_history": [
+    {
+      "universe": "Famous brass musicians",
+      "used_at": "2026-12-21T09:55:00.000+01:00"
+    }
+  ],
+  "transaction_id": "f2fe7e57-e265-476b-87d9-2b549eebfb23",
+  "registry_revision": 2
 }

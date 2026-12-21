@@ -12,7 +12,15 @@
 
 | Name | Role | Charter | Status |
 |------|------|---------|--------|
-
+| Marsalis | Lead | .squad/agents/marsalis/charter.md | 🏗️ Lead |
+| Gillespie | API Dev | .squad/agents/gillespie/charter.md | 🔧 Backend |
+| Baadsvik | Data Engineer | .squad/agents/baadsvik/charter.md | 📊 Data |
+| Hardenberger | Platform | .squad/agents/hardenberger/charter.md | ⚙️ Platform |
+| Helseth | Tester | .squad/agents/helseth/charter.md | 🧪 Tester |
+| Scribe | Session Logger | .squad/agents/scribe/charter.md | 📋 Silent |
+| Ralph | Work Monitor | .squad/agents/ralph/charter.md | 🔄 Monitor |
+| Rai | RAI Reviewer | .squad/agents/rai/charter.md | 🛡️ RAI |
+| Fact Checker | Fact Checker | .squad/agents/fact-checker/charter.md | 🔍 Verifier |
 
 ## Coding Agent
 
@@ -49,5 +57,8 @@
 
 ## Project Context
 
-- **Project:** sheetmusic-api
+- **Owner:** Leif Bjarte Johansson
+- **Project:** sheetmusic-api — sheet music archive API for Stavanger Brass Band (frontend in a separate repo)
+- **Stack:** .NET 11, ASP.NET Core, MediatR, Identity + JWT, EF Core / SQL Server, Azure Blob, Azure AI Search, .NET Aspire, xUnit
+- **Universe:** Famous brass musicians
 - **Created:** 2026-10-03
