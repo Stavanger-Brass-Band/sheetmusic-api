@@ -337,6 +337,9 @@ partial class _20261221100102_AddTenantOwnershipColumns
                 b.Property<string>("InstrumentGroup")
                     .HasColumnType("varchar(50)");
 
+                b.Property<bool>("IsScore")
+                    .HasColumnType("bit");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasColumnType("nvarchar(max)");

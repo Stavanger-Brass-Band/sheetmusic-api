@@ -339,6 +339,9 @@ partial class SheetMusicContextModelSnapshot : ModelSnapshot
                 b.Property<string>("InstrumentGroup")
                     .HasColumnType("varchar(50)");
 
+                b.Property<bool>("IsScore")
+                    .HasColumnType("bit");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasColumnType("nvarchar(max)");

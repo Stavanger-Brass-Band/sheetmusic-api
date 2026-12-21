@@ -12,6 +12,7 @@ public class MusicPart
     public int SortOrder { get; set; }
     public bool Indexable { get; set; }
     public bool AlwaysDisplay { get; set; }
+    public bool IsScore { get; set; }
     [Column(TypeName = "varchar(50)")]
     public InstrumentGroup? InstrumentGroup { get; set; }
     public Guid? OrganizationId { get; set; }

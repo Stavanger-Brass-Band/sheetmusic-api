@@ -10,12 +10,13 @@ using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Parts.Commands;
 
-public class AddPart(string name, int sortOrder, bool indexable, bool alwaysDisplay, InstrumentGroup? instrumentGroup) : IRequest<MusicPart>
+public class AddPart(string name, int sortOrder, bool indexable, bool alwaysDisplay, bool isScore, InstrumentGroup? instrumentGroup) : IRequest<MusicPart>
 {
     public string Name { get; } = name;
     public int SortOrder { get; } = sortOrder;
     public bool Indexable { get; } = indexable;
     public bool AlwaysDisplay { get; } = alwaysDisplay;
+    public bool IsScore { get; } = isScore;
     public InstrumentGroup? InstrumentGroup { get; } = instrumentGroup;
 
     public class Handler(SheetMusicContext db) : IRequestHandler<AddPart, MusicPart>
@@ -31,6 +32,7 @@ public class AddPart(string name, int sortOrder, bool indexable, bool alwaysDisp
                 Name = request.Name,
                 Indexable = request.Indexable,
                 AlwaysDisplay = request.AlwaysDisplay,
+                IsScore = request.IsScore,
                 SortOrder = request.SortOrder,
                 InstrumentGroup = request.InstrumentGroup,
                 OrganizationId = TenantSeed.StavangerBrassBandOrganizationId

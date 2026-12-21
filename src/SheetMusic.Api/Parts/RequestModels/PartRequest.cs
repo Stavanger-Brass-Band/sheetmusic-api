@@ -12,6 +12,8 @@ public class PartRequest
 
     public bool? AlwaysDisplay { get; set; }
 
+    public bool? IsScore { get; set; }
+
     public InstrumentGroup? InstrumentGroup { get; set; }
 
     public class Validator : AbstractValidator<PartRequest>

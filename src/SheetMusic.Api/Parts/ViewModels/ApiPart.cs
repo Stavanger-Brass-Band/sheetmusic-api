@@ -22,6 +22,7 @@ public class ApiPart
         SortOrder = part.SortOrder;
         Indexable = part.Indexable;
         AlwaysDisplay = part.AlwaysDisplay;
+        IsScore = part.IsScore;
         InstrumentGroup = part.InstrumentGroup;
         Aliases = part.Aliases?.Where(a => a.Enabled).Select(a => a.Alias).ToList() ?? new List<string>();
     }
@@ -35,6 +36,8 @@ public class ApiPart
     public bool Indexable { get; set; }
 
     public bool AlwaysDisplay { get; set; }
+
+    public bool IsScore { get; set; }
 
     public InstrumentGroup? InstrumentGroup { get; set; }
 
