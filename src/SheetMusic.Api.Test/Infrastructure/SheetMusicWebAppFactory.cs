@@ -161,6 +161,7 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
         roleManager.CreateAsync(new IdentityRole<Guid> { Name = Roles.Musikant }).GetAwaiter().GetResult();
         roleManager.CreateAsync(new IdentityRole<Guid> { Name = Roles.Arkivleser }).GetAwaiter().GetResult();
         roleManager.CreateAsync(new IdentityRole<Guid> { Name = Roles.Prosjektleder }).GetAwaiter().GetResult();
+        roleManager.CreateAsync(new IdentityRole<Guid> { Name = Roles.PlatformAdmin }).GetAwaiter().GetResult();
 
         SeedStavangerBrassBand(db);
 

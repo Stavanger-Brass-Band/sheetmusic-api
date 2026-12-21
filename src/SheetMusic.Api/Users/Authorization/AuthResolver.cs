@@ -114,6 +114,8 @@ public class AuthResolver(SheetMusicContext db, TenantContext tenantContext, ILo
     /// </summary>
     private List<TenantMembership> DeriveMembershipsFromRoles(Guid userId, IReadOnlyList<string> roles)
     {
+        // Platform admin is a global role that never maps to a tenant (#505).
+        roles = [.. roles.Where(role => !string.Equals(role, Roles.PlatformAdmin, StringComparison.OrdinalIgnoreCase))];
         if (roles.Count == 0)
             return [];
 

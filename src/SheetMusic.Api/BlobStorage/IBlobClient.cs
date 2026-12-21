@@ -1,4 +1,4 @@
-﻿using SheetMusic.Api.Sets;
+using SheetMusic.Api.Sets;
 using System;
 using System.IO;
 using System.Threading;
@@ -18,4 +18,7 @@ public interface IBlobClient
     Task AddProfilePictureAsync(string blobName, Stream contentStream, CancellationToken cancellationToken);
     Task<Stream> GetProfilePictureAsync(string blobName, CancellationToken cancellationToken);
     Task DeleteProfilePictureAsync(string blobName, CancellationToken cancellationToken);
+    Task AddOrganizationLogoAsync(string blobName, Stream contentStream, CancellationToken cancellationToken);
+    Task<Stream> GetOrganizationLogoAsync(string blobName, CancellationToken cancellationToken);
+    Task DeleteOrganizationLogoAsync(string blobName, CancellationToken cancellationToken);
 }
