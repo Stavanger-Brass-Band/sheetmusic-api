@@ -174,6 +174,75 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
         db.Categories.Any(c => c.Id == category.Id).Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData(Roles.Admin, Org, HttpStatusCode.Created, HttpStatusCode.OK)]
+    [InlineData(Roles.Noteansvarlig, Org, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden)]
+    [InlineData(Roles.Prosjektleder, Sbb, HttpStatusCode.Forbidden, HttpStatusCode.Forbidden)]
+    [InlineData(Roles.Admin, Other, HttpStatusCode.NotFound, HttpStatusCode.NotFound)]
+    public async Task ManageBands_ShouldRequireAdminInOrganization(string role, string scope, HttpStatusCode expectedPost, HttpStatusCode expectedPut)
+    {
+        var bandId = await AddBandAsync(SbbOrganizationId, sortOrder: 50, inactive: false);
+        var client = await CreateClientAsync((role, scope));
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+
+        var post = await client.PostAsJsonAsync($"organizations/{SbbOrganizationId}/bands", new { Name = "New band", ShortName = "NB", SortOrder = 99 });
+        var put = await client.PutAsJsonAsync($"organizations/{SbbOrganizationId}/bands/{bandId}", new { Name = "Renamed", ShortName = "RN", SortOrder = 51, Inactive = true });
+
+        post.StatusCode.Should().Be(expectedPost, "POST band");
+        put.StatusCode.Should().Be(expectedPut, "PUT band");
+
+        using var scope2 = factory.Services.CreateScope();
+        var band = scope2.ServiceProvider.GetRequiredService<SheetMusicContext>().Bands.Single(b => b.Id == bandId);
+        if (expectedPut == HttpStatusCode.OK)
+            (band.Name, band.ShortName, band.SortOrder, band.Inactive).Should().Be(("Renamed", "RN", 51, true));
+        else
+            band.Name.Should().NotBe("Renamed");
+    }
+
+    [Fact]
+    public async Task GetBands_ShouldReturnBandsInSortOrderWithInactiveFlagged()
+    {
+        var organizationId = otherOrganization.Id;
+        var second = await AddBandAsync(organizationId, sortOrder: 2, inactive: true);
+        var first = await AddBandAsync(organizationId, sortOrder: 1, inactive: false);
+        var client = await CreateClientAsync((Roles.Musikant, OtherBand));
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+
+        var bands = (await client.GetFromJsonAsync<BandDto[]>($"organizations/{organizationId}/bands"))!;
+
+        bands.Select(b => b.OrganizationId).Should().AllBeEquivalentTo(organizationId);
+        bands.Select(b => b.SortOrder).Should().BeInAscendingOrder();
+        bands.Should().ContainSingle(b => b.Id == second).Which.Inactive.Should().BeTrue();
+        bands.Should().ContainSingle(b => b.Id == first).Which.Inactive.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task CrossOrganizationUser_ShouldGet404_ForBandsInOtherOrganization()
+    {
+        var bandId = await AddBandAsync(SbbOrganizationId, sortOrder: 60, inactive: false);
+        var client = await CreateClientAsync((Roles.Admin, Other));
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+
+        (await client.GetAsync($"organizations/{SbbOrganizationId}/bands")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.PostAsJsonAsync($"organizations/{SbbOrganizationId}/bands", new { Name = "X", ShortName = "X" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.PutAsJsonAsync($"organizations/{SbbOrganizationId}/bands/{bandId}", new { Name = "X", ShortName = "X" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        // A band of another organization addressed through the caller's own organization is not found either.
+        (await client.PutAsJsonAsync($"organizations/{otherOrganization.Id}/bands/{bandId}", new { Name = "X", ShortName = "X" })).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    private sealed record BandDto(Guid Id, Guid OrganizationId, string Name, string ShortName, int SortOrder, bool Inactive);
+
+    private async Task<Guid> AddBandAsync(Guid organizationId, int sortOrder, bool inactive)
+    {
+        var suffix = Guid.NewGuid().ToString("N");
+        var band = new Band { Id = Guid.NewGuid(), OrganizationId = organizationId, Name = $"Band {suffix}", ShortName = suffix[..8], SortOrder = sortOrder, Inactive = inactive };
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.Bands.Add(band);
+        await db.SaveChangesAsync();
+        return band.Id;
+    }
+
     private static Project NewProject(string name, Guid bandId) => new()
     {
         Id = Guid.NewGuid(),
