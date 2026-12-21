@@ -32,18 +32,29 @@ public class GetUser(Guid userId, IReadOnlySet<Guid>? visibleOrganizationIds = n
                 ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
 
             IReadOnlyList<string> allRoles = [.. await userManager.GetRolesAsync(user)];
-            var roles = allRoles;
+            var hasMembershipRows = await db.Memberships.AnyAsync(membership => membership.UserId == request.UserId, cancellationToken);
+            IReadOnlyList<string> roles;
             if (request.VisibleOrganizationIds is { } organizationIds)
             {
                 var organizationIdList = organizationIds.ToList();
                 // Users without Membership rows are placed by their Identity roles, as in AuthResolver.
-                roles = await db.Memberships.AnyAsync(m => m.UserId == request.UserId, cancellationToken)
+                roles = hasMembershipRows
                     ? await db.Memberships
                         .Where(m => m.UserId == request.UserId && organizationIdList.Contains(m.OrganizationId))
                         .Select(m => m.Role)
                         .Distinct()
                         .ToListAsync(cancellationToken)
-                    : [.. roles.Intersect(RoleMembershipMapping.RoleNamesIn(organizationIdList), StringComparer.OrdinalIgnoreCase)];
+                    : [.. allRoles.Intersect(RoleMembershipMapping.RoleNamesIn(organizationIdList), StringComparer.OrdinalIgnoreCase)];
+            }
+            else
+            {
+                var membershipRoles = hasMembershipRows
+                    ? await db.Memberships
+                        .Where(m => m.UserId == request.UserId)
+                        .Select(m => new TenantMembership(m.OrganizationId, m.BandId, m.Role))
+                        .ToListAsync(cancellationToken)
+                    : null;
+                roles = AuthResolver.EffectiveRoles(allRoles, membershipRoles);
             }
             var parts = await db.Musicians
                 .Where(musician => musician.ApplicationUserId == request.UserId)
@@ -54,7 +65,6 @@ public class GetUser(Guid userId, IReadOnlySet<Guid>? visibleOrganizationIds = n
                 .Select(musicianPart => musicianPart.MusicPart)
                 .ToListAsync(cancellationToken);
 
-            var hasMembershipRows = await db.Memberships.AnyAsync(membership => membership.UserId == request.UserId, cancellationToken);
             var memberships = hasMembershipRows
                 ? await GetMembershipRowsAsync(request, cancellationToken)
                 : await DeriveMembershipsFromRolesAsync(request, allRoles, cancellationToken);
