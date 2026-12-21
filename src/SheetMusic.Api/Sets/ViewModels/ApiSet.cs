@@ -1,4 +1,5 @@
-﻿using SheetMusic.Api.Database.Entities;
+using System.Text.Json.Serialization;
+using SheetMusic.Api.Database.Entities;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -15,6 +16,7 @@ public class ApiSet
     public ApiSet(SheetMusicSet set)
     {
         Id = set.Id;
+        OwnerOrganizationId = set.OrganizationId;
         ArchiveNumber = set.ArchiveNumber;
         Title = set.Title;
         Composer = set.Composer;
@@ -74,4 +76,15 @@ public class ApiSet
     /// The categories assigned to this set
     /// </summary>
     public List<ApiCategory> Categories { get; set; } = new List<ApiCategory>();
+
+    /// <summary>
+    /// Id of the owning organization. Only included in API v2 responses.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? OrganizationId { get; set; }
+
+    [JsonIgnore]
+    internal Guid OwnerOrganizationId { get; set; }
+
+    internal void IncludeOwnerIds() => OrganizationId = OwnerOrganizationId == Guid.Empty ? null : OwnerOrganizationId;
 }

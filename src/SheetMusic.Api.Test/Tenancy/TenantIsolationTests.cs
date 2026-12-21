@@ -93,6 +93,12 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         "categories/{category}",
         "projects/{project}",
         "projects/{project}/sets",
+        "sheetmusic/sets/{set}?api-version=2.0",
+        "parts/{part}?api-version=2.0",
+        "parts/{partName}?api-version=2.0",
+        "categories/{category}?api-version=2.0",
+        "projects/{project}?api-version=2.0",
+        "projects/{project}/sets?api-version=2.0",
     };
 
     [Theory]
@@ -115,6 +121,10 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
     [InlineData("parts")]
     [InlineData("categories")]
     [InlineData("projects")]
+    [InlineData("sheetmusic/sets?api-version=2.0")]
+    [InlineData("parts?api-version=2.0")]
+    [InlineData("categories?api-version=2.0")]
+    [InlineData("projects?api-version=2.0")]
     [InlineData("musicians?api-version=2.0")]
     public async Task Lists_ShouldOnlyContainOwnOrganizationsRows(string route)
     {
@@ -125,6 +135,23 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         orgB.AssertNotListed(orgAList);
         orgB.AssertListed(orgBList, route);
         orgA.AssertNotListed(orgBList);
+    }
+
+    [Theory]
+    [InlineData("parts/{part}", "organizationId")]
+    [InlineData("categories/{category}", "organizationId")]
+    [InlineData("sheetmusic/sets/{set}", "organizationId")]
+    [InlineData("projects/{project}", "bandId")]
+    public async Task V2Responses_ShouldCarryOwnerIds_WhileV1ResponsesAreUnchanged(string route, string ownerProperty)
+    {
+        var client = factory.CreateClientWithTestToken(orgBAdmin);
+        var expectedOwner = ownerProperty == "bandId" ? orgB.BandId : orgB.OrganizationId;
+
+        var v2 = await client.GetFromJsonAsync<System.Text.Json.JsonElement>(orgB.Route(route) + "?api-version=2.0");
+        v2.GetProperty(ownerProperty).GetGuid().Should().Be(expectedOwner);
+
+        var v1 = await client.GetFromJsonAsync<System.Text.Json.JsonElement>(orgB.Route(route));
+        v1.TryGetProperty(ownerProperty, out _).Should().BeFalse("v1 contracts must stay unchanged");
     }
 
     [Fact]

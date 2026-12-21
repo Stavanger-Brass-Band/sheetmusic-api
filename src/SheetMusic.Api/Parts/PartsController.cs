@@ -1,6 +1,8 @@
 ﻿using MediatR;
 using Microsoft.AspNetCore.Authorization;
+using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
+using SheetMusic.Api.Versioning;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Parts.Commands;
@@ -26,6 +28,9 @@ namespace SheetMusic.Api.Parts;
 [ApiController]
 [Authorize(AuthPolicy.ManageMusic)]
 [Produces("application/json")]
+[ApiVersion("1.0", Deprecated = true)]
+[ApiVersion("2.0")]
+[IncludeOwnerIdsInV2]
 public class PartsController(IMediator mediator, IAuthorizationService authorizationService) : ControllerBase
 {
     private const string SupportedPartExpand = "aliases";

@@ -1,4 +1,5 @@
-﻿using SheetMusic.Api.Database.Entities;
+using System.Text.Json.Serialization;
+using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Parts;
 using System;
 using System.Collections.Generic;
@@ -18,6 +19,7 @@ public class ApiPart
     public ApiPart(MusicPart part)
     {
         Id = part.Id;
+        OwnerOrganizationId = part.OrganizationId;
         Name = part.Name;
         SortOrder = part.SortOrder;
         Indexable = part.Indexable;
@@ -42,4 +44,15 @@ public class ApiPart
     public InstrumentGroup? InstrumentGroup { get; set; }
 
     public List<string> Aliases { get; set; } = new List<string>();
+
+    /// <summary>
+    /// Id of the owning organization. Only included in API v2 responses.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? OrganizationId { get; set; }
+
+    [JsonIgnore]
+    internal Guid OwnerOrganizationId { get; set; }
+
+    internal void IncludeOwnerIds() => OrganizationId = OwnerOrganizationId == Guid.Empty ? null : OwnerOrganizationId;
 }
