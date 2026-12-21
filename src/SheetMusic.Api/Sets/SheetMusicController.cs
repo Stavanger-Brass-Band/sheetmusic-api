@@ -286,7 +286,8 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
 
         await mediator.Send(new UpdateSetMetadata(set.Id, request));
 
-        set = await mediator.Send(new GetSet(setIdentifier));
+        // Re-fetch by Id: the update may have changed the archive number or title used as identifier.
+        set = await mediator.Send(new GetSet(set.Id.ToString()));
 
         if (set is null)
             throw new Exception("Set was null when retrieving after update");
