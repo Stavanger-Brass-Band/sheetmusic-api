@@ -277,6 +277,44 @@ public class CatalogPartAccessTests
         musikantParts!.Parts!.Select(part => part.MusicPartId).Should().Equal(corpus.PartiturPartId);
     }
 
+    [Theory]
+    [InlineData(TestUserKind.Prosjektleder)]
+    [InlineData(TestUserKind.Musikant)]
+    public async Task GetCatalogue_ShouldTreatPartAsScoreByIsScoreFlag_NotByName(TestUserKind userKind)
+    {
+        using var factory = new SheetMusicWebAppFactory();
+        _ = factory.CreateClient();
+
+        var renamedScore = new MusicPart { Id = Guid.NewGuid(), Name = $"Dirigent {Guid.NewGuid():N}", SortOrder = 1, IsScore = true };
+        var namedPartitur = new MusicPart { Id = Guid.NewGuid(), Name = "Partitur", SortOrder = 1, IsScore = false };
+        var scoreSet = Set(1101, "Renamed score set");
+        var namedPartiturSet = Set(1102, "Partitur by name only set");
+
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            await db.MusicParts.AddRangeAsync(renamedScore, namedPartitur);
+            await db.SheetMusicSets.AddRangeAsync(scoreSet, namedPartiturSet);
+            await db.SheetMusicParts.AddRangeAsync(SetPart(scoreSet, renamedScore), SetPart(namedPartiturSet, namedPartitur));
+            await db.SaveChangesAsync();
+        }
+
+        var client = factory.CreateClientWithTestToken(userKind == TestUserKind.Musikant ? TestUser.Musikant : TestUser.Prosjektleder);
+
+        var sets = await client.GetFromJsonAsync<List<ApiSet>>("sheetmusic/sets?$expand=parts", JsonDefaults.Options);
+        sets!.Single(set => set.Id == scoreSet.Id).Parts!.Select(part => part.MusicPartId).Should().Equal(renamedScore.Id);
+        sets!.Where(set => set.Id == namedPartiturSet.Id).SelectMany(set => set.Parts ?? []).Should().BeEmpty();
+
+        (await client.GetAsync($"sheetmusic/sets/{scoreSet.Id}/parts/{renamedScore.Id}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.GetAsync($"sheetmusic/sets/{namedPartiturSet.Id}/parts/{namedPartitur.Id}")).StatusCode.Should().NotBe(HttpStatusCode.OK);
+    }
+
+    public enum TestUserKind
+    {
+        Prosjektleder,
+        Musikant
+    }
+
     private static async Task<CatalogueCorpus> SeedCatalogueAsync(SheetMusicWebAppFactory factory)
     {
         _ = factory.CreateClient();
@@ -289,7 +327,7 @@ public class CatalogPartAccessTests
         var directPart = Part("Direct null group", null, indexable: true);
         var nonIndexableDirectPart = Part("Non-indexable direct", null, indexable: false);
         var unassignedNullPart = Part("Unassigned null group", null, indexable: true);
-        var partitur = new MusicPart { Id = Guid.NewGuid(), Name = "Partitur", SortOrder = 1, Indexable = false };
+        var partitur = new MusicPart { Id = Guid.NewGuid(), Name = "Partitur", SortOrder = 1, Indexable = false, IsScore = true };
         var alwaysDisplayPart = new MusicPart { Id = Guid.NewGuid(), Name = "Alle stemmer", SortOrder = 1, Indexable = false, AlwaysDisplay = true };
 
         var groupSet = Set(1001, "Visible grouped set");

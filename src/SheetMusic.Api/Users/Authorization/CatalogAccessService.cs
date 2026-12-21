@@ -16,8 +16,6 @@ namespace SheetMusic.Api.Users.Authorization;
 /// </summary>
 public class CatalogAccessService(SheetMusicContext db, IHttpContextAccessor httpContextAccessor)
 {
-    private const string PartiturName = "Partitur";
-
     /// <summary>Gets the current catalogue user's identifier.</summary>
     public Guid? CurrentUserId => GetUserId();
 
@@ -37,7 +35,7 @@ public class CatalogAccessService(SheetMusicContext db, IHttpContextAccessor htt
             : db.SheetMusicParts.Where(_ => false);
 
         return sets.Where(set =>
-            set.Parts.Any(part => part.Part.AlwaysDisplay || part.Part.Name == PartiturName) ||
+            set.Parts.Any(part => part.Part.AlwaysDisplay || part.Part.IsScore) ||
             set.ProjectConnections.Any(connection =>
                 connection.Project.StartDate <= now && connection.Project.EndDate >= now) &&
             permittedParts.Any(part => part.SetId == set.Id));
@@ -54,9 +52,9 @@ public class CatalogAccessService(SheetMusicContext db, IHttpContextAccessor htt
             return parts.Where(_ => false);
 
         if (!IsMusikant())
-            return parts.Where(part => part.Part.AlwaysDisplay || part.Part.Name == PartiturName);
+            return parts.Where(part => part.Part.AlwaysDisplay || part.Part.IsScore);
 
-        return parts.Where(part => part.Part.AlwaysDisplay || part.Part.Name == PartiturName).Union(FilterPartsForMusikant(parts, userId.Value));
+        return parts.Where(part => part.Part.AlwaysDisplay || part.Part.IsScore).Union(FilterPartsForMusikant(parts, userId.Value));
     }
 
     /// <summary>Gets whether the current user can access the specified set.</summary>
@@ -74,7 +72,7 @@ public class CatalogAccessService(SheetMusicContext db, IHttpContextAccessor htt
     public async Task<bool> CanUserAccessPartAsync(Guid userId, Guid setId, Guid musicPartId, CancellationToken cancellationToken = default)
     {
         if (await db.SheetMusicParts.AnyAsync(part =>
-            part.SetId == setId && part.MusicPartId == musicPartId && (part.Part.AlwaysDisplay || part.Part.Name == PartiturName),
+            part.SetId == setId && part.MusicPartId == musicPartId && (part.Part.AlwaysDisplay || part.Part.IsScore),
             cancellationToken))
         {
             return true;

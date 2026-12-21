@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Parts.Commands;
 
-public class UpdatePart(Guid partId, string name, int sortOrder, bool indexable, bool alwaysDisplay, InstrumentGroup? instrumentGroup) : IRequest
+public class UpdatePart(Guid partId, string name, int sortOrder, bool indexable, bool alwaysDisplay, bool isScore, InstrumentGroup? instrumentGroup) : IRequest
 {
     public Guid PartId { get; } = partId;
 
@@ -17,6 +17,7 @@ public class UpdatePart(Guid partId, string name, int sortOrder, bool indexable,
 
     public bool Indexable { get; } = indexable;
     public bool AlwaysDisplay { get; } = alwaysDisplay;
+    public bool IsScore { get; } = isScore;
     public InstrumentGroup? InstrumentGroup { get; } = instrumentGroup;
 
     public class Handler(SheetMusicContext db, IMediator mediator) : IRequestHandler<UpdatePart>
@@ -33,6 +34,7 @@ public class UpdatePart(Guid partId, string name, int sortOrder, bool indexable,
             existingPart.SortOrder = request.SortOrder;
             existingPart.Indexable = request.Indexable;
             existingPart.AlwaysDisplay = request.AlwaysDisplay;
+            existingPart.IsScore = request.IsScore;
             existingPart.InstrumentGroup = request.InstrumentGroup;
 
             if (db.ChangeTracker.HasChanges())
