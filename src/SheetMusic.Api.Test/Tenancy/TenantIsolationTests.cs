@@ -8,8 +8,10 @@ using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.Authentication;
 using SheetMusic.Api.Users.Authorization;
 using System;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Net.Http.Json;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -142,6 +144,109 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         (await db.Projects.IgnoreQueryFilters().AnyAsync(p => p.Id == orgA.ProjectId)).Should().BeTrue();
     }
 
+    // Secondary resources in a write's body (follow-up from #500): the primary resource is the caller's own, the
+    // referenced one belongs to the other organization and must be not found, not attached.
+
+    [Fact]
+    public async Task AssignSetToProject_ShouldBeNotFound_WhenSetBelongsToOtherOrganization()
+    {
+        var orgBClient = factory.CreateClientWithTestToken(orgBAdmin);
+
+        foreach (var setIdentifier in new[] { orgA.SetId.ToString(), orgA.SetTitle })
+        {
+            var response = await orgBClient.PostAsJsonAsync($"projects/{orgB.ProjectId}/sets", new { SetIdentifiers = new[] { setIdentifier } });
+
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound, setIdentifier);
+            orgA.AssertNotListed(await response.Content.ReadAsStringAsync(), setIdentifier);
+        }
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await db.ProjectSheetMusicSets.IgnoreQueryFilters().Where(c => c.ProjectId == orgB.ProjectId).Select(c => c.SheetMusicSetId).ToListAsync())
+            .Should().Equal(orgB.SetId);
+    }
+
+    [Fact]
+    public async Task AssignCategoryToSet_ShouldBeNotFound_WhenCategoryBelongsToOtherOrganization()
+    {
+        var orgBClient = factory.CreateClientWithTestToken(orgBAdmin);
+
+        foreach (var categoryIdentifier in new[] { orgA.CategoryId.ToString(), orgA.CategoryName })
+        {
+            var response = await orgBClient.PostAsJsonAsync($"sheetmusic/sets/{orgB.SetId}/categories", new { CategoryIdentifier = categoryIdentifier });
+
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound, categoryIdentifier);
+            orgA.AssertNotListed(await response.Content.ReadAsStringAsync(), categoryIdentifier);
+        }
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await db.SheetMusicCategories.IgnoreQueryFilters().Where(c => c.SheetMusicSetId == orgB.SetId).Select(c => c.CategoryId).ToListAsync())
+            .Should().Equal(orgB.CategoryId);
+    }
+
+    [Fact]
+    public async Task ChangePart_ShouldBeNotFound_WhenReplacementPartBelongsToOtherOrganization()
+    {
+        var orgBClient = factory.CreateClientWithTestToken(orgBAdmin);
+
+        foreach (var partIdentifier in new[] { orgA.PartId.ToString(), orgA.PartName, orgA.AliasName })
+        {
+            var response = await orgBClient.PutAsJsonAsync($"sheetmusic/sets/{orgB.SetId}/parts/{orgB.PartId}?api-version=2.0", new { PartIdentifier = partIdentifier });
+
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound, partIdentifier);
+            orgA.AssertNotListed(await response.Content.ReadAsStringAsync(), partIdentifier);
+        }
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await db.SheetMusicParts.IgnoreQueryFilters().Where(p => p.SetId == orgB.SetId).Select(p => p.MusicPartId).ToListAsync())
+            .Should().Equal(orgB.PartId);
+    }
+
+    [Fact]
+    public async Task ProsjektlederInSbbUng_ShouldBeForbidden_ToAssignOrUnassignSetsOnSbbProject()
+    {
+        // Same organization, other band: the SBB project is visible, so this is 403 rather than 404. Modelled like
+        // #500's TenantAuthorizationTests: a band-scoped Membership only, no organization-wide or AspNet role.
+        var prosjektleder = new TestUser
+        {
+            Identifier = Guid.NewGuid(),
+            Name = "Prosjektleder SBB Ung",
+            Email = $"prosjektleder-sbbung-{Guid.NewGuid():N}@user.com",
+            Password = "IntgTest123!"
+        };
+        using (var setupScope = factory.Services.CreateScope())
+        {
+            var userManager = setupScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            (await userManager.CreateAsync(prosjektleder.AsApplicationUser(), prosjektleder.Password)).Succeeded.Should().BeTrue();
+            var setupDb = setupScope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            setupDb.Memberships.Add(new Membership
+            {
+                Id = Guid.NewGuid(),
+                UserId = prosjektleder.Identifier,
+                OrganizationId = TenantSeed.StavangerBrassBandOrganizationId,
+                BandId = TenantSeed.SbbUngBandId,
+                Role = Roles.Prosjektleder
+            });
+            await setupDb.SaveChangesAsync();
+        }
+        var client = factory.CreateClientWithTestToken(prosjektleder);
+
+        (await client.PostAsJsonAsync($"projects/{orgA.ProjectId}/sets", new { SetIdentifiers = new[] { orgA.UnplayedSetId.ToString() } }))
+            .StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var delete = new HttpRequestMessage(HttpMethod.Delete, $"projects/{orgA.ProjectId}/sets")
+        {
+            Content = JsonContent.Create(new { SetIdentifiers = new[] { orgA.SetId.ToString() } })
+        };
+        (await client.SendAsync(delete)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await db.ProjectSheetMusicSets.Where(c => c.ProjectId == orgA.ProjectId).Select(c => c.SheetMusicSetId).ToListAsync())
+            .Should().Equal(orgA.SetId);
+    }
+
     [Fact]
     public async Task SameOrganizationForbidden_ShouldStayForbidden_WhileOtherOrganizationIsNotFound()
     {
@@ -200,9 +305,10 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         Guid CategoryId,
         Guid ProjectId)
     {
-        private string SetTitle => $"Isolation set {Label}";
-        private string PartName => $"Isolation part {Label}";
-        private string AliasName => $"Isolation alias {Label}";
+        public string SetTitle => $"Isolation set {Label}";
+        public string PartName => $"Isolation part {Label}";
+        public string AliasName => $"Isolation alias {Label}";
+        public string CategoryName => $"Isolation category {Label}";
 
         public static TenantData Create(string label, Guid organizationId, Guid bandId, int archiveNumber) =>
             new(label, organizationId, bandId, archiveNumber, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
@@ -220,7 +326,7 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
                 OrganizationId = OrganizationId,
                 Aliases = [new MusicPartAlias { Id = Guid.NewGuid(), Alias = AliasName, Enabled = true }]
             });
-            db.Categories.Add(new Category { Id = CategoryId, Name = $"Isolation category {Label}", OrganizationId = OrganizationId });
+            db.Categories.Add(new Category { Id = CategoryId, Name = CategoryName, OrganizationId = OrganizationId });
             db.SheetMusicParts.Add(new SheetMusicPart { Id = Guid.NewGuid(), SetId = SetId, MusicPartId = PartId });
             db.SheetMusicCategories.Add(new SheetMusicCategory { Id = Guid.NewGuid(), SheetMusicSetId = SetId, CategoryId = CategoryId });
             db.Projects.Add(new Project
@@ -260,8 +366,13 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
             body.Should().Contain(expected.ToString(), $"org {Label}'s own rows must be listed for {route}");
         }
 
-        public void AssertNotListed(string body)
+        /// <param name="body">The response body.</param>
+        /// <param name="echoedInput">An identifier the caller sent itself, which error responses may echo back.</param>
+        public void AssertNotListed(string body, string? echoedInput = null)
         {
+            if (echoedInput is not null)
+                body = body.Replace(echoedInput, string.Empty);
+
             foreach (var id in new[] { SetId, UnplayedSetId, PartId, CategoryId, ProjectId })
                 body.Should().NotContain(id.ToString(), $"org {Label}'s rows must not leak to the other organization");
             body.Should().NotContain(Label, $"no name, title or alias of org {Label} may leak");
