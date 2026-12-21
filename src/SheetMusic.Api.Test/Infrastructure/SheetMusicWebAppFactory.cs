@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -137,8 +138,19 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
             }
             
             // Add InMemory DbContext with fresh services
-            services.AddDbContext<SheetMusicContext>(options => 
-                options.UseInMemoryDatabase($"SheetMusicIntegrationTest_{sessionId}"));
+            services.AddDbContext<SheetMusicContext>(options => options
+                .UseInMemoryDatabase($"SheetMusicIntegrationTest_{sessionId}")
+                .AddInterceptors(new LegacyTenantDefaultsInterceptor()));
+
+            // Requests use the tenant AuthResolver loads for the caller. Tests that read or seed through
+            // Services.CreateScope() have no request and no tenant, so the tenant query filters (#498) would hide
+            // every row; give those direct-database scopes the SBB tenant all single-organization tests use.
+            services.TryRemoveService<SheetMusicContext>();
+            services.AddScoped(provider => new SheetMusicContext(
+                provider.GetRequiredService<DbContextOptions<SheetMusicContext>>(),
+                provider.GetRequiredService<IHttpContextAccessor>().HttpContext is null
+                    ? TestTenant.For(TenantSeed.StavangerBrassBandOrganizationId)
+                    : provider.GetRequiredService<ITenantContext>()));
 
             var sp = services.BuildServiceProvider();
             TestServices = sp;
@@ -155,6 +167,21 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
         var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+
+        // The in-memory database doesn't run the migration that seeds the SBB organization and bands. AuthResolver
+        // only lets users reach existing, active tenants, and the tenant query filters (#498) hide everything else.
+        db.Organizations.Add(new Organization
+        {
+            Id = TenantSeed.StavangerBrassBandOrganizationId,
+            Name = "Stavanger Brass Band",
+            ShortName = "SBB",
+            Slug = "sbb",
+            Bands =
+            [
+                new Band { Id = TenantSeed.SbbBandId, Name = "Stavanger Brass Band", ShortName = "SBB" },
+                new Band { Id = TenantSeed.SbbUngBandId, Name = "SBB Ung", ShortName = "SBB Ung", SortOrder = 1 }
+            ]
+        });
 
         roleManager.CreateAsync(new IdentityRole<Guid> { Name = Roles.Admin }).GetAwaiter().GetResult();
         roleManager.CreateAsync(new IdentityRole<Guid> { Name = Roles.Noteansvarlig }).GetAwaiter().GetResult();
@@ -184,6 +211,7 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
         {
             Id = testUser.Identifier,
             Name = testUser.Name,
+            BandId = TenantSeed.SbbBandId,
             ApplicationUserId = appUser.Id
         });
     }

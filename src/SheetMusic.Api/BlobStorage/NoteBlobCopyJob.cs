@@ -37,7 +37,10 @@ public sealed class NoteBlobCopyJob(BlobServiceClient blobServiceClient, IConfig
             return new NoteBlobCopyReport(0, 0, 0);
         }
 
+        // Background job without a tenant that copies every organization's blobs: IgnoreQueryFilters is
+        // allowlisted here (#498, see SheetMusicContext).
         var organizationBySet = await db.SheetMusicSets
+            .IgnoreQueryFilters()
             .AsNoTracking()
             .ToDictionaryAsync(set => set.Id, set => set.OrganizationId, cancellationToken);
 
