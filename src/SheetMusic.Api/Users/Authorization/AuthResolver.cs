@@ -105,7 +105,22 @@ public class AuthResolver(SheetMusicContext db, TenantContext tenantContext, ILo
                 && (m.BandId is null || activeBandOrganizationIds.ContainsKey(m.BandId.Value)))
         ];
 
-        return new LoadedIdentity(new ResolvedIdentity(loaded.User, roles, memberships), activeBandOrganizationIds);
+        return new LoadedIdentity(new ResolvedIdentity(loaded.User, EffectiveRoles(roles, loaded.Memberships.Count > 0 ? memberships : null), memberships), activeBandOrganizationIds);
+    }
+
+    /// <summary>
+    /// The role names of a user: its <paramref name="memberships"/>' roles once it has Membership rows (#560), plus
+    /// the platform admin Identity role, which never has a membership. <paramref name="memberships"/> is <c>null</c>
+    /// for a user with no Membership rows, who keeps its <paramref name="identityRoles"/> until #515.
+    /// </summary>
+    public static IReadOnlyList<string> EffectiveRoles(IReadOnlyList<string> identityRoles, IEnumerable<TenantMembership>? memberships)
+    {
+        if (memberships is null)
+            return identityRoles;
+
+        return [.. memberships.Select(m => m.Role)
+            .Concat(identityRoles.Where(role => string.Equals(role, Roles.PlatformAdmin, StringComparison.OrdinalIgnoreCase)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
     /// <summary>

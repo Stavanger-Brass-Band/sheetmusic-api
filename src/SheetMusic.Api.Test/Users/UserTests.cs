@@ -585,6 +585,49 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     [Fact]
+    public async Task V2_RolesInClaimsAndResponses_ShouldComeFromMemberships_WhenNoIdentityRoleExists()
+    {
+        // #560: a role granted only via Membership (no AspNetUserRoles row) must show up everywhere roles are read.
+        var user = await CreateUserWithMembershipsAsync(
+            (TenantSeed.StavangerBrassBandOrganizationId, TenantSeed.SbbBandId, Roles.Musikant),
+            (TenantSeed.StavangerBrassBandOrganizationId, null, Roles.Noteansvarlig));
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            (await userManager.AddToRoleAsync((await userManager.FindByIdAsync(user.Identifier.ToString()))!, Roles.PlatformAdmin)).Succeeded.Should().BeTrue();
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            var part = new MusicPart { Id = Guid.NewGuid(), Name = "Membership roster part", Indexable = true, SortOrder = 1 };
+            await db.MusicParts.AddAsync(part);
+            var musician = new Musician { Id = Guid.NewGuid(), BandId = TenantSeed.SbbBandId, ApplicationUserId = user.Identifier };
+            await db.Musicians.AddAsync(musician);
+            await db.Set<MusicianMusicPart>().AddAsync(new MusicianMusicPart { Id = Guid.NewGuid(), Musician = musician, MusicPart = part });
+            await db.SaveChangesAsync();
+
+            var resolved = await scope.ServiceProvider.GetRequiredService<AuthResolver>().ResolveAsync(user.Identifier);
+            resolved!.Roles.Should().BeEquivalentTo([Roles.Musikant, Roles.Noteansvarlig, Roles.PlatformAdmin]);
+        }
+
+        var userClient = CreateV2ClientWithTestToken(user);
+
+        // PartsController only exposes API version 1.0 (default); the v2 client would get 400 UnsupportedApiVersion.
+        (await factory.CreateClientWithTestToken(user).GetAsync("parts")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var me = JsonDocument.Parse(await (await userClient.GetAsync("users/me")).Content.ReadAsStringAsync());
+        me.RootElement.GetProperty("roles").EnumerateArray().Select(role => role.GetString())
+            .Should().BeEquivalentTo([Roles.Musikant, Roles.Noteansvarlig, Roles.PlatformAdmin]);
+
+        using var roster = JsonDocument.Parse(await (await userClient.GetAsync("musicians")).Content.ReadAsStringAsync());
+        roster.RootElement.EnumerateArray().Single(m => m.GetProperty("id").GetGuid() == user.Identifier)
+            .GetProperty("roles").EnumerateArray().Select(role => role.GetString())
+            .Should().BeEquivalentTo([Roles.Musikant, Roles.Noteansvarlig, Roles.PlatformAdmin]);
+
+        using var users = JsonDocument.Parse(await (await CreateV2ClientWithTestToken(TestUser.Administrator).GetAsync("users")).Content.ReadAsStringAsync());
+        users.RootElement.EnumerateArray().Single(u => u.GetProperty("id").GetGuid() == user.Identifier)
+            .GetProperty("roles").EnumerateArray().Select(role => role.GetString())
+            .Should().BeEquivalentTo([Roles.Musikant, Roles.Noteansvarlig]);
+    }
+
+    [Fact]
     public async Task V2_GetAllUsers_ShouldBeForbidden_WhenMusikant()
     {
         var client = CreateV2ClientWithTestToken(TestUser.Testesen);
