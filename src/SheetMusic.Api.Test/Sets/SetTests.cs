@@ -1,4 +1,4 @@
-using FluentAssertions;
+﻿using FluentAssertions;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -279,7 +279,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>(JsonDefaults.Options);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
         apiSet.Should().NotBeNull();
         apiSet!.RecordingUrl.Should().Be("https://example.com/recording.mp3");
     }
@@ -292,11 +292,136 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var response = await adminClient.PostAsJsonAsync("sheetmusic/sets", new { Title = $"Tenant set - {Guid.NewGuid()}" });
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>(JsonDefaults.Options);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
         using var scope = factory.TestServices.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
         var set = await db.SheetMusicSets.SingleAsync(s => s.Id == apiSet!.Id);
         set.OrganizationId.Should().Be(TenantSeed.StavangerBrassBandOrganizationId);
+    }
+
+    [Fact]
+    public async Task AddNewSet_ShouldBeSuccessful_WhenArchiveNumberOnlyUsedInAnotherOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var otherOrganizationSet = await SeedSetInOtherOrganizationAsync(await UnusedArchiveNumberAsync());
+
+        try
+        {
+            var response = await adminClient.PostAsJsonAsync("sheetmusic/sets", new { Title = $"Shared archive number - {Guid.NewGuid()}", otherOrganizationSet.ArchiveNumber });
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+            apiSet!.ArchiveNumber.Should().Be(otherOrganizationSet.ArchiveNumber);
+        }
+        finally
+        {
+            await RemoveSetAsync(otherOrganizationSet);
+        }
+    }
+
+    [Fact]
+    public async Task AddNewSet_ShouldAllocateNextArchiveNumberWithinOwnOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var sbbSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var otherOrganizationSet = await SeedSetInOtherOrganizationAsync(await UnusedArchiveNumberAsync());
+
+        try
+        {
+            var response = await adminClient.PostAsJsonAsync("sheetmusic/sets", new { Title = $"Allocated archive number - {Guid.NewGuid()}" });
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+            apiSet!.ArchiveNumber.Should().Be(sbbSet.ArchiveNumber + 1);
+        }
+        finally
+        {
+            await RemoveSetAsync(otherOrganizationSet);
+        }
+    }
+
+    [Fact]
+    public async Task CreateSetFromPdf_ShouldAllocateNextArchiveNumberWithinOwnOrganization()
+    {
+        var client = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var sbbSet = await new SetDataBuilder(client).ProvisionSingleSetAsync();
+        var otherOrganizationSet = await SeedSetInOtherOrganizationAsync(await UnusedArchiveNumberAsync());
+        factory.PageHeaderRecognizerMock.Setup(recognizer => recognizer.RecognizeAsync(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PdfPageHeader(1, "FLUTE", 0.98)]);
+        await using var pdf = CreatePdf(pageCount: 1);
+
+        try
+        {
+            var response = await FileUploader.UploadOneFileAndGetResponseFromStream(pdf, client, "sheetmusic/sets/pdf?api-version=2.0");
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var createdSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+            createdSet!.ArchiveNumber.Should().Be(sbbSet.ArchiveNumber + 1);
+        }
+        finally
+        {
+            await RemoveSetAsync(otherOrganizationSet);
+        }
+    }
+
+    [Fact]
+    public async Task UpdateSet_ShouldReturnConflict_WhenArchiveNumberUsedByAnotherSetInSameOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testBuilder = new SetDataBuilder(adminClient);
+        var sets = await testBuilder.WithSets(2).ProvisionAsync();
+
+        var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{sets[1].Id}", new { sets[1].Title, sets[0].ArchiveNumber });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task UpdateSet_ShouldBeSuccessful_WhenArchiveNumberOnlyUsedInAnotherOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var otherOrganizationSet = await SeedSetInOtherOrganizationAsync(await UnusedArchiveNumberAsync());
+
+        try
+        {
+            var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{testSet.Id}", new { testSet.Title, otherOrganizationSet.ArchiveNumber });
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+            apiSet!.ArchiveNumber.Should().Be(otherOrganizationSet.ArchiveNumber);
+        }
+        finally
+        {
+            await RemoveSetAsync(otherOrganizationSet);
+        }
+    }
+
+    /// <summary>Above every archive number in any organization, so the seeded set can't clash with sets other tests look up by number.</summary>
+    private async Task<int> UnusedArchiveNumberAsync()
+    {
+        using var scope = factory.TestServices.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        return (await db.SheetMusicSets.MaxAsync(s => (int?)s.ArchiveNumber) ?? 0) + 1000;
+    }
+
+    private async Task<SheetMusicSet> SeedSetInOtherOrganizationAsync(int archiveNumber)
+    {
+        using var scope = factory.TestServices.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var set = new SheetMusicSet(archiveNumber, $"Other organization set - {Guid.NewGuid()}") { Id = Guid.NewGuid(), OrganizationId = Guid.NewGuid() };
+        db.SheetMusicSets.Add(set);
+        await db.SaveChangesAsync();
+
+        return set;
+    }
+
+    private async Task RemoveSetAsync(SheetMusicSet set)
+    {
+        using var scope = factory.TestServices.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.SheetMusicSets.Remove(set);
+        await db.SaveChangesAsync();
     }
 
     [Fact]
@@ -358,7 +483,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var partsResponse = await adminClient.GetAsync($"sheetmusic/sets/{testSet.Id}/parts");
         partsResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var items = await partsResponse.Content.ReadFromJsonAsync<ApiSet>(JsonDefaults.Options);
+        var items = await partsResponse.Content.ReadFromJsonAsync<ApiSet>();
 
         foreach (var part in testParts)
         {
@@ -732,14 +857,14 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var setResponse = await adminClient.GetAsync($"sheetmusic/sets/{testSet.Id}");
         setResponse.StatusCode.Should().Be(HttpStatusCode.OK);
 
-        var set = await setResponse.Content.ReadFromJsonAsync<ApiSet>(JsonDefaults.Options);
+        var set = await setResponse.Content.ReadFromJsonAsync<ApiSet>();
         set.Should().NotBeNull();
         set!.MissingParts.Should().NotBeNull();
         set.MissingParts.Should().Contain(unknownPartName);
 
         var setPartsResponse = await adminClient.GetAsync($"sheetmusic/sets/{testSet.Id}/parts");
         setPartsResponse.StatusCode.Should().Be(HttpStatusCode.OK);
-        var apiSet = await setPartsResponse.Content.ReadFromJsonAsync<ApiSet>(JsonDefaults.Options);
+        var apiSet = await setPartsResponse.Content.ReadFromJsonAsync<ApiSet>();
         apiSet.Should().NotBeNull();
         apiSet!.Parts.Should().BeEmpty();
     }

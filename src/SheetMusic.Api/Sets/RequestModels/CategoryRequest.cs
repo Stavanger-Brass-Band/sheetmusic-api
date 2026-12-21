@@ -1,4 +1,5 @@
 using FluentValidation;
+using SheetMusic.Api.Database.Entities;
 
 namespace SheetMusic.Api.Sets.RequestModels;
 
@@ -12,7 +13,9 @@ public class CategoryRequest
     {
         public Validator()
         {
-            RuleFor(c => c.Name).NotEmpty().WithMessage("Category name is required");
+            RuleFor(c => c.Name)
+                .NotEmpty().WithMessage("Category name is required")
+                .MaximumLength(Category.NameMaxLength).WithMessage($"Category name cannot be longer than {Category.NameMaxLength} characters");
         }
     }
 }

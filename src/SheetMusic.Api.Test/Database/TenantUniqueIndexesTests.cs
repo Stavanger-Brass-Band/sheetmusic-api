@@ -1,12 +1,21 @@
 using FluentAssertions;
+using MediatR;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Moq;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Parts.Commands;
+using SheetMusic.Api.Parts.Errors;
+using SheetMusic.Api.Sets.Commands;
+using SheetMusic.Api.Sets.Errors;
+using SheetMusic.Api.Sets.RequestModels;
 using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.TestCollections;
 using System;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -126,6 +135,116 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
         await db.Database.MigrateAsync(previousMigrationId);
 
         (await db.Database.GetAppliedMigrationsAsync()).Should().NotContain(MigrationId);
+    }
+
+    [Fact]
+    public async Task AddSet_ShouldAllocateNextFreeArchiveNumberInOwnOrganization_WhenConcurrentCreateTakesTheNumber()
+    {
+        await AddOtherOrganizationAsync();
+        await SaveAsync(new SheetMusicSet(50, "Other organization") { OrganizationId = otherOrganizationId }, new SheetMusicSet(1, "First") { OrganizationId = SbbOrganizationId });
+        await using var racingDb = CreateContextThatRacesWith(new SheetMusicSet(2, "Concurrent") { OrganizationId = SbbOrganizationId });
+
+        await new AddSet.Handler(racingDb).Handle(new AddSet(new SetRequest { Title = "Allocated" }), default);
+
+        (await db.SheetMusicSets.Where(s => s.OrganizationId == SbbOrganizationId).OrderBy(s => s.ArchiveNumber).Select(s => s.ArchiveNumber).ToListAsync())
+            .Should().Equal(1, 2, 3);
+        (await db.SheetMusicSets.SingleAsync(s => s.Title == "Allocated")).ArchiveNumber.Should().Be(3);
+    }
+
+    [Fact]
+    public async Task AddSet_ShouldThrowArchiveNumberOccupied_WhenConcurrentCreateTakesExplicitNumber()
+    {
+        await using var racingDb = CreateContextThatRacesWith(new SheetMusicSet(7, "Concurrent") { OrganizationId = SbbOrganizationId });
+
+        var act = () => new AddSet.Handler(racingDb).Handle(new AddSet(new SetRequest { Title = "Explicit", ArchiveNumber = 7 }), default);
+
+        await act.Should().ThrowAsync<ArchiveNumberOccupiedError>();
+    }
+
+    [Fact]
+    public async Task UpdateSetMetadata_ShouldThrowArchiveNumberOccupied_WhenConcurrentWriteTakesTheNumber()
+    {
+        var set = new SheetMusicSet(1, "Existing") { OrganizationId = SbbOrganizationId };
+        await SaveAsync(set);
+        await using var racingDb = CreateContextThatRacesWith(new SheetMusicSet(8, "Concurrent") { OrganizationId = SbbOrganizationId });
+
+        var act = () => new UpdateSetMetadata.Handler(racingDb).Handle(new UpdateSetMetadata(set.Id, new SetRequest { Title = "Existing", ArchiveNumber = 8 }), default);
+
+        await act.Should().ThrowAsync<ArchiveNumberOccupiedError>();
+    }
+
+    [Fact]
+    public async Task AddPart_ShouldThrowPartAlreadyExists_WhenConcurrentCreateTakesTheName()
+    {
+        await using var racingDb = CreateContextThatRacesWith(NewPart("Baryton", SbbOrganizationId));
+
+        var act = () => new AddPart.Handler(racingDb).Handle(new AddPart("Baryton", 1, true, false, false, null), default);
+
+        await act.Should().ThrowAsync<PartAlreadyExistsError>();
+    }
+
+    [Fact]
+    public async Task UpdatePart_ShouldThrowPartAlreadyExists_WhenConcurrentCreateTakesTheName()
+    {
+        var part = NewPart("Euphonium", SbbOrganizationId);
+        await SaveAsync(part);
+        await using var racingDb = CreateContextThatRacesWith(NewPart("Baryton", SbbOrganizationId));
+
+        var act = () => new UpdatePart.Handler(racingDb, Mock.Of<IMediator>()).Handle(new UpdatePart(part.Id, "Baryton", 1, true, false, false, null), default);
+
+        await act.Should().ThrowAsync<PartAlreadyExistsError>();
+    }
+
+    [Fact]
+    public async Task AddCategory_ShouldThrowCategoryAlreadyExists_WhenConcurrentCreateTakesTheName()
+    {
+        await using var racingDb = CreateContextThatRacesWith(NewCategory("Hymne", SbbOrganizationId));
+
+        var act = () => new AddCategory.Handler(racingDb).Handle(new AddCategory("Hymne", false), default);
+
+        await act.Should().ThrowAsync<CategoryAlreadyExistsError>();
+    }
+
+    [Fact]
+    public async Task UpdateCategory_ShouldThrowCategoryAlreadyExists_WhenConcurrentCreateTakesTheName()
+    {
+        var category = NewCategory("Konsert", SbbOrganizationId);
+        await SaveAsync(category);
+        await using var racingDb = CreateContextThatRacesWith(NewCategory("Hymne", SbbOrganizationId));
+
+        var act = () => new UpdateCategory.Handler(racingDb).Handle(new UpdateCategory(category.Id, new CategoryRequest { Name = "Hymne" }), default);
+
+        await act.Should().ThrowAsync<CategoryAlreadyExistsError>();
+    }
+
+    /// <summary>
+    /// A context whose first save is preceded by <paramref name="concurrentEntity"/> being committed through another
+    /// connection, i.e. a concurrent request that wins the race after the handler's duplicate check has passed.
+    /// </summary>
+    private SheetMusicContext CreateContextThatRacesWith(object concurrentEntity)
+    {
+        var options = new DbContextOptionsBuilder<SheetMusicContext>()
+            .UseSqlServer(db.Database.GetConnectionString())
+            .AddInterceptors(new ConcurrentSaveInterceptor(() => SaveAsync(concurrentEntity)))
+            .Options;
+
+        return new SheetMusicContext(options);
+    }
+
+    private sealed class ConcurrentSaveInterceptor(Func<Task> concurrentSave) : SaveChangesInterceptor
+    {
+        private bool hasRun;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (!hasRun)
+            {
+                hasRun = true;
+                await concurrentSave();
+            }
+
+            return result;
+        }
     }
 
     private async Task AddOtherOrganizationAsync() =>

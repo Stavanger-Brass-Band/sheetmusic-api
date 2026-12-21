@@ -365,6 +365,25 @@ public class CategoryTests(SheetMusicWebAppFactory factory) : IClassFixture<Shee
     }
 
     [Fact]
+    public async Task AddNewCategory_ShouldBeSuccessful_WhenNameOnlyExistsInAnotherOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var otherOrganizationCategory = await SeedCategoryAsync(Guid.NewGuid());
+
+        var response = await adminClient.PostAsJsonAsync("categories", new { otherOrganizationCategory.Name });
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task AddNewCategory_ShouldReturnBadRequest_WhenNameIsLongerThan200Characters()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+
+        var response = await adminClient.PostAsJsonAsync("categories", new { Name = new string('a', 201) });
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task AddNewCategory_ShouldReturnBadRequest_WhenNameMissing()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
@@ -417,6 +436,27 @@ public class CategoryTests(SheetMusicWebAppFactory factory) : IClassFixture<Shee
 
         var response = await adminClient.PutAsJsonAsync($"categories/{categoryTwo.Id}", new { Name = categoryOne.Name });
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+    }
+
+    [Fact]
+    public async Task UpdateCategory_ShouldBeSuccessful_WhenNameOnlyUsedInAnotherOrganization()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var category = await SeedCategoryAsync();
+        var otherOrganizationCategory = await SeedCategoryAsync(Guid.NewGuid());
+
+        var response = await adminClient.PutAsJsonAsync($"categories/{category.Id}", new { otherOrganizationCategory.Name });
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task UpdateCategory_ShouldReturnBadRequest_WhenNameIsLongerThan200Characters()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var category = await SeedCategoryAsync();
+
+        var response = await adminClient.PutAsJsonAsync($"categories/{category.Id}", new { Name = new string('a', 201) });
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
     [Fact]
@@ -474,12 +514,17 @@ public class CategoryTests(SheetMusicWebAppFactory factory) : IClassFixture<Shee
         response.StatusCode.Should().Be(HttpStatusCode.Conflict);
     }
 
-    private async Task<Category> SeedCategoryAsync()
+    private async Task<Category> SeedCategoryAsync(Guid? organizationId = null)
     {
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
 
-        var category = new Category { Id = Guid.NewGuid(), Name = $"Category-{Guid.NewGuid()}" };
+        var category = new Category
+        {
+            Id = Guid.NewGuid(),
+            Name = $"Category-{Guid.NewGuid()}",
+            OrganizationId = organizationId ?? TenantSeed.StavangerBrassBandOrganizationId
+        };
         db.Categories.Add(category);
         await db.SaveChangesAsync();
 

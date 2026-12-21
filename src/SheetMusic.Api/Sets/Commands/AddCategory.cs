@@ -20,8 +20,9 @@ public class AddCategory(string name, bool inactive) : IRequest<Category>
         public async Task<Category> Handle(AddCategory request, CancellationToken cancellationToken)
         {
             var nameLower = request.Name.ToLower();
+            var organizationId = TenantSeed.StavangerBrassBandOrganizationId;
 
-            if (await db.Categories.AnyAsync(c => c.Name != null && c.Name.ToLower() == nameLower, cancellationToken))
+            if (await db.Categories.AnyAsync(c => c.OrganizationId == organizationId && c.Name != null && c.Name.ToLower() == nameLower, cancellationToken))
                 throw new CategoryAlreadyExistsError(request.Name);
 
             var category = new Category
@@ -29,11 +30,19 @@ public class AddCategory(string name, bool inactive) : IRequest<Category>
                 Id = Guid.NewGuid(),
                 Name = request.Name,
                 Inactive = request.Inactive,
-                OrganizationId = TenantSeed.StavangerBrassBandOrganizationId
+                OrganizationId = organizationId
             };
 
             db.Categories.Add(category);
-            await db.SaveChangesAsync(cancellationToken);
+
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException e) when (e.IsUniqueViolation())
+            {
+                throw new CategoryAlreadyExistsError(request.Name);
+            }
 
             return category;
         }

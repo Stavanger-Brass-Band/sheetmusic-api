@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.Parts.Errors;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,6 +30,8 @@ public class UpdatePart(Guid partId, string name, int sortOrder, bool indexable,
             if (existingPart == null)
                 throw new NotFoundError(request.PartId.ToString(), "Part not found");
 
+            if (await db.MusicParts.AnyAsync(p => p.Id != existingPart.Id && p.OrganizationId == existingPart.OrganizationId && p.Name.ToLower() == request.Name.ToLower(), cancellationToken))
+                throw new PartAlreadyExistsError(request.Name);
 
             existingPart.Name = request.Name;
             existingPart.SortOrder = request.SortOrder;
@@ -39,7 +42,15 @@ public class UpdatePart(Guid partId, string name, int sortOrder, bool indexable,
 
             if (db.ChangeTracker.HasChanges())
             {
-                await db.SaveChangesAsync(cancellationToken);
+                try
+                {
+                    await db.SaveChangesAsync(cancellationToken);
+                }
+                catch (DbUpdateException e) when (e.IsUniqueViolation())
+                {
+                    throw new PartAlreadyExistsError(request.Name);
+                }
+
                 await mediator.Send(new BuildPartIndex(), cancellationToken);
             }
         }
