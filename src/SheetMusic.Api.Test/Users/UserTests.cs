@@ -528,6 +528,37 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         }
     }
 
+    [Fact]
+    public async Task V2_GetUser_ShouldNotExposeLegacyMemberships_WhenCallerIsOnlyInAnotherOrganization()
+    {
+        using var warmup = CreateV2Client();
+        var otherOrganizationId = Guid.NewGuid();
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Organizations.Add(new Organization { Id = otherOrganizationId, Name = "Other Organization", ShortName = "OO", Slug = $"other-{otherOrganizationId:N}" });
+            await db.SaveChangesAsync();
+        }
+
+        var legacyUser = await CreateUserWithMembershipsAsync();
+        var caller = await CreateUserWithMembershipsAsync((otherOrganizationId, null, Roles.Admin));
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var legacyAppUser = await userManager.FindByIdAsync(legacyUser.Identifier.ToString());
+            (await userManager.AddToRolesAsync(legacyAppUser!, [Roles.Musikant, Roles.Noteansvarlig])).Succeeded.Should().BeTrue();
+            var callerAppUser = await userManager.FindByIdAsync(caller.Identifier.ToString());
+            (await userManager.AddToRoleAsync(callerAppUser!, Roles.Admin)).Succeeded.Should().BeTrue();
+        }
+
+        var response = await CreateV2ClientWithTestToken(caller).GetAsync($"users/{legacyUser.Identifier}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var body = await response.Content.ReadAsStringAsync();
+        JsonDocument.Parse(body).RootElement.GetProperty("memberships").EnumerateArray().Should().BeEmpty();
+        body.Should().NotContain(TenantSeed.StavangerBrassBandOrganizationId.ToString()).And.NotContain(TenantSeed.SbbBandId.ToString());
+    }
+
     private static IEnumerable<string?> RolesOf(JsonElement membership) =>
         membership.GetProperty("roles").EnumerateArray().Select(role => role.GetString());
 
