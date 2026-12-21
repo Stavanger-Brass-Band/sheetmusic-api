@@ -35,6 +35,9 @@
 		<PackageReference Include="Microsoft.EntityFrameworkCore" Version="11.0.1" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="11.0.1" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="11.0.1" />
+		<!-- Microsoft.Data.SqlClient 7+ (via EF Core 11) no longer ships Entra ID auth; without this the
+		     "Active Directory Default" connection string Aspire generates for Azure SQL cannot connect. -->
+		<PackageReference Include="Microsoft.Data.SqlClient.Extensions.Azure" Version="7.1.2" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1">
 			<PrivateAssets>all</PrivateAssets>
 			<IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
