@@ -1233,6 +1233,42 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     [Fact]
+    public async Task V2_AssignRole_ShouldAddMissingMembership_WhenUserAlreadyHasIdentityRole()
+    {
+        var (id, _) = await RegisterInactiveUserAsync(CreateV2Client(), "repair-assign");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Memberships.RemoveRange(db.Memberships.Where(m => m.UserId == id));
+            await db.SaveChangesAsync();
+        }
+
+        var response = await CreateV2ClientWithTestToken(TestUser.Administrator).PutAsJsonAsync($"users/{id}/roles", new { RoleName = Roles.Musikant });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await GetMembershipsAsync(id)).Should().ContainSingle()
+            .Which.Should().BeEquivalentTo(new { OrganizationId = TenantSeed.StavangerBrassBandOrganizationId, BandId = (Guid?)TenantSeed.SbbBandId, Role = Roles.Musikant });
+    }
+
+    [Fact]
+    public async Task V2_RemoveRole_ShouldRemoveLeftoverMembership_WhenUserNoLongerHasIdentityRole()
+    {
+        var (id, _) = await RegisterInactiveUserAsync(CreateV2Client(), "repair-remove");
+        using (var scope = factory.Services.CreateScope())
+        {
+            // UserManager alone bypasses the dual-write, leaving the Musikant membership behind.
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            (await userManager.RemoveFromRoleAsync((await userManager.FindByIdAsync(id.ToString()))!, Roles.Musikant)).Succeeded.Should().BeTrue();
+        }
+        (await GetMembershipsAsync(id)).Should().ContainSingle(m => m.Role == Roles.Musikant, "precondition: the membership is left over");
+
+        var response = await CreateV2ClientWithTestToken(TestUser.Administrator).DeleteAsync($"users/{id}/roles/{Roles.Musikant}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await GetMembershipsAsync(id)).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task V2_RemoveRole_ShouldReturnConflict_WhenUserHoldsRoleWithoutMembershipMapping()
     {
         var (id, _) = await RegisterInactiveUserAsync(CreateV2Client(), "remove-unmapped-role");

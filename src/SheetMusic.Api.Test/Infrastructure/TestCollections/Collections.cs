@@ -8,4 +8,5 @@ public class Collections
     public const string SetList = "SetList";
     public const string Part = "Parts";
     public const string Azurite = "Azurite";
+    public const string SqlServer = "SqlServer";
 }
