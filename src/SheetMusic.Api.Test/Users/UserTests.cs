@@ -1,4 +1,4 @@
-﻿using FluentAssertions;
+using FluentAssertions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -553,9 +553,9 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         var response = await CreateV2ClientWithTestToken(caller).GetAsync($"users/{legacyUser.Identifier}");
 
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        // #517: a user outside the caller's admin organizations is not visible at all.
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         var body = await response.Content.ReadAsStringAsync();
-        JsonDocument.Parse(body).RootElement.GetProperty("memberships").EnumerateArray().Should().BeEmpty();
         body.Should().NotContain(TenantSeed.StavangerBrassBandOrganizationId.ToString()).And.NotContain(TenantSeed.SbbBandId.ToString());
     }
 

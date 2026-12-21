@@ -1,4 +1,4 @@
-﻿using Asp.Versioning;
+using Asp.Versioning;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
@@ -32,7 +32,7 @@ namespace SheetMusic.Api.Users;
 [Authorize]
 [ApiController]
 [Produces("application/json")]
-public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db, IAuthorizationService authorizationService) : ControllerBase
+public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db, IAuthorizationService authorizationService, UserAdministrationAccess access) : ControllerBase
 {
     /// <summary>
     /// Authenticate using Identity and receive a JWT access token and refresh token. Supports two
@@ -147,6 +147,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpGet("users/{identifier:guid}/profile-picture")]
     public async Task<IActionResult> GetProfilePictureAsync(Guid identifier, CancellationToken cancellationToken)
     {
+        if (await access.AuthorizeAsync(User, identifier, UserAccessLevel.SharedOrganization, allowSelf: true, cancellationToken) == UserAccessResult.NotFound)
+            throw new NotFoundError($"users/{identifier}", "User not found");
+
         var picture = await mediator.Send(new GetProfilePicture(identifier), cancellationToken);
         var entityTag = new EntityTagHeaderValue($"\"{picture.Version:N}\"");
         if (Request.GetTypedHeaders().IfNoneMatch?.Any(tag => tag.Compare(entityTag, useStrongComparison: true)) == true)
@@ -214,10 +217,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpGet("users")]
     public async Task<IActionResult> GetAll()
     {
-        if (await AuthorizeUserAdministrationAsync() is { } denied)
-            return denied;
-
-        var users = await mediator.Send(new GetUserCollection());
+        var users = await mediator.Send(new GetUserCollection([.. access.AdminOrganizationIds]));
 
         return Ok(users.Select(u => new ApiUserDetail(u.User, u.Roles, u.Parts)));
     }
@@ -252,16 +252,16 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
         if (!Guid.TryParse(User.FindFirstValue(ClaimTypes.Name), out var authenticatedUserId))
             return BadRequest("Unable to find Name claim and identify user");
 
-        if (authenticatedUserId != id)
+        if (authenticatedUserId == id)
         {
-            var currentUser = await userManager.FindByIdAsync(authenticatedUserId.ToString());
-            var isAdmin = currentUser != null && await userManager.IsInRoleAsync(currentUser, Roles.Admin);
-
-            if (!isAdmin)
-                return Forbid();
+            var self = await mediator.Send(new GetUser(id));
+            return Ok(new ApiUserDetail(self.User, self.Roles, self.Parts, ApiUserMembership.FromMemberships(self.Memberships)));
         }
 
-        var result = await mediator.Send(new GetUser(id, authenticatedUserId == id ? null : tenantContext.OrganizationIds));
+        if (await AuthorizeTargetUserAsync(id, UserAccessLevel.Administer) is { } denied)
+            return denied;
+
+        var result = await mediator.Send(new GetUser(id, access.AdminOrganizationIds.ToHashSet()));
 
         return Ok(new ApiUserDetail(result.User, result.Roles, result.Parts, ApiUserMembership.FromMemberships(result.Memberships)));
     }
@@ -300,7 +300,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpPut("users/{id}/activate")]
     public async Task<IActionResult> ActivateUserAsync(Guid id)
     {
-        if (await AuthorizeUserAdministrationAsync() is { } denied)
+        if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
             return denied;
 
         await mediator.Send(new ActivateUser(id));
@@ -320,7 +320,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpPut("users/{id}/deactivate")]
     public async Task<IActionResult> DeactivateUserAsync(Guid id)
     {
-        if (await AuthorizeUserAdministrationAsync() is { } denied)
+        if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
             return denied;
 
         await mediator.Send(new DeactivateUser(id));
@@ -385,7 +385,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpDelete("users/{id}")]
     public async Task<IActionResult> DeleteUserAsync(Guid id, [FromQuery] bool hardDelete = false)
     {
-        if (await AuthorizeUserAdministrationAsync() is { } denied)
+        if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
             return denied;
 
         await mediator.Send(new DeleteUser(id, hardDelete));
@@ -421,7 +421,17 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
         return Ok();
     }
 
-    // Users are not tenant-scoped yet, so user administration is authorized as Admin in Stavanger Brass Band, the
+    // Resource-based check against the target user's memberships (#517): 404 outside the caller's organizations,
+    // 403 inside them without the required Admin role(s).
+    private async Task<ActionResult?> AuthorizeTargetUserAsync(Guid id, UserAccessLevel level) =>
+        await access.AuthorizeAsync(User, id, level, allowSelf: false, HttpContext.RequestAborted) switch
+        {
+            UserAccessResult.NotFound => throw new NotFoundError($"users/{id}", "User not found"),
+            UserAccessResult.Forbidden => Forbid(),
+            _ => null
+        };
+
+    // Role and part endpoints are not tenant-scoped yet (#507, #509), so user administration is authorized as Admin in Stavanger Brass Band, the
     // organization every user currently belongs to.
     private async Task<ActionResult?> AuthorizeUserAdministrationAsync()
     {

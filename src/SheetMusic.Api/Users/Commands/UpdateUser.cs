@@ -21,20 +21,18 @@ public class UpdateUser(Guid userId, ClaimsPrincipal authenticatedUser, UpdateUs
     public ClaimsPrincipal AuthenticatedUser { get; } = authenticatedUser;
     public UpdateUserRequest User { get; } = user;
 
-    public class Handler(UserManager<ApplicationUser> userManager, IOptions<IdentityOptions> identityOptions) : IRequestHandler<UpdateUser>
+    public class Handler(UserManager<ApplicationUser> userManager, UserAdministrationAccess access, IOptions<IdentityOptions> identityOptions) : IRequestHandler<UpdateUser>
     {
         public async Task Handle(UpdateUser request, CancellationToken cancellationToken)
         {
             if (!Guid.TryParse(request.AuthenticatedUser.FindFirst(ClaimTypes.Name)?.Value, out var authenticatedUserId))
                 throw new UnableToIdentifyUserError();
 
-            var currentUser = await userManager.FindByIdAsync(authenticatedUserId.ToString());
-            var isAdmin = currentUser != null && await userManager.IsInRoleAsync(currentUser, Roles.Admin);
+            if (authenticatedUserId != request.UserId)
+                await access.EnsureAllowedAsync(request.AuthenticatedUser, request.UserId, UserAccessLevel.ManageAccount, () => new UserUpdateForbiddenError(), cancellationToken);
+
             var userToChange = await userManager.FindByIdAsync(request.UserId.ToString())
                 ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
-
-            if (authenticatedUserId != request.UserId && !isAdmin)
-                throw new UserUpdateForbiddenError();
 
             var profileWasUpdated = false;
 

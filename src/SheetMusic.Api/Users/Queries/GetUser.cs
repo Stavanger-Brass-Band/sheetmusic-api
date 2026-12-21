@@ -31,7 +31,20 @@ public class GetUser(Guid userId, IReadOnlySet<Guid>? visibleOrganizationIds = n
             var user = await userManager.FindByIdAsync(request.UserId.ToString())
                 ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
 
-            var roles = await userManager.GetRolesAsync(user);
+            IReadOnlyList<string> allRoles = [.. await userManager.GetRolesAsync(user)];
+            var roles = allRoles;
+            if (request.VisibleOrganizationIds is { } organizationIds)
+            {
+                var organizationIdList = organizationIds.ToList();
+                // Users without Membership rows are placed by their Identity roles, as in AuthResolver.
+                roles = await db.Memberships.AnyAsync(m => m.UserId == request.UserId, cancellationToken)
+                    ? await db.Memberships
+                        .Where(m => m.UserId == request.UserId && organizationIdList.Contains(m.OrganizationId))
+                        .Select(m => m.Role)
+                        .Distinct()
+                        .ToListAsync(cancellationToken)
+                    : [.. roles.Intersect(RoleMembershipMapping.RoleNamesIn(organizationIdList), StringComparer.OrdinalIgnoreCase)];
+            }
             var parts = await db.Musicians
                 .Where(musician => musician.ApplicationUserId == request.UserId)
                 .SelectMany(musician => musician.MusicianMusicParts)
@@ -44,7 +57,7 @@ public class GetUser(Guid userId, IReadOnlySet<Guid>? visibleOrganizationIds = n
             var hasMembershipRows = await db.Memberships.AnyAsync(membership => membership.UserId == request.UserId, cancellationToken);
             var memberships = hasMembershipRows
                 ? await GetMembershipRowsAsync(request, cancellationToken)
-                : await DeriveMembershipsFromRolesAsync(request, roles, cancellationToken);
+                : await DeriveMembershipsFromRolesAsync(request, allRoles, cancellationToken);
 
             return new Result(user, roles.ToList(), parts, memberships);
         }

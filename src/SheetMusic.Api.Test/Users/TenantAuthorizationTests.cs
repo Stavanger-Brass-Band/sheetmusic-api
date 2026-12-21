@@ -113,7 +113,8 @@ public class TenantAuthorizationTests(SheetMusicWebAppFactory factory) : IClassF
     [InlineData(Roles.Arkivleser, Org, HttpStatusCode.Forbidden)]
     [InlineData(Roles.Prosjektleder, Sbb, HttpStatusCode.Forbidden)]
     [InlineData(Roles.Musikant, Sbb, HttpStatusCode.Forbidden)]
-    [InlineData(Roles.Admin, Other, HttpStatusCode.Forbidden)]
+    // An Admin in another organization may list users, but only sees its own organization's users (#517).
+    [InlineData(Roles.Admin, Other, HttpStatusCode.OK)]
     public async Task Admin_ShouldRequireAdminInOrganization(string role, string scope, HttpStatusCode expected)
     {
         var client = await CreateClientAsync((role, scope));
