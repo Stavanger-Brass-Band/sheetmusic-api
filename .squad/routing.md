@@ -6,6 +6,12 @@ How to decide who handles what.
 
 | Work Type | Route To | Examples |
 |-----------|----------|----------|
+| Architecture, design, triage, code review | Marsalis | Tenant model, authorization model, issue/epic structure, `squad` label triage, security-critical review |
+| API endpoints and business logic | Gillespie | Controllers, MediatR commands/queries, v2 contracts, `AuthorizationHandler`s, `AuthResolver`, `CatalogAccessService` |
+| Data model and migrations | Baadsvik | `SheetMusicContext`, EF migrations, backfills, global query filters, unique indexes |
+| Infrastructure and delivery | Hardenberger | Aspire AppHost, Blob layout/migration, AI Search index, CORS/config, email provider, GitHub Actions, release runbooks |
+| Tests and quality | Helseth | Integration tests, tenant-isolation suite, regression tests, test fixtures |
+| Small, well-specified issues | @copilot | 🟢/🟡 items per the capability profile in team.md |
 
 Preset installation adds concrete routes for the configured team. Add or edit rows
 here only when their agent names also exist in the casting registry.
