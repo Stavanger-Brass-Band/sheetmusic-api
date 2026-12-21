@@ -493,6 +493,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         var meResponse = await CreateV2ClientWithTestToken(target).GetAsync("users/me");
 
         adminResponse.StatusCode.Should().Be(HttpStatusCode.OK);
+        meResponse.StatusCode.Should().Be(HttpStatusCode.OK);
         var adminBody = await adminResponse.Content.ReadAsStringAsync();
         adminBody.Should().NotContain(otherOrganizationId.ToString()).And.NotContain(otherBandId.ToString());
         var visible = JsonDocument.Parse(adminBody).RootElement.GetProperty("memberships").EnumerateArray().ToList();
@@ -500,6 +501,31 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         var own = JsonDocument.Parse(await meResponse.Content.ReadAsStringAsync()).RootElement.GetProperty("memberships").EnumerateArray();
         own.Select(m => m.GetProperty("organization").GetProperty("id").GetGuid()).Should().Contain(otherOrganizationId);
+    }
+
+    [Fact]
+    public async Task V2_GetUser_ShouldDeriveMembershipsFromRoles_WhenLegacyUserHasNoMembershipRows()
+    {
+        var user = await CreateUserWithMembershipsAsync();
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var appUser = await userManager.FindByIdAsync(user.Identifier.ToString());
+            (await userManager.AddToRolesAsync(appUser!, [Roles.Musikant, Roles.Noteansvarlig])).Succeeded.Should().BeTrue();
+        }
+
+        var meResponse = await CreateV2ClientWithTestToken(user).GetAsync("users/me");
+        var adminResponse = await CreateV2ClientWithTestToken(TestUser.Administrator).GetAsync($"users/{user.Identifier}");
+
+        foreach (var response in new[] { meResponse, adminResponse })
+        {
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            var memberships = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.GetProperty("memberships").EnumerateArray().ToList();
+            memberships.Should().HaveCount(2);
+            memberships.Should().OnlyContain(m => m.GetProperty("organization").GetProperty("id").GetGuid() == TenantSeed.StavangerBrassBandOrganizationId);
+            RolesOf(memberships.Single(m => BandIdOf(m) == null)).Should().Equal(Roles.Noteansvarlig);
+            RolesOf(memberships.Single(m => BandIdOf(m) == TenantSeed.SbbBandId)).Should().Equal(Roles.Musikant);
+        }
     }
 
     private static IEnumerable<string?> RolesOf(JsonElement membership) =>
