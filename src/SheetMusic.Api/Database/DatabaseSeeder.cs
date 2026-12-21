@@ -65,7 +65,8 @@ public static class DatabaseSeeder
 
     private static async Task SeedPartsAsync(SheetMusicContext db)
     {
-        if (await db.MusicParts.AnyAsync())
+        // Seeding runs without a tenant; IgnoreQueryFilters is allowlisted here (#498, see SheetMusicContext).
+        if (await db.MusicParts.IgnoreQueryFilters().AnyAsync())
             return;
 
         var parts = new[]
@@ -100,10 +101,11 @@ public static class DatabaseSeeder
 
     private static async Task SeedSetsAsync(SheetMusicContext db)
     {
-        if (await db.SheetMusicSets.AnyAsync())
+        // Seeding runs without a tenant; IgnoreQueryFilters is allowlisted here (#498, see SheetMusicContext).
+        if (await db.SheetMusicSets.IgnoreQueryFilters().AnyAsync())
             return;
 
-        var parts = await db.MusicParts.ToListAsync();
+        var parts = await db.MusicParts.IgnoreQueryFilters().ToListAsync();
 
         var sets = new[]
         {
@@ -134,7 +136,8 @@ public static class DatabaseSeeder
 
     private static async Task SeedCategoriesAsync(SheetMusicContext db)
     {
-        if (await db.Categories.AnyAsync())
+        // Seeding runs without a tenant; IgnoreQueryFilters is allowlisted here (#498, see SheetMusicContext).
+        if (await db.Categories.IgnoreQueryFilters().AnyAsync())
             return;
 
         var categories = new[]
