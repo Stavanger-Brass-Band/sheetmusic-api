@@ -306,7 +306,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
         else if (!Guid.TryParse(bandHeader, out targetBandId))
             throw new NotFoundError($"bands/{bandHeader}");
 
-        var (organizationId, denied) = await AuthorizeRoleScopeAsync(targetBandId, null);
+        var bandDefaulted = bandId is null && string.IsNullOrWhiteSpace(bandHeader);
+        // The caller never sent the defaulted band's id, so a denial must not reveal it.
+        var (organizationId, denied) = await AuthorizeRoleScopeAsync(targetBandId, null, bandDefaulted ? "bands" : null);
         if (denied is not null)
             return denied;
 
@@ -471,13 +473,13 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// that the caller is Admin there. Unknown bands/organizations and those outside the caller's organizations are
     /// 404; Admin missing inside the caller's organization is 403.
     /// </summary>
-    private async Task<(Guid OrganizationId, ActionResult? Denied)> AuthorizeRoleScopeAsync(Guid? bandId, Guid? organizationId)
+    private async Task<(Guid OrganizationId, ActionResult? Denied)> AuthorizeRoleScopeAsync(Guid? bandId, Guid? organizationId, string? resourcePathOverride = null)
     {
         Guid targetOrganizationId;
         string resourcePath;
         if (bandId is { } band)
         {
-            resourcePath = $"bands/{band}";
+            resourcePath = resourcePathOverride ?? $"bands/{band}";
             targetOrganizationId = await db.Bands.Where(b => b.Id == band).Select(b => (Guid?)b.OrganizationId).SingleOrDefaultAsync()
                 ?? throw new NotFoundError(resourcePath);
         }
