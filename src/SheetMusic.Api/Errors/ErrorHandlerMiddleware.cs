@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
+using SheetMusic.Api.Users.Errors;
 using System;
 using System.Net;
 using System.Text.Json;
@@ -22,7 +23,7 @@ public class ErrorHandlerMiddleware(RequestDelegate next, ILogger<ErrorHandlerMi
         }
         catch (ExceptionBase eb)
         {
-            logger.LogError(eb, eb.Message);
+            LogHandledError(eb);
 
             var errorType = eb.GetType().Name;
             var error = new ProblemDetails { Status = (int)eb.StatusCode, Type = errorType, Title = errorType, Detail = eb.Message };
@@ -50,6 +51,23 @@ public class ErrorHandlerMiddleware(RequestDelegate next, ILogger<ErrorHandlerMi
 
             await WriteProblemDetailsAsync(context, error);
         }
+    }
+
+    // Client errors (4xx) are expected outcomes of bad or stale requests, not server faults, so they
+    // must not show up as errors in telemetry. 404 is the most common and least interesting of them.
+    // 424 (BlobInteractionError) signals a failing storage dependency, so it stays at Error.
+    // RoleNotMappedError (409) means the server's role configuration is incomplete, so it is logged at Error too.
+    private void LogHandledError(ExceptionBase eb)
+    {
+        var statusCode = (int)eb.StatusCode;
+        var errorType = eb.GetType().Name;
+
+        if (statusCode >= 500 || eb.StatusCode == HttpStatusCode.FailedDependency || eb is RoleNotMappedError)
+            logger.LogError(eb, "{ErrorType} ({StatusCode}): {Message}", errorType, statusCode, eb.Message);
+        else if (eb.StatusCode == HttpStatusCode.NotFound)
+            logger.LogInformation("{ErrorType} ({StatusCode}): {Message}", errorType, statusCode, eb.Message);
+        else
+            logger.LogWarning("{ErrorType} ({StatusCode}): {Message}", errorType, statusCode, eb.Message);
     }
 
     private static async Task WriteProblemDetailsAsync(HttpContext context, ProblemDetails error)

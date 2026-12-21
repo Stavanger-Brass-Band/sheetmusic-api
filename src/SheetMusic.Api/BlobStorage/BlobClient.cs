@@ -51,16 +51,35 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
 
     private async Task<T> ReadWithLegacyFallbackAsync<T>(PartRelatedToSet identifier, Func<Azure.Storage.Blobs.BlobClient, Task<T>> read, CancellationToken cancellationToken)
     {
+        RequestFailedException? primaryError = null;
         try
         {
-            return await read(GetBlob(identifier));
+            try
+            {
+                return await read(GetBlob(identifier));
+            }
+            catch (RequestFailedException error) when (error.Status == 404 && identifier.HasLegacyFallback)
+            {
+                primaryError = error;
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = await read(GetContainer().GetBlobClient(identifier.LegacyBlobPath));
+                LogLegacyFallback(identifier);
+                return result;
+            }
         }
-        catch (RequestFailedException error) when (error.Status == 404 && identifier.HasLegacyFallback)
+        catch (RequestFailedException error) when (error.Status == 404)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var result = await read(GetContainer().GetBlobClient(identifier.LegacyBlobPath));
-            LogLegacyFallback(identifier);
-            return result;
+            // NotFoundError carries no inner exception and the ProblemDetails body must not expose storage details,
+            // so the storage error is logged here before it is translated.
+            var triedPaths = identifier.HasLegacyFallback
+                ? $"{identifier.BlobPath}, {identifier.LegacyBlobPath}"
+                : identifier.BlobPath;
+            logger.LogWarning(
+                error,
+                "Note blob for set {SetId}, part {PartId} was not found in container {ContainerName} at {TriedBlobPaths}; storage returned {Status} {ErrorCode} (primary path: {PrimaryStatus} {PrimaryErrorCode} {PrimaryMessage})",
+                identifier.SetId, identifier.PartId, containerName, triedPaths, error.Status, error.ErrorCode,
+                primaryError?.Status, primaryError?.ErrorCode, primaryError?.Message);
+            throw new NotFoundError($"sets/{identifier.SetId}/parts/{identifier.PartId}", "Part file was not found");
         }
     }
 
