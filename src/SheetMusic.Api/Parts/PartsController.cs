@@ -43,8 +43,7 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     [HttpPost("parts/index")]
     public async Task<ActionResult> BuildPartIndex()
     {
-        // The part index covers Stavanger Brass Band's parts (see AddPart).
-        if (await this.AuthorizeTenantAsync(authorizationService, OrganizationResource.StavangerBrassBand, TenantRoleRequirement.Admin, "parts/index") is { } denied)
+        if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(bandScope.GetWriteOrganizationId()), TenantRoleRequirement.Admin, "parts/index") is { } denied)
             return denied;
 
         await mediator.Send(new BuildPartIndex());

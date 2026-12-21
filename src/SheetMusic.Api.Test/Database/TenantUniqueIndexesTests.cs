@@ -220,7 +220,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
         await act.Should().ThrowAsync<CategoryAlreadyExistsError>();
     }
 
-    private static ActiveBandScope SbbBandScope() => new(new HttpContextAccessor { HttpContext = new DefaultHttpContext() }, TestTenant.For(SbbOrganizationId));
+    private ActiveBandScope SbbBandScope() => new(new HttpContextAccessor { HttpContext = new DefaultHttpContext() }, TestTenant.For(SbbOrganizationId), db);
 
     /// <summary>
     /// A context whose first save is preceded by <paramref name="concurrentEntity"/> being committed through another

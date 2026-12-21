@@ -292,13 +292,91 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
     {
         var client = factory.CreateClientWithTestToken(await CreateAdminInBothOrganizationsAsync());
 
-        var response = await client.PutAsJsonAsync($"users/{TestUser.Musikant.Identifier}/parts?api-version=2.0", new { PartIds = new[] { orgB.PartId } });
+        var request = new HttpRequestMessage(HttpMethod.Put, $"users/{TestUser.Musikant.Identifier}/parts?api-version=2.0")
+        {
+            Content = JsonContent.Create(new { PartIds = new[] { orgB.PartId } })
+        };
+        request.Headers.Add(ActiveBandScope.HeaderName, orgA.BandId.ToString());
+        var response = await client.SendAsync(request);
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
         (await db.Set<MusicianMusicPart>().IgnoreQueryFilters().AnyAsync(mp => mp.MusicPartId == orgB.PartId && mp.Musician.ApplicationUserId == TestUser.Musikant.Identifier))
             .Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task AssignPartsToMusician_ShouldRequireHeader_WhenCallerAdministersSeveralOrganizations()
+    {
+        var client = factory.CreateClientWithTestToken(await CreateAdminInBothOrganizationsAsync());
+
+        var response = await client.PutAsJsonAsync($"users/{TestUser.Musikant.Identifier}/parts?api-version=2.0", new { PartIds = new[] { orgA.PartId } });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task AssignPartsToMusician_ShouldUseOrgBBand_ForOrgBAdminAndOrgBUser_ButNotReachOrgAUsers()
+    {
+        var orgBUser = new TestUser
+        {
+            Identifier = Guid.NewGuid(),
+            Name = "Musikant Org B",
+            Email = $"musikant-orgb-{Guid.NewGuid():N}@user.com",
+            Password = "IntgTest123!"
+        };
+        using (var setupScope = factory.Services.CreateScope())
+        {
+            var userManager = setupScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var setupDb = setupScope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            (await userManager.CreateAsync(orgBUser.AsApplicationUser(), orgBUser.Password)).Succeeded.Should().BeTrue();
+            setupDb.Memberships.Add(new Membership { Id = Guid.NewGuid(), UserId = orgBUser.Identifier, OrganizationId = orgB.OrganizationId, BandId = orgB.BandId, Role = Roles.Musikant });
+            await setupDb.SaveChangesAsync();
+        }
+        var client = factory.CreateClientWithTestToken(orgBAdmin);
+
+        (await client.PutAsJsonAsync($"users/{orgBUser.Identifier}/parts?api-version=2.0", new { PartIds = new[] { orgB.PartId } }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.PutAsJsonAsync($"users/{TestUser.Musikant.Identifier}/parts?api-version=2.0", new { PartIds = new[] { orgB.PartId } }))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound, "an org A user is outside the org B admin's organizations");
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var musician = await db.Musicians.IgnoreQueryFilters().SingleAsync(m => m.ApplicationUserId == orgBUser.Identifier);
+        musician.BandId.Should().Be(orgB.BandId);
+        (await db.Set<MusicianMusicPart>().IgnoreQueryFilters().AnyAsync(mp => mp.MusicianId == musician.Id && mp.MusicPartId == orgB.PartId))
+            .Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task CreateProject_ShouldUseHeaderBand_ForUserInSeveralOrganizations()
+    {
+        var client = factory.CreateClientWithTestToken(await CreateAdminInBothOrganizationsAsync());
+
+        var request = new HttpRequestMessage(HttpMethod.Post, "projects")
+        {
+            Content = JsonContent.Create(new { Name = $"Org B project {Guid.NewGuid():N}", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) })
+        };
+        request.Headers.Add(ActiveBandScope.HeaderName, orgB.BandId.ToString());
+        var response = await client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var created = await response.Content.ReadFromJsonAsync<SheetMusic.Api.Projects.ViewModels.ApiProject>();
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await db.Projects.IgnoreQueryFilters().SingleAsync(p => p.Id == created!.Id)).BandId.Should().Be(orgB.BandId);
+
+        (await client.PostAsJsonAsync("projects", new { Name = $"No header {Guid.NewGuid():N}", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) }))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "the user reaches bands in several organizations");
+    }
+
+    [Fact]
+    public async Task BuildPartIndex_ShouldBeAllowed_ForAdminOfAnotherOrganization()
+    {
+        var response = await factory.CreateClientWithTestToken(orgBAdmin).PostAsync("parts/index", null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
     }
 
     /// <summary>An organization admin in both org A and org B, so only the commands' own checks keep them apart.</summary>

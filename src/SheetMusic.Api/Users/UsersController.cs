@@ -33,7 +33,7 @@ namespace SheetMusic.Api.Users;
 [Authorize]
 [ApiController]
 [Produces("application/json")]
-public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db, IAuthorizationService authorizationService, UserAdministrationAccess access) : ControllerBase
+public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db, IAuthorizationService authorizationService, UserAdministrationAccess access, ActiveBandScope bandScope) : ControllerBase
 {
     /// <summary>
     /// Authenticate using Identity and receive a JWT access token and refresh token. Supports two
@@ -286,7 +286,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <param name="id">The guid of the user to assign parts to</param>
     /// <param name="request">The identifiers of the parts to assign</param>
     /// <response code="200">Parts were assigned successfully</response>
-    /// <response code="400">The supplied part identifiers are invalid</response>
+    /// <response code="400">The supplied part identifiers are invalid, or X-Band-Id is required to pick the band</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">User or one or more parts were not found</response>
@@ -294,10 +294,15 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [HttpPut("users/{id}/parts")]
     public async Task<IActionResult> AssignPartsAsync(Guid id, [FromBody] AssignPartsToUserRequest request)
     {
-        if (await AuthorizeUserAdministrationAsync() is { } denied)
+        // The musician lives in the active band (X-Band-Id, or the caller's only band): the caller must be Admin in that
+        // band's organization and the user must be administrable by the caller.
+        var band = await bandScope.GetWriteBandAsync(HttpContext.RequestAborted);
+        if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(band.OrganizationId!.Value), TenantRoleRequirement.Admin, $"bands/{band.BandId}") is { } denied)
             return denied;
+        if (await AuthorizeTargetUserAsync(id, UserAccessLevel.Administer) is { } targetDenied)
+            return targetDenied;
 
-        await mediator.Send(new AssignPartsToUser(id, request.PartIds));
+        await mediator.Send(new AssignPartsToUser(id, band.BandId!.Value, request.PartIds));
         return Ok();
     }
 
@@ -452,15 +457,6 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
             UserAccessResult.Forbidden => Forbid(),
             _ => null
         };
-
-    // Role and part endpoints are not tenant-scoped yet (#507, #509), so user administration is authorized as Admin in Stavanger Brass Band, the
-    // organization every user currently belongs to.
-    private async Task<ActionResult?> AuthorizeUserAdministrationAsync()
-    {
-        var result = await authorizationService.AuthorizeAsync(User, OrganizationResource.StavangerBrassBand, TenantRoleRequirement.Admin);
-
-        return result.Succeeded ? null : Forbid();
-    }
 
     /// <summary>
     /// Resolves the organization a role scope targets (the band's organization, or the organization itself) and checks

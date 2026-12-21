@@ -12,9 +12,10 @@ using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Users.Commands;
 
-public class AssignPartsToUser(Guid userId, IReadOnlyList<Guid> partIds) : IRequest
+public class AssignPartsToUser(Guid userId, Guid bandId, IReadOnlyList<Guid> partIds) : IRequest
 {
     public Guid UserId { get; } = userId;
+    public Guid BandId { get; } = bandId;
     public IReadOnlyList<Guid> PartIds { get; } = partIds;
 
     public class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager) : IRequestHandler<AssignPartsToUser>
@@ -24,8 +25,7 @@ public class AssignPartsToUser(Guid userId, IReadOnlyList<Guid> partIds) : IRequ
             var user = await userManager.FindByIdAsync(request.UserId.ToString())
                 ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
 
-            // No request-scoped band context exists yet; like AddProject, writes target SBB until one does.
-            var bandId = TenantSeed.SbbBandId;
+            var bandId = request.BandId;
 
             var musician = await db.Musicians
                 .SingleOrDefaultAsync(m => m.BandId == bandId && m.ApplicationUserId == request.UserId, cancellationToken);
