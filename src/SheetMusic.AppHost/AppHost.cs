@@ -7,6 +7,7 @@ using Azure.Provisioning.CognitiveServices;
 using Azure.Provisioning.OperationalInsights;
 using Azure.Provisioning.Search;
 using Azure.Provisioning.Sql;
+using System.Globalization;
 
 var builder = DistributedApplication.CreateBuilder(args);
 
@@ -252,22 +253,19 @@ IResourceBuilder<DotnetProjectResource> AddApi(
     return project;
 }
 
-// Builds one migration ACA Job (issue #246): built from the same image as its matching API and invoked
-// with `--migrate` (see Program.cs and MigrationRunner) instead of running migrations on every
-// application start. Needs the same environment as the API because Program.cs wires up blob storage,
-// Search and the JWT secret unconditionally before checking for `--migrate`, so a missing value would
-// crash the job before it ever reached the migration itself.
+// Builds one ACA Job resource from the same image as its matching API, invoked with a command-line switch
+// (see Program.cs). Needs the same environment as the API because Program.cs wires up blob storage, Search
+// and the JWT secret unconditionally before checking for the switch, so a missing value would crash the job
+// before it ever reached its work.
 // - WithEndpointsInEnvironment(_ => false): jobs have no ingress, so the project's default http/https
 //   endpoints have nowhere to resolve to at publish time - without this, Bicep synthesis crashes with a
 //   "key 'http' was not present" error (found while testing this AppHost for #246).
 // - WithExplicitStart keeps this from launching automatically under `aspire run`; it only runs when
-//   triggered manually (dashboard, `aspire resource start`, or - once published - the deploy workflow's
-//   `az containerapp job start`).
-// - PublishAsAzureContainerAppJob turns it into a manually-triggered Azure Container App Job on publish,
-//   instead of a second long-running service.
-void AddMigrationJob(string name, IResourceBuilder<IResourceWithConnectionString> database, string blobContainerName, string dataProtectionContainerName)
+//   triggered manually (dashboard, `aspire resource start`, or - once published - `az containerapp job
+//   start` or the job's own schedule).
+IResourceBuilder<DotnetProjectResource> AddApiJob(string name, IResourceBuilder<IResourceWithConnectionString> database, string blobContainerName, string dataProtectionContainerName, string commandLineSwitch)
 {
-    builder.AddDotnetProject(name, "../SheetMusic.Api/SheetMusic.Api.csproj")
+    return builder.AddDotnetProject(name, "../SheetMusic.Api/SheetMusic.Api.csproj")
         // Same fixed connectionName override as AddApi above, for the same reason.
         .WithReference(database, connectionName: "SheetMusicContext")
         .WaitFor(database)
@@ -282,9 +280,25 @@ void AddMigrationJob(string name, IResourceBuilder<IResourceWithConnectionString
         .WithEnvironment("BlobStorage__DataProtectionContainerName", dataProtectionContainerName)
         .WithComputeEnvironment(computeEnvironment)
         .WithEndpointsInEnvironment(_ => false)
-        .WithArgs("--migrate")
-        .WithExplicitStart()
+        .WithArgs(commandLineSwitch)
+        .WithExplicitStart();
+}
+
+// Migrations run in a manually triggered job (issue #246, see MigrationRunner) instead of on every
+// application start; the deploy workflow starts it.
+void AddMigrationJob(string name, IResourceBuilder<IResourceWithConnectionString> database, string blobContainerName, string dataProtectionContainerName)
+{
+    AddApiJob(name, database, blobContainerName, dataProtectionContainerName, "--migrate")
         .PublishAsAzureContainerAppJob();
+}
+
+// Scheduled audit log retention (#687, see docs/audit-log.md): removes events older than `retentionMonths`
+// from this environment's database. `schedule` is a cron expression in UTC.
+void AddAuditPurgeJob(string name, IResourceBuilder<IResourceWithConnectionString> database, string blobContainerName, string dataProtectionContainerName, string schedule, int retentionMonths)
+{
+    AddApiJob(name, database, blobContainerName, dataProtectionContainerName, "--purge-audit-events")
+        .WithEnvironment("AuditLog__RetentionMonths", retentionMonths.ToString(CultureInfo.InvariantCulture))
+        .PublishAsScheduledAzureContainerAppJob(schedule);
 }
 
 // Production API is only built when publishing. Local development only needs the test stack,
@@ -295,9 +309,12 @@ if (builder.ExecutionContext.IsPublishMode)
     // allocated size even when idle, and observed peaks (~0.18 vCPU, ~415 MB working set) fit this tier.
     var api = AddApi("sheetmusic-api", db, searchIndexPrefix: "", minReplicas: 1, maxReplicas: 3, frontendBaseUrl: emailFrontendBaseUrl, ocrEndpoint: documentIntelligenceEndpoint, chatDeployment: chat, blobContainerName: "sheet-music", dataProtectionContainerName: "data-protection-keys", containerResources: (0.25, "0.5Gi"));
     AddMigrationJob("sheetmusic-api-migrate", db, blobContainerName: "sheet-music", dataProtectionContainerName: "data-protection-keys");
+    AddAuditPurgeJob("sheetmusic-api-audit-purge", db, blobContainerName: "sheet-music", dataProtectionContainerName: "data-protection-keys", schedule: "0 3 * * *", retentionMonths: 12);
 }
 
 var apiTest = AddApi("sheetmusic-api-test", testDb, searchIndexPrefix: "test", minReplicas: 0, maxReplicas: 3, frontendBaseUrl: testEmailFrontendBaseUrl, ocrEndpoint: documentIntelligenceEndpoint, chatDeployment: chatTest, blobContainerName: "sheet-music-test", dataProtectionContainerName: "data-protection-keys-test");
 AddMigrationJob("sheetmusic-api-test-migrate", testDb, blobContainerName: "sheet-music-test", dataProtectionContainerName: "data-protection-keys-test");
+// Weekly, not daily: each run wakes the auto-pausing test database and uses up its free monthly vCore seconds.
+AddAuditPurgeJob("sheetmusic-api-test-audit-purge", testDb, blobContainerName: "sheet-music-test", dataProtectionContainerName: "data-protection-keys-test", schedule: "0 3 * * 0", retentionMonths: 12);
 
 builder.Build().Run();

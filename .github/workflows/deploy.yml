@@ -149,6 +149,21 @@ jobs:
           Parameters__document_intelligence_endpoint: ${{ vars.DOCUMENT_INTELLIGENCE_ENDPOINT }}
           SixLaborsLicenseKey: ${{ secrets.SIXLABORS_LICENSE_KEY }}
 
+      # The scheduled audit log retention job (#687, see docs/audit-log.md). Deployed after the app so that a
+      # failure here never blocks the API; it runs on its own schedule, so there is nothing to start.
+      - name: Deploy test audit purge job infrastructure and new image
+        run: aspire do provision-sheetmusic-api-test-audit-purge-containerapp --non-interactive
+        env:
+          Azure__SubscriptionId: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          Azure__Location: ${{ vars.AZURE_LOCATION }}
+          Azure__ResourceGroup: ${{ vars.AZURE_RESOURCE_GROUP }}
+          Parameters__resend_api_key: ${{ secrets.RESEND_API_KEY }}
+          Parameters__email_from_address: ${{ vars.EMAIL_FROM_ADDRESS }}
+          Parameters__test_email_frontend_base_url: ${{ vars.EMAIL_FRONTEND_BASE_URL }}
+          Parameters__jwt_signing_key: ${{ secrets.JWT_SIGNING_KEY }}
+          Parameters__document_intelligence_endpoint: ${{ vars.DOCUMENT_INTELLIGENCE_ENDPOINT }}
+          SixLaborsLicenseKey: ${{ secrets.SIXLABORS_LICENSE_KEY }}
+
   deploy-prod:
     name: Deploy to production
     needs: deploy-test
@@ -242,6 +257,19 @@ jobs:
       # deactivate/reactivate step and no downtime window.
       - name: Deploy production infrastructure and new image
         run: aspire do provision-sheetmusic-api-containerapp --non-interactive
+        env:
+          Azure__SubscriptionId: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          Azure__Location: ${{ vars.AZURE_LOCATION }}
+          Azure__ResourceGroup: ${{ vars.AZURE_RESOURCE_GROUP }}
+          Parameters__resend_api_key: ${{ secrets.RESEND_API_KEY }}
+          Parameters__email_from_address: ${{ vars.EMAIL_FROM_ADDRESS }}
+          Parameters__email_frontend_base_url: ${{ vars.EMAIL_FRONTEND_BASE_URL }}
+          Parameters__jwt_signing_key: ${{ secrets.JWT_SIGNING_KEY }}
+          Parameters__document_intelligence_endpoint: ${{ vars.DOCUMENT_INTELLIGENCE_ENDPOINT }}
+          SixLaborsLicenseKey: ${{ secrets.SIXLABORS_LICENSE_KEY }}
+
+      - name: Deploy production audit purge job infrastructure and new image
+        run: aspire do provision-sheetmusic-api-audit-purge-containerapp --non-interactive
         env:
           Azure__SubscriptionId: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           Azure__Location: ${{ vars.AZURE_LOCATION }}

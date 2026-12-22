@@ -140,4 +140,78 @@ rolled back. `AuditEventTransactionTests` shows this against SQL Server, includi
 
 `SheetMusicContext` refuses to save a changed or removed event. A guard test
 (`AuditEventAppendOnlyGuardTests`) stops bulk and raw SQL statements in files that use `AuditEvents`. Only the
-retention purge (12 months) is to be added to its allowlist.
+retention purge is on its allowlist.
+
+## Retention and access
+
+Events are kept for 12 months and then purged (#601, decision 2). Who is data controller is still open (#516, Q4).
+
+### Who can read the log
+
+| Reader | May read |
+| --- | --- |
+| Organization Admins | Their own organization's events |
+| Platform admins | Platform-level events and platform-admin actions, not other organization activity |
+| Operators with direct access to the database or its backups | Everything; this bypasses the API and is not audited |
+
+This is the accepted rule (#601, decision 1). The API's read endpoints are #691.
+
+### Backups keep events longer
+
+A purged event is still in the Azure SQL backups until they expire. The AppHost configures neither
+long-term retention nor a short-term period, so the Azure default for point-in-time restore applies (7 days,
+which is also the maximum on the Basic tier). Check the live setting with `az sql db str-policy show` and
+`az sql db ltr-policy show`, and update this section if long-term retention is ever turned on. A database
+restored from a backup gets the expired events back; the next purge removes them again.
+
+### The purge job
+
+`dotnet SheetMusic.Api.dll --purge-audit-events` deletes, in batches of 1000, every event with an `OccurredAt`
+older than `AuditLog:RetentionMonths` calendar months, in all organizations and at platform level.
+It runs as an Azure Container Apps Job per environment, each against its own database (`AppHost.cs`):
+
+| Job | Database | Schedule (UTC) |
+| --- | --- | --- |
+| `sheetmusic-api-audit-purge` | Production | Daily 03:00 |
+| `sheetmusic-api-test-audit-purge` | Test | Sundays 03:00, so the auto-pausing database isn't woken every day |
+
+- The AppHost sets `AuditLog__RetentionMonths=12` on both jobs. There is no default elsewhere: if the value is
+  missing or isn't a whole number from 1 to 1200, nothing is deleted and the run fails.
+- Each run prints one line, `Audit retention purge: …`, with the number of events removed. A failed run prints
+  the number removed before the failure and exits with code 1, so the job execution is marked `Failed`. No
+  alert is configured.
+- Re-running is safe: it only ever deletes expired events.
+
+```powershell
+# Recent runs and whether they succeeded
+az containerapp job execution list --name sheetmusic-api-audit-purge --resource-group <rg> -o table
+# Run now
+az containerapp job start --name sheetmusic-api-audit-purge --resource-group <rg>
+# Stop purging until the next deploy (runs then delete nothing and are marked failed)
+az containerapp job update --name sheetmusic-api-audit-purge --resource-group <rg> --set-env-vars AuditLog__RetentionMonths=0
+```
+
+The removed counts are in Log Analytics (kept much shorter than the events themselves):
+`ContainerAppConsoleLogs_CL | where Log_s startswith "Audit retention purge"`.
+
+Deleted events can only be recovered by a point-in-time restore to a new database, within the backup period.
+
+Locally the test job doesn't start by itself; start `sheetmusic-api-test-audit-purge` from the Aspire dashboard.
+
+### Database size
+
+Measured on SQL Server 2022 with 200,000 synthetic events: about **0.45 KB per event** including indexes.
+Allow 0.6 KB for page fragmentation from single-row inserts. Kept for 12 months:
+
+| Events per day | Size |
+| --- | --- |
+| 100 | 22 MB |
+| 1,000 | 220 MB |
+| 5,000 | 1.1 GB |
+
+Production is on the Basic tier, which holds at most **2 GB** for the whole database. Expected use by one
+organization is well below 1,000 events a day, so the log fits, but the live database size and event rate have
+not been measured; do that with the capacity review in #516 (Q8).
+
+Retention does not bound a flood: anonymous requests are rate limited per client IP, but each request still
+writes an event, so one address can add tens of thousands of events a day.

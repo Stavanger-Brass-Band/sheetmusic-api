@@ -20,6 +20,8 @@ public partial class IgnoreQueryFiltersGuardTests
         @"Database\DatabaseSeeder.cs",
         // Background job without an HTTP user (#510).
         @"BlobStorage\NoteBlobCopyJob.cs",
+        // Background job: deletes expired audit events in every organization (#687).
+        @"Audit\AuditRetentionPurge.cs",
         // Platform admin, who is not a member: emptiness check before deleting an organization (#589).
         @"Organizations\Commands\DeleteOrganization.cs",
         // Last-Admin guard: emptiness check that only decides a generic 409 (#602).
