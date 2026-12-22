@@ -79,10 +79,9 @@ organization only, so it will not find the wrong link.
 
 First ask the set's librarian whether the PDF really is that part.
 
-Don't delete the wrong part (`DELETE parts/{id}`) before its link is repaired:
-the database cascades to `SheetMusicParts`, and someone who can't see the other
-organization's set is not stopped by the "part in use" check. The row would go
-and the PDF would be left behind.
+Repair the link before deleting the wrong part: `DELETE parts/{id}` returns 409
+"part in use" while any set links to it, even a set you can't see (#679). API
+versions without that fix delete the link and leave the PDF behind.
 
 1. **No same-named part** (`same_named_part_id` is NULL): create it in the set's
    organization (`POST parts`), or pick another of its parts. If your account is
