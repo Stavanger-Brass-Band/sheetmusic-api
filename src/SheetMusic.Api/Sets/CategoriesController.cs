@@ -89,7 +89,7 @@ public class CategoriesController(IMediator mediator, IAuthorizationService auth
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ApiCategory>> AddNewCategory(CategoryRequest request)
     {
-        // Categories are created in Stavanger Brass Band (see AddCategory).
+        // Authorize against the organization AddCategory will create the category in.
         if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(bandScope.GetWriteOrganizationId()), TenantRoleRequirement.ManageMusic, "categories") is { } denied)
             return denied;
 
