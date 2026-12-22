@@ -7,6 +7,7 @@ using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Organizations.Errors;
 using SheetMusic.Api.Users.Authorization;
+using SheetMusic.Api.Users.Commands;
 using SheetMusic.Api.Users.Errors;
 using System;
 using System.Linq;
@@ -55,6 +56,9 @@ public sealed class ActivateOrganizationAdmin(Guid organizationId, Guid userId) 
             var result = await userManager.UpdateAsync(user);
             if (!result.Succeeded)
                 throw new IdentityOperationError(result.Errors.Select(e => e.Description));
+
+            // The Admin was inactive (none are active here) and may hold tokens from before #672.
+            await db.RevokeRefreshTokensAsync(user.Id, cancellationToken);
         }
     }
 }

@@ -28,12 +28,17 @@ public class ActivateUser(Guid userId, ClaimsPrincipal authenticatedUser) : IReq
                 var user = await userManager.FindByIdAsync(request.UserId.ToString())
                     ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
 
+                var reactivating = user.Inactive;
                 user.Inactive = false;
 
                 var result = await userManager.UpdateAsync(user);
 
                 if (!result.Succeeded)
                     throw new IdentityOperationError(result.Errors.Select(e => e.Description));
+
+                // Accounts deactivated before #672 can still hold unrevoked tokens.
+                if (reactivating)
+                    await db.RevokeRefreshTokensAsync(user.Id, cancellationToken);
             }, cancellationToken);
     }
 }

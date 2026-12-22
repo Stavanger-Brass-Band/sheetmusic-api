@@ -10,7 +10,7 @@ namespace SheetMusic.Api.Users.Commands;
 public static class RefreshTokenRevocation
 {
     /// <summary>
-    /// Signs the user out everywhere. Call it after a password write, in the same
+    /// Signs the user out everywhere. Call it after a password or active-state write, in the same
     /// <see cref="SerializableTransactionExtensions.ExecuteSerializableAsync"/> operation, so both commit or neither does,
     /// and no login or rotation can add a token between this read and the commit.
     /// </summary>

@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Database;
@@ -29,7 +30,8 @@ using Xunit;
 namespace SheetMusic.Api.Test.Database;
 
 /// <summary>
-/// Password changes revoke refresh tokens (#668), on SQL Server: rollback and races with login and rotation.
+/// Password changes (#668) and deactivation (#672) revoke refresh tokens, on SQL Server: rollback and races with login
+/// and rotation.
 /// </summary>
 [Collection(Collections.SqlServer)]
 public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncLifetime
@@ -143,7 +145,77 @@ public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncL
         (await ActiveTokensAsync()).Should().Be(0);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Deactivation_ShouldChangeNothing_WhenItRollsBack(bool softDelete)
+    {
+        await LoginAsync(OriginalPassword);
+
+        var deactivate = () => DeactivateAsync(softDelete, new FailRevocation());
+
+        await deactivate.Should().ThrowAsync<Exception>();
+        (await ActiveTokensAsync()).Should().Be(1);
+        await LoginAsync(OriginalPassword);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RotationDuringDeactivation_ShouldNotLeaveAnActiveToken(bool softDelete)
+    {
+        var session = await LoginAsync(OriginalPassword);
+        var pause = new PauseBeforeCommit();
+        var deactivate = Task.Run(() => DeactivateAsync(softDelete, pause));
+        await pause.WaitUntilReachedAsync(deactivate);
+
+        var refresh = Task.Run(() => RefreshAsync(session));
+        await Task.WhenAny(refresh, Task.Delay(TimeSpan.FromSeconds(3)));
+        pause.Release();
+        await deactivate;
+
+        await FluentActions.Awaiting(() => refresh).Should().ThrowAsync<InvalidRefreshTokenError>();
+        (await ActiveTokensAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task LoginInFlight_ShouldBeRejected_WhenTheUserIsDeactivatedFirst()
+    {
+        var pause = new PauseBeforeSave();
+        var login = Task.Run(() => LoginAsync(OriginalPassword, pause));
+        await pause.WaitUntilReachedAsync(login);
+
+        await DeactivateAsync(softDelete: false);
+        pause.Release();
+
+        await FluentActions.Awaiting(() => login).Should().ThrowAsync<InvalidCredentialsError>();
+        (await ActiveTokensAsync()).Should().Be(0);
+    }
+
     private Task<int> ActiveTokensAsync() => db.RefreshTokens.CountAsync(t => t.UserId == user.Id && t.RevokedAt == null);
+
+    /// <summary>Deactivates or soft-deletes the user as a platform admin, who may manage users without memberships.</summary>
+    private Task DeactivateAsync(bool softDelete, IInterceptor? interceptor = null) => InScopeAsync(interceptor, async services =>
+    {
+        var userManager = services.GetRequiredService<UserManager<ApplicationUser>>();
+        var context = services.GetRequiredService<SheetMusicContext>();
+        var access = new UserAdministrationAccess(context, TestTenant.For(), services.GetRequiredService<IAuthorizationService>());
+        var caller = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, Roles.PlatformAdmin)], "Test"));
+
+        if (softDelete)
+        {
+            IRequestHandler<DeleteUser> delete = new DeleteUser.Handler(userManager, context, access, null!,
+                NullLogger<DeleteUser.Handler>.Instance);
+            await delete.Handle(new DeleteUser(user.Id, caller), CancellationToken.None);
+        }
+        else
+        {
+            IRequestHandler<DeactivateUser> deactivate = new DeactivateUser.Handler(userManager, context, access);
+            await deactivate.Handle(new DeactivateUser(user.Id, caller), CancellationToken.None);
+        }
+
+        return true;
+    });
 
     /// <summary>Changes the password as the user, or through the forgot-password flow.</summary>
     private Task ChangePasswordAsync(bool forgotPasswordFlow, IInterceptor? interceptor = null) => InScopeAsync(interceptor, async services =>
@@ -262,7 +334,7 @@ public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncL
         public override async ValueTask<InterceptionResult> TransactionCommittingAsync(DbTransaction transaction,
             TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
         {
-            // The password write commits with the outer transaction only; a transaction of its own would end too early.
+            // The user write commits with the outer transaction only; a transaction of its own would end too early.
             if (transaction.IsolationLevel == System.Data.IsolationLevel.Serializable)
                 await pause.WaitHereAsync();
             return result;
