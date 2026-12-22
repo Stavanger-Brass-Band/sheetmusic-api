@@ -419,7 +419,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Admin in the target organization</response>
     /// <response code="404">The band, organization or user is not in the caller's organizations</response>
+    /// <response code="409">The user is the only Admin of an organization that still has bands, sets, parts,
+    /// categories or other members</response>
     [Authorize(AuthPolicy.Admin)]
+    [ProducesResponseType((int)HttpStatusCode.NoContent)]
+    [ProducesResponseType((int)HttpStatusCode.Conflict)]
     [HttpDelete("users/{id}/roles/{roleName}")]
     public async Task<IActionResult> RemoveRoleAsync(Guid id, string roleName, [FromQuery] Guid? bandId, [FromQuery] Guid? organizationId)
     {
@@ -470,7 +474,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">User not found</response>
+    /// <response code="409">Hard delete only: the user is the only Admin of an organization that still has bands,
+    /// sets, parts, categories or other members. Nothing is changed</response>
     [Authorize(AuthPolicy.ManageUserAccounts)]
+    [ProducesResponseType((int)HttpStatusCode.NoContent)]
+    [ProducesResponseType((int)HttpStatusCode.Conflict)]
     [HttpDelete("users/{id}")]
     public async Task<IActionResult> DeleteUserAsync(Guid id, [FromQuery] bool hardDelete = false)
     {

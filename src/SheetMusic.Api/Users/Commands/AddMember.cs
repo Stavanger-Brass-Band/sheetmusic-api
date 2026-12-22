@@ -41,7 +41,15 @@ public class AddMember(string? email, Guid? userId, Guid organizationId, Guid ba
                     ?? throw new NotFoundError("users", "User not found");
             }
 
-            var exists = await db.Memberships.AnyAsync(m => m.UserId == user.Id
+            // Serializable so a concurrent RemoveRole cannot revoke a legacy role between materializing and saving it.
+            await db.ExecuteSerializableAsync(() => AddAsync(request, user.Id, cancellationToken), cancellationToken);
+        }
+
+        private async Task AddAsync(AddMember request, Guid memberId, CancellationToken cancellationToken)
+        {
+            await db.MaterializeLegacyMembershipsAsync(memberId, cancellationToken);
+
+            var exists = await db.Memberships.AnyAsync(m => m.UserId == memberId
                 && m.OrganizationId == request.OrganizationId
                 && m.BandId == request.BandId
                 && m.Role == Roles.Musikant, cancellationToken);
@@ -52,7 +60,7 @@ public class AddMember(string? email, Guid? userId, Guid organizationId, Guid ba
             db.Memberships.Add(new()
             {
                 Id = Guid.NewGuid(),
-                UserId = user.Id,
+                UserId = memberId,
                 OrganizationId = request.OrganizationId,
                 BandId = request.BandId,
                 Role = Roles.Musikant

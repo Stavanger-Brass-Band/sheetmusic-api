@@ -69,6 +69,31 @@ public static class RoleMembershipMapping
             && m.Role == scope.Role);
 
     /// <summary>
+    /// Call before writing a membership to an existing account. A user without any membership gets its roles from
+    /// <c>AspNetUserRoles</c> (read fallback until #515), which the first row would silently revoke, including a
+    /// last Admin (#602). Saves the derived memberships so the user keeps them. Call inside the serializable
+    /// transaction that writes the new membership, or a concurrent role removal can be undone.
+    /// </summary>
+    public static async Task MaterializeLegacyMembershipsAsync(this SheetMusicContext db, Guid userId, CancellationToken cancellationToken = default)
+    {
+        if (await db.Memberships.AnyAsync(m => m.UserId == userId, cancellationToken))
+            return;
+
+        var roleNames = await db.Roles
+            .Where(role => db.UserRoles.Any(userRole => userRole.UserId == userId && userRole.RoleId == role.Id))
+            .Select(role => role.Name!)
+            .ToListAsync(cancellationToken);
+
+        foreach (var roleName in roleNames)
+        {
+            if (TryGetScope(roleName, out var scope))
+                db.Memberships.Add(CreateMembership(userId, scope));
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    /// <summary>
     /// Whether <paramref name="userId"/> (active or not) belongs to <paramref name="organizationId"/>: holds a
     /// membership there, or - read fallback until #515 - has no memberships at all but legacy <c>AspNetUserRoles</c>
     /// rows, which map to the organizations in <see cref="OrganizationIds"/>.

@@ -24,6 +24,8 @@ public partial class IgnoreQueryFiltersGuardTests
         @"Parts\Commands\BuildPartIndex.cs",
         // Platform admin, who is not a member: emptiness check before deleting an organization (#589).
         @"Organizations\Commands\DeleteOrganization.cs",
+        // Last-Admin guard: emptiness check that only decides a generic 409 (#602).
+        @"Users\Authorization\OrganizationAdmins.cs",
     ];
 
     [GeneratedRegex(@"\.\s*IgnoreQueryFilters\s*\(")]

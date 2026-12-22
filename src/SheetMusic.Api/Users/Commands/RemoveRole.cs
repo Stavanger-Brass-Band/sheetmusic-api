@@ -13,7 +13,8 @@ namespace SheetMusic.Api.Users.Commands;
 /// <summary>
 /// Revokes <see cref="RoleName"/> from a user at band level (<see cref="BandId"/> set) or organization level
 /// (<see cref="BandId"/> null) in <see cref="OrganizationId"/>. The caller must already be authorized as Admin in
-/// that organization. Removing a role the user doesn't hold is a no-op.
+/// that organization. Removing a role the user doesn't hold is a no-op. Removing the last Admin of an organization
+/// that still has content or members is refused (#602).
 /// </summary>
 public class RemoveRole(Guid userId, string roleName, Guid organizationId, Guid? bandId) : IRequest
 {
@@ -29,12 +30,19 @@ public class RemoveRole(Guid userId, string roleName, Guid organizationId, Guid?
     /// </remarks>
     public class Handler(SheetMusicContext db) : IRequestHandler<RemoveRole>
     {
-        public async Task Handle(RemoveRole request, CancellationToken cancellationToken)
+        // Serializable so concurrent removals cannot both see another Admin.
+        public Task Handle(RemoveRole request, CancellationToken cancellationToken) =>
+            db.ExecuteSerializableAsync(() => RemoveAsync(request, cancellationToken), cancellationToken);
+
+        private async Task RemoveAsync(RemoveRole request, CancellationToken cancellationToken)
         {
             if (!await db.IsMemberOfOrganizationAsync(request.UserId, request.OrganizationId, cancellationToken))
                 throw new NotFoundError($"users/{request.UserId}", "User not found");
 
             var role = RoleScope.Canonical(request.RoleName);
+            if (role == Roles.Admin && request.BandId is null)
+                await db.EnsureNotLastAdminAsync(request.UserId, request.OrganizationId, cancellationToken);
+
             var memberships = await db.Memberships
                 .Where(m => m.UserId == request.UserId
                     && m.OrganizationId == request.OrganizationId

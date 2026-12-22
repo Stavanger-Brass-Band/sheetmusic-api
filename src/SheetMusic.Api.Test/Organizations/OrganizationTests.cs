@@ -339,6 +339,60 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
         AdminIds(organization.Id).Should().BeEmpty();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LastAdmin_ShouldNotBeRemovedOrHardDeleted_ButMayBeDeactivated(bool softDelete)
+    {
+        var admin = await CreateUserAsync(organization, Roles.Admin);
+        var client = OrganizationsClient(admin);
+        var user = $"users/{admin.Identifier}";
+
+        (await client.DeleteAsync($"{user}/roles/{Roles.Admin}?organizationId={organization.Id}")).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await client.DeleteAsync($"{user}?hardDelete=true")).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var deactivation = softDelete ? await client.DeleteAsync(user) : await client.PutAsJsonAsync($"{user}/deactivate", new { });
+
+        deactivation.IsSuccessStatusCode.Should().BeTrue();
+        AdminIds(organization.Id).Should().Equal(admin.Identifier);
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var newAdmin = await CreateUserAsync(null, null);
+        (await platformAdmin.PostAsJsonAsync($"organizations/{organization.Id}/admins", new { newAdmin.Email }))
+            .StatusCode.Should().Be(HttpStatusCode.Conflict, "the inactive Admin's membership still counts");
+    }
+
+    [Theory]
+    [InlineData("/roles/Admin?organizationId=")]
+    [InlineData("?hardDelete=true&ignored=")]
+    public async Task LastAdmin_ShouldBeRemovable_WhenTheOrganizationHoldsNothing(string removal)
+    {
+        var empty = NewOrganization();
+        empty.Bands.Clear();
+        Query(db =>
+        {
+            db.Organizations.Add(empty);
+            return db.SaveChanges();
+        });
+        var admin = await CreateUserAsync(empty, Roles.Admin);
+
+        var response = await OrganizationsClient(admin).DeleteAsync($"users/{admin.Identifier}{removal}{empty.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task LegacyAdmin_ShouldStayAdmin_WhenGivenTheirFirstMembership()
+    {
+        // Only an AspNetUserRoles row makes this user Admin of SBB; a first membership must not revoke that (#602).
+        var legacyAdmin = await CreateUserAsync(null, Roles.Admin);
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+
+        var response = await platformAdmin.PostAsJsonAsync($"organizations/{organization.Id}/admins", new { legacyAdmin.Email });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        AdminIds(TenantSeed.StavangerBrassBandOrganizationId).Should().Contain(legacyAdmin.Identifier);
+        AdminIds(organization.Id).Should().Equal(legacyAdmin.Identifier);
+    }
+
     private Guid[] AdminIds(Guid organizationId) => Query(db => db.Memberships
         .Where(m => m.OrganizationId == organizationId && m.Role == Roles.Admin)
         .Select(m => m.UserId)

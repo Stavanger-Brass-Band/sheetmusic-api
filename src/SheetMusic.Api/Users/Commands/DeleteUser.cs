@@ -5,6 +5,7 @@ using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.Users.Authorization;
 using SheetMusic.Api.Users.Errors;
 using System;
 using System.Linq;
@@ -22,20 +23,25 @@ public class DeleteUser(Guid userId, bool hardDelete = false) : IRequest
     {
         public async Task Handle(DeleteUser request, CancellationToken cancellationToken)
         {
-            var user = await userManager.FindByIdAsync(request.UserId.ToString())
-                ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
+            // A soft delete keeps the memberships, so it cannot leave an organization without an Admin.
+            if (!request.HardDelete)
+            {
+                var userToDeactivate = await FindUserAsync();
+                userToDeactivate.Inactive = true;
+                EnsureSucceeded(await userManager.UpdateAsync(userToDeactivate));
+                return;
+            }
 
-            if (request.HardDelete)
+            ApplicationUser user = null!;
+            await db.ExecuteSerializableAsync(async () =>
+            {
+                user = await FindUserAsync();
+                await EnsureNotLastAdminAnywhereAsync();
                 await DetachMusiciansAsync(request.UserId, cancellationToken);
+                EnsureSucceeded(await userManager.DeleteAsync(user));
+            }, cancellationToken);
 
-            var result = request.HardDelete
-                ? await userManager.DeleteAsync(user)
-                : await DeactivateAsync(user);
-
-            if (!result.Succeeded)
-                throw new IdentityOperationError(result.Errors.Select(e => e.Description));
-
-            if (request.HardDelete && user.ProfilePictureBlobName is not null)
+            if (user.ProfilePictureBlobName is not null)
             {
                 try
                 {
@@ -51,10 +57,26 @@ public class DeleteUser(Guid userId, bool hardDelete = false) : IRequest
                 }
             }
 
-            async Task<IdentityResult> DeactivateAsync(ApplicationUser userToDeactivate)
+            async Task<ApplicationUser> FindUserAsync() =>
+                await userManager.FindByIdAsync(request.UserId.ToString())
+                    ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
+
+            static void EnsureSucceeded(IdentityResult result)
             {
-                userToDeactivate.Inactive = true;
-                return await userManager.UpdateAsync(userToDeactivate);
+                if (!result.Succeeded)
+                    throw new IdentityOperationError(result.Errors.Select(e => e.Description));
+            }
+
+            async Task EnsureNotLastAdminAnywhereAsync()
+            {
+                var organizationIds = await db.Memberships
+                    .Where(m => m.UserId == request.UserId)
+                    .Select(m => m.OrganizationId)
+                    .ToListAsync(cancellationToken);
+
+                // A legacy Admin without memberships is Admin of a mapped organization.
+                foreach (var organizationId in organizationIds.Union(RoleMembershipMapping.OrganizationIds))
+                    await db.EnsureNotLastAdminAsync(request.UserId, organizationId, cancellationToken);
             }
 
             async Task DetachMusiciansAsync(Guid applicationUserId, CancellationToken ct)

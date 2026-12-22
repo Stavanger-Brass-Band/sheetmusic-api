@@ -34,7 +34,7 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
             if (!await db.Organizations.AnyAsync(o => o.Id == request.OrganizationId, cancellationToken))
                 throw new NotFoundError($"organizations/{request.OrganizationId}");
 
-            if (await HasAdminAsync(request.OrganizationId, cancellationToken))
+            if (await db.OrganizationAdminIds(request.OrganizationId).AnyAsync(cancellationToken))
                 throw new OrganizationAlreadyHasAdminError();
 
             var user = request.UserId is { } userId
@@ -47,6 +47,8 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
             if (user.Inactive)
                 throw new InactiveFirstAdminError();
 
+            await db.MaterializeLegacyMembershipsAsync(user.Id, cancellationToken);
+
             db.Memberships.Add(new()
             {
                 Id = Guid.NewGuid(),
@@ -56,19 +58,6 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
                 Role = Roles.Admin
             });
             await db.SaveChangesAsync(cancellationToken);
-        }
-
-        private async Task<bool> HasAdminAsync(Guid organizationId, CancellationToken cancellationToken)
-        {
-            if (await db.Memberships.AnyAsync(m => m.OrganizationId == organizationId
-                    && m.BandId == null
-                    && m.Role == Roles.Admin, cancellationToken))
-                return true;
-
-            // Until #515, an Identity Admin without any membership is Admin of the mapped organization (AuthResolver).
-            return RoleMembershipMapping.OrganizationIds.Contains(organizationId)
-                && await db.UserRoles.AnyAsync(userRole => db.Roles.Any(role => role.Id == userRole.RoleId && role.Name == Roles.Admin)
-                    && !db.Memberships.Any(m => m.UserId == userRole.UserId), cancellationToken);
         }
     }
 }
