@@ -139,6 +139,7 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
                                 Enabled = true,
                                 MusicPartId = part.Id,
                             });
+                            auditLog.Add(PartAudit.Entry(PartAudit.AliasAdded, part));
                             await db.SaveChangesAsync(cancellationToken);
                             aliasedPartIds.Add(part.Id);
                         }

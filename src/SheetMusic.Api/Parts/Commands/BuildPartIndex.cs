@@ -1,5 +1,6 @@
 ﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Search;
 using System;
@@ -16,9 +17,30 @@ namespace SheetMusic.Api.Parts.Commands;
 /// </summary>
 public record BuildPartIndex(Guid OrganizationId) : IRequest
 {
-    public class Handler(IIndexAdminService indexAdminService, SheetMusicContext db) : IRequestHandler<BuildPartIndex>
+    public class Handler(IIndexAdminService indexAdminService, SheetMusicContext db, AuditLog auditLog) : IRequestHandler<BuildPartIndex>
     {
         public async Task Handle(BuildPartIndex request, CancellationToken cancellationToken)
+        {
+            var entry = new AuditEntry(PartAudit.IndexRebuilt, PartAudit.OrganizationTarget)
+            {
+                TargetId = request.OrganizationId,
+                OrganizationId = request.OrganizationId
+            };
+
+            try
+            {
+                await RebuildAsync(request, cancellationToken);
+            }
+            catch
+            {
+                await auditLog.RecordFailedAsync(entry with { ReasonCode = PartAudit.IndexRebuildFailed });
+                throw;
+            }
+
+            await auditLog.RecordSucceededAsync(entry);
+        }
+
+        private async Task RebuildAsync(BuildPartIndex request, CancellationToken cancellationToken)
         {
             await indexAdminService.EnsureIndexAsync<PartIndex>();
 

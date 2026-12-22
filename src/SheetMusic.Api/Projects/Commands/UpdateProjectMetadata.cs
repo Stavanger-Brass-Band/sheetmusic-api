@@ -1,4 +1,5 @@
 using MediatR;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Projects.Queries;
@@ -13,7 +14,7 @@ public class UpdateProjectMetadata(string identifier, UpdateProjectRequest reque
     private readonly string identifier = identifier;
     private readonly UpdateProjectRequest request = request;
 
-    public class Handler(SheetMusicContext db, IMediator mediator) : IRequestHandler<UpdateProjectMetadata>
+    public class Handler(SheetMusicContext db, IMediator mediator, AuditLog auditLog) : IRequestHandler<UpdateProjectMetadata>
     {
         public async Task Handle(UpdateProjectMetadata command, CancellationToken cancellationToken)
         {
@@ -26,6 +27,9 @@ public class UpdateProjectMetadata(string identifier, UpdateProjectRequest reque
             project.Comments = command.request.Comments;
             project.StartDate = command.request.StartDate;
             project.EndDate = command.request.EndDate;
+
+            if (db.ChangeTracker.HasChanges())
+                auditLog.Add(await ProjectAudit.EntryAsync(db, ProjectAudit.Updated, project, cancellationToken));
 
             await db.SaveChangesAsync();
         }

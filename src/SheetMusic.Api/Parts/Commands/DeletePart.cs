@@ -1,5 +1,6 @@
 ﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
@@ -14,7 +15,7 @@ public class DeletePart(Guid partId) : IRequest
 {
     public Guid PartId { get; } = partId;
 
-    public class Handler(SheetMusicContext db, PartIndexUpdater indexUpdater) : IRequestHandler<DeletePart>
+    public class Handler(SheetMusicContext db, PartIndexUpdater indexUpdater, AuditLog auditLog) : IRequestHandler<DeletePart>
     {
         public async Task Handle(DeletePart request, CancellationToken cancellationToken)
         {
@@ -29,9 +30,13 @@ public class DeletePart(Guid partId) : IRequest
                 || await db.Set<MusicianMusicPart>().IgnoreQueryFilters().AnyAsync(l => l.MusicPartId == part.Id, cancellationToken);
 
             if (inUse)
+            {
+                await auditLog.RecordRefusedAsync(PartAudit.Entry(PartAudit.Deleted, part) with { ReasonCode = PartAudit.PartInUse });
                 throw new PartInUseError(part.Name);
+            }
 
             db.MusicParts.Remove(part);
+            auditLog.Add(PartAudit.Entry(PartAudit.Deleted, part));
             await db.SaveChangesAsync(cancellationToken);
             await indexUpdater.UpdateAsync([part.Id]);
         }

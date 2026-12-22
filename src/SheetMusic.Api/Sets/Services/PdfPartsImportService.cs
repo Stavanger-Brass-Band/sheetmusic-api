@@ -57,6 +57,7 @@ public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blob
             {
                 var alias = new MusicPartAlias { Id = Guid.NewGuid(), Alias = detectedName, Enabled = true, MusicPartId = part.Id };
                 db.MusicPartAliases.Add(alias);
+                auditLog.Add(PartAudit.Entry(PartAudit.AliasAdded, part));
                 part.Aliases.Add(alias);
                 aliasedPartIds.Add(part.Id);
             }

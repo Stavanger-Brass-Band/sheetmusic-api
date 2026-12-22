@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Sets.Queries;
@@ -13,7 +14,7 @@ public class RemoveCategoryFromSet(string setIdentifier, string categoryIdentifi
     public string SetIdentifier { get; } = setIdentifier;
     public string CategoryIdentifier { get; } = categoryIdentifier;
 
-    public class Handler(SheetMusicContext db, IMediator mediator) : IRequestHandler<RemoveCategoryFromSet>
+    public class Handler(SheetMusicContext db, IMediator mediator, AuditLog auditLog) : IRequestHandler<RemoveCategoryFromSet>
     {
         public async Task Handle(RemoveCategoryFromSet request, CancellationToken cancellationToken)
         {
@@ -30,6 +31,7 @@ public class RemoveCategoryFromSet(string setIdentifier, string categoryIdentifi
                 throw new NotFoundError($"{set.Title}/{category.Name}", "Category is not assigned to set");
 
             db.SheetMusicCategories.Remove(link);
+            auditLog.Add(CategoryAudit.Entry(CategoryAudit.RemovedFromSet, set));
             await db.SaveChangesAsync(cancellationToken);
         }
     }

@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Parts.Errors;
@@ -20,7 +21,7 @@ public class AddPart(string name, int sortOrder, bool indexable, bool alwaysDisp
     public bool IsScore { get; } = isScore;
     public InstrumentGroup? InstrumentGroup { get; } = instrumentGroup;
 
-    public class Handler(SheetMusicContext db, ActiveBandScope bandScope, PartIndexUpdater indexUpdater) : IRequestHandler<AddPart, MusicPart>
+    public class Handler(SheetMusicContext db, ActiveBandScope bandScope, PartIndexUpdater indexUpdater, AuditLog auditLog) : IRequestHandler<AddPart, MusicPart>
     {
         public async Task<MusicPart> Handle(AddPart request, CancellationToken cancellationToken)
         {
@@ -42,6 +43,7 @@ public class AddPart(string name, int sortOrder, bool indexable, bool alwaysDisp
             };
 
             db.MusicParts.Add(part);
+            auditLog.Add(PartAudit.Entry(PartAudit.Created, part));
 
             try
             {

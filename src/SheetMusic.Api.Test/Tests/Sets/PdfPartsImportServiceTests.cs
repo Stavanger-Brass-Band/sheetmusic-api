@@ -60,6 +60,8 @@ public sealed class PdfPartsImportServiceTests
         await service.ImportAsync(set, split, CancellationToken.None);
 
         db.MusicPartAliases.Should().ContainSingle(alias => alias.MusicPartId == part.Id && alias.Alias == "Flute one OCR");
+        db.AuditEvents.Should().ContainSingle(e =>
+            e.Action == "part.alias.added" && e.TargetId == part.Id && e.OrganizationId == organizationId);
         db.SheetMusicParts.Should().ContainSingle(setPart => setPart.SetId == set.Id && setPart.MusicPartId == part.Id);
         chatClient.Verify(client => client.GetResponseAsync(It.IsAny<System.Collections.Generic.IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()), Times.Once);
         blobClient.Verify(client => client.AddMusicPartContentAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Once);

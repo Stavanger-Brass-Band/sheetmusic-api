@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Sets.Errors;
@@ -16,7 +17,7 @@ public class AddCategory(string name, bool inactive) : IRequest<Category>
     public string Name { get; } = name;
     public bool Inactive { get; } = inactive;
 
-    public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<AddCategory, Category>
+    public class Handler(SheetMusicContext db, ActiveBandScope bandScope, AuditLog auditLog) : IRequestHandler<AddCategory, Category>
     {
         public async Task<Category> Handle(AddCategory request, CancellationToken cancellationToken)
         {
@@ -35,6 +36,7 @@ public class AddCategory(string name, bool inactive) : IRequest<Category>
             };
 
             db.Categories.Add(category);
+            auditLog.Add(CategoryAudit.Entry(CategoryAudit.Created, category));
 
             try
             {
