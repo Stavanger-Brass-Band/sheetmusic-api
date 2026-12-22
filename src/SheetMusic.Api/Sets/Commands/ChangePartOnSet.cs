@@ -38,7 +38,7 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
             var currentBlob = PartRelatedToSet.For(partOnSet);
             var replacementBlob = PartRelatedToSet.ForSetOf(partOnSet, replacementPart.Id);
 
-            await using var currentContent = await blobClient.GetMusicPartContentStreamAsync(currentBlob);
+            await using var currentContent = await blobClient.GetMusicPartContentStreamAsync(currentBlob, cancellationToken);
             await blobClient.AddMusicPartContentAsync(replacementBlob, currentContent, cancellationToken);
 
             try

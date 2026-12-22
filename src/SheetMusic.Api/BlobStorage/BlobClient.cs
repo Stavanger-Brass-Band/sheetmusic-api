@@ -46,7 +46,8 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
 
     public async Task<Stream> GetMusicPartContentStreamAsync(PartRelatedToSet identifier, CancellationToken cancellationToken = default)
     {
-        return await ReadWithLegacyFallbackAsync(identifier, blob => blob.OpenReadAsync(cancellationToken: cancellationToken), cancellationToken);
+        var content = await ReadWithLegacyFallbackAsync(identifier, blob => blob.OpenReadAsync(cancellationToken: cancellationToken), cancellationToken);
+        return new PartFileReadStream(content);
     }
 
     private async Task<T> ReadWithLegacyFallbackAsync<T>(PartRelatedToSet identifier, Func<Azure.Storage.Blobs.BlobClient, Task<T>> read, CancellationToken cancellationToken)
@@ -80,6 +81,14 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
                 identifier.SetId, identifier.PartId, containerName, triedPaths, error.Status, error.ErrorCode,
                 primaryError?.Status, primaryError?.ErrorCode, primaryError?.Message);
             throw new NotFoundError($"sets/{identifier.SetId}/parts/{identifier.PartId}", "Part file was not found");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new BlobInteractionError("Error occurred when reading part file", ex);
         }
     }
 

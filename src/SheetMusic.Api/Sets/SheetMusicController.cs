@@ -199,6 +199,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="200">The PDF file content</response>
     /// <response code="400">If the download token is missing or invalid. Anonymous callers with a missing or unknown token always get this, whether or not the set and part exist</response>
     /// <response code="404">Set, part, or the relationship between them was not found among those the caller, or the token's owner, can reach</response>
+    /// <response code="424">A blob storage operation failed</response>
     [AllowAnonymous]
     [Produces("application/pdf")]
     [ProducesFile("application/pdf")]
@@ -207,6 +208,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
     // A missing set or part is thrown as NotFoundError, which the error middleware sends as application/json.
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json", "application/json")]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> GetSinglePartFile(string setIdentifier, string partIdentifier, string downloadToken, CancellationToken cancellationToken)
     {
         if (!await TryResolveDownloadCallerAsync(downloadToken))
@@ -459,6 +461,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="200">The zipped collection of parts</response>
     /// <response code="400">If the download token is missing or invalid. Anonymous callers with a missing or unknown token always get this, whether or not the set exists</response>
     /// <response code="404">Set not found among those the caller, or the token's owner, can reach, or the set has parts but no part file was found for any of them</response>
+    /// <response code="424">A blob storage operation failed</response>
     [AllowAnonymous]
     [Produces("application/zip")]
     [ProducesFile("application/zip")]
@@ -467,6 +470,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
     // Missing part files are thrown as NotFoundError, which the error middleware sends as application/json.
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json", "application/json")]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> GetPartsForSetAzZip(string setIdentifier, string downloadToken, CancellationToken cancellationToken)
     {
         if (!await TryResolveDownloadCallerAsync(downloadToken))
