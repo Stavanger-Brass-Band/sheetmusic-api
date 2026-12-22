@@ -14,7 +14,7 @@ namespace SheetMusic.Api.Test.Audit;
 public partial class AuditEventAppendOnlyGuardTests
 {
     // Only the retention purge belongs here.
-    private static readonly string[] ApprovedFiles = [];
+    private static readonly string[] ApprovedFiles = ["Audit/AuditRetentionPurge.cs"];
 
     [GeneratedRegex(@"\bAuditEvents\b|Set<AuditEvent>")]
     private static partial Regex AuditEventsUse();

@@ -109,6 +109,14 @@ if (args.Any(a => string.Equals(a, NoteBlobCopyJob.CommandLineSwitch, StringComp
     Environment.Exit(copyExitCode);
 }
 
+// Scheduled audit log retention job (#687), run from the same image: `dotnet SheetMusic.Api.dll
+// --purge-audit-events`. See Audit/AuditRetentionPurge.cs.
+if (args.Any(a => string.Equals(a, AuditRetentionPurge.CommandLineSwitch, StringComparison.OrdinalIgnoreCase)))
+{
+    var purgeExitCode = await AuditRetentionPurge.RunAsAppEntryPointAsync(app.Services);
+    Environment.Exit(purgeExitCode);
+}
+
 if (MigrationRunner.ShouldRunOnStartup(builder.Configuration))
 {
     using var scope = app.Services.CreateScope();

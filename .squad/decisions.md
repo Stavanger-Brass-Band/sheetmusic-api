@@ -205,6 +205,17 @@ An in-use check that guards a cascading delete must see every row the cascade wo
 
 **Not done:** Records already detached by earlier hard deletes are left as they are, pending a production check. No migration, backfill or cleanup.
 
+### 2026-12-22: Audit log retention purge (#687)
+
+**By:** Hardenberger (Platform), requested by Leif Bjarte Johansson
+
+**What:**
+- `--purge-audit-events` (`AuditRetentionPurge`) deletes events older than `AuditLog:RetentionMonths`. It is the only code allowed to delete audit events; a missing or invalid value deletes nothing and fails the run.
+- One scheduled Container Apps Job per environment: production daily, test weekly (free-limit database). The AppHost sets 12 months on both; `deploy.yml` provisions each job after its app.
+- Runbook, access, backups and size estimate: `docs/audit-log.md`.
+
+**Why:** #601 decision 2. A scheduled job runs even when the API is scaled to zero, and failed runs show in the job history.
+
 ## Governance
 
 - All meaningful changes require team consensus

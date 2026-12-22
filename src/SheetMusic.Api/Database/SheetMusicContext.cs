@@ -44,7 +44,8 @@ namespace SheetMusic.Api.Database;
 /// <item>Anonymous organization profile by slug (#518, <c>GetPublicOrganizationProfile</c>): a dedicated read of
 /// <see cref="Organization"/>, which is not filtered, returning only the public profile of active organizations; no bypass needed.</item>
 /// <item>Seeding/migrations: <see cref="DatabaseSeeder"/>. Migrations run no entity queries.</item>
-/// <item>Background jobs: <c>NoteBlobCopyJob</c> (#510).</item>
+/// <item>Background jobs: <c>NoteBlobCopyJob</c> (#510), and <c>AuditRetentionPurge</c> (#687), which deletes
+/// expired audit events of every organization without returning them.</item>
 /// </list>
 /// Adding a new path means updating this list and the allowlist in the guard test. Test code may bypass the filters
 /// to assert on rows a tenant can't see; the guard only scans SheetMusic.Api.
@@ -91,7 +92,8 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options, ITen
         return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
-    // The audit log is append-only (#601). Bulk and raw SQL bypass this; AuditEventAppendOnlyTests guards those.
+    // The audit log is append-only (#601). Bulk and raw SQL bypass this; AuditEventAppendOnlyGuardTests guards those,
+    // and only allows the retention purge (#687).
     private void EnsureAuditEventsAreOnlyAdded()
     {
         if (ChangeTracker.Entries<AuditEvent>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
