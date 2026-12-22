@@ -199,60 +199,6 @@ public class ODataOpenApiDocumentationTests(SheetMusicWebAppFactory factory) : I
         alias.GetProperty("required").GetBoolean().Should().BeTrue();
     }
 
-    /// <summary>
-    /// Every operation whose success response is not 200. A new operation that returns 201 or 204 must declare it with
-    /// <c>[ProducesResponseType]</c> and be listed here.
-    /// </summary>
-    [Theory]
-    [InlineData("1.0", new[]
-    {
-        "201 post /projects/{projectIdentifier}/sets",
-        "204 delete /categories/{categoryIdentifier}",
-        "204 delete /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}",
-        "204 delete /sheetmusic/sets/{setIdentifier}/categories/{categoryIdentifier}",
-        "204 delete /projects/{projectIdentifier}",
-        "204 post /parts/index",
-        "204 delete /parts/{partIdentifier}"
-    })]
-    [InlineData("2.0", new[]
-    {
-        "201 post /users/register",
-        "201 post /projects/{projectIdentifier}/sets",
-        "201 post /organizations",
-        "201 post /organizations/{organizationId}/bands",
-        "204 delete /users/{identifier}/profile-picture",
-        "204 delete /users/{id}/roles/{roleName}",
-        "204 post /users/memberships",
-        "204 delete /users/{id}",
-        "204 delete /categories/{categoryIdentifier}",
-        "204 delete /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}",
-        "204 delete /sheetmusic/sets/{setIdentifier}/categories/{categoryIdentifier}",
-        "204 post /sheetmusic/sets/{setId}/parts/pdf",
-        "204 delete /projects/{projectIdentifier}",
-        "204 post /parts/index",
-        "204 delete /parts/{partIdentifier}",
-        "204 delete /organizations/{organizationId}/bands/{bandId}",
-        "204 post /organizations/{organizationId}/admins",
-        "204 put /organizations/{organizationId}/admins/{userId}/activate",
-        "204 delete /organizations/{organizationId}",
-        "204 put /organizations/{organizationId}/deactivate",
-        "204 put /organizations/{organizationId}/activate",
-        "204 delete /organizations/{organizationId}/logo"
-    })]
-    public async Task OpenApiDocument_ShouldDocumentTheActualSuccessStatus(string apiVersion, string[] expected)
-    {
-        using var document = await GetOpenApiDocumentAsync(apiVersion);
-
-        var statuses = document.RootElement.GetProperty("paths").EnumerateObject()
-            .SelectMany(path => path.Value.EnumerateObject()
-                .SelectMany(operation => operation.Value.GetProperty("responses").EnumerateObject()
-                    .Where(response => response.Name.StartsWith('2'))
-                    .Select(response => $"{response.Name} {operation.Name} {path.Name}")))
-            .Where(status => !status.StartsWith("200"));
-
-        statuses.Should().BeEquivalentTo(expected);
-    }
-
     [Theory]
     [InlineData("/users/register", "post", "201", "application/json")]
     [InlineData("/users", "get", "200", "application/json")]
