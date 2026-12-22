@@ -174,6 +174,17 @@ still be viewed, replaced and removed. Repair: `docs/runbooks/677-cross-organiza
 **Why:** Both foreign keys cascade on delete, so a filtered check let cross-organization links be removed silently.
 An in-use check that guards a cascading delete must see every row the cascade would remove.
 
+### 2026-12-22: Selected writes re-check the caller's Admin role inside their transaction (#662)
+
+**By:** Gillespie (API Dev), on Leif Bjarte Johansson's decision: "Re-check in selected writes."
+
+**What:**
+- Roles are resolved once per request, before the request body is read. These account and role writes re-check the caller's active Admin standing in the database inside their `ExecuteSerializableAsync` operation, and return 403 if it is gone: `AssignRole`, `RemoveRole`, `AddMember`, `UpdateUser` (on someone else), `DeleteUser`, `DeactivateUser`, `ActivateUser`, and profile picture upload/removal (on someone else).
+- New Admin-gated writes of another user's account or access must do the same: `db.EnsureCallerStillAdminAsync(...)`, or `UserAdministrationAccess.EnsureAllowedAsync` for account writes.
+- All other writes and all reads accept the roles from the start of the request. That staleness never outlasts the request.
+
+**Why:** A revoked Admin could keep a request open and complete it later, for example to grant themselves Admin again.
+
 ## Governance
 
 - All meaningful changes require team consensus

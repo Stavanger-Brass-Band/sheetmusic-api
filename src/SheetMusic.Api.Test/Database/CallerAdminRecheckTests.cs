@@ -149,6 +149,19 @@ public class CallerAdminRecheckTests(SqlServerFixture sqlServer) : IAsyncLifetim
         (await run.Should().ThrowAsync<ExceptionBase>()).Which.StatusCode.Should().Be(HttpStatusCode.Forbidden);
     }
 
+    [Fact]
+    public async Task Write_ShouldBeForbidden_WhenADeactivatedPlatformAdminActsOnAMemberlessUser()
+    {
+        await db.Memberships.Where(m => m.UserId == target.Id).ExecuteDeleteAsync();
+        await db.Users.Where(u => u.Id == callerId).ExecuteUpdateAsync(set => set.SetProperty(u => u.Inactive, true));
+        var before = await SnapshotTargetAsync();
+
+        var run = () => RunAsync(Write.Deactivate, roles: Roles.PlatformAdmin);
+
+        (await run.Should().ThrowAsync<ExceptionBase>()).Which.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await SnapshotTargetAsync()).Should().Be(before);
+    }
+
     [Theory]
     [InlineData(Write.AssignRole, "INSERT INTO [Memberships]")]
     [InlineData(Write.Deactivate, "UPDATE [AspNetUsers]")]
@@ -212,7 +225,7 @@ public class CallerAdminRecheckTests(SqlServerFixture sqlServer) : IAsyncLifetim
         await concurrent.Memberships.Where(m => m.UserId == callerId).ExecuteDeleteAsync();
     }
 
-    private async Task RunAsync(Write write, IInterceptor? interceptor = null, bool onSelf = false)
+    private async Task RunAsync(Write write, IInterceptor? interceptor = null,     bool onSelf = false, params string[] roles)
     {
         var tenant = TestTenant.ForUser(callerId, Sbb);
         var collection = new ServiceCollection();
@@ -233,7 +246,7 @@ public class CallerAdminRecheckTests(SqlServerFixture sqlServer) : IAsyncLifetim
         var context = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
         var users = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var access = new UserAdministrationAccess(context, tenant, scope.ServiceProvider.GetRequiredService<IAuthorizationService>());
-        var caller = TestCaller.Principal(callerId);
+        var caller = TestCaller.Principal(callerId, roles);
         var userId = onSelf ? callerId : target.Id;
         var blobs = new Mock<IBlobClient>().Object;
 
