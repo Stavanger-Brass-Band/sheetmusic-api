@@ -1,12 +1,16 @@
 using Azure;
+using Azure.Search.Documents;
 using Azure.Search.Documents.Indexes;
+using Azure.Search.Documents.Models;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
+using Moq;
 using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Parts;
 using SheetMusic.Api.Search;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -15,8 +19,7 @@ namespace SheetMusic.Api.Test.Search;
 
 /// <summary>
 /// Covers <see cref="IndexAdminService"/>'s index name resolution (issue #236): test and prod must be
-/// able to share a single Free-tier Azure AI Search service without one environment's index rebuild
-/// (<c>ClearIndexAsync</c> deletes before recreating) deleting the other's index.
+/// able to share a single Free-tier Azure AI Search service without writing into each other's index.
 /// </summary>
 public class IndexAdminServiceTests
 {
@@ -37,25 +40,46 @@ public class IndexAdminServiceTests
     }
 
     [Fact]
-    public async Task ClearIndexAsync_DoesNotThrow_WhenIndexDoesNotExist()
+    public async Task GetDocumentKeysAsync_ShouldPageUntilAPageIsNotFull()
     {
-        var searchIndexClient = new FailOnDeleteSearchIndexClient(404);
-        var service = new IndexAdminService(searchIndexClient, new ConfigurationBuilder().Build());
+        const string filter = "search.in(organizationId, 'a', ',')";
+        var requests = new List<(string? Filter, int? Skip)>();
+        var client = new Mock<SearchClient>();
+        client.Setup(c => c.SearchAsync<SearchDocument>("*", It.IsAny<SearchOptions>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((string _, SearchOptions options, CancellationToken _) =>
+            {
+                requests.Add((options.Filter, options.Skip));
+                var page = Enumerable.Range(options.Skip!.Value, Math.Min(options.Size!.Value, 1001 - options.Skip.Value))
+                    .Select(i => SearchModelFactory.SearchResult(new SearchDocument { ["id"] = $"{i}" }, 1, null));
+                return Response.FromValue(SearchModelFactory.SearchResults(page, null, null, null, Mock.Of<Response>()), Mock.Of<Response>());
+            });
 
-        var act = () => service.ClearIndexAsync<PartIndex>();
+        var keys = await BuildService(client.Object).GetDocumentKeysAsync<PartIndex>(filter);
 
-        await act.Should().NotThrowAsync();
+        keys.Should().HaveCount(1001).And.OnlyHaveUniqueItems();
+        requests.Should().Equal((filter, 0), (filter, 1000));
     }
 
     [Fact]
-    public async Task ClearIndexAsync_Throws_WhenDeleteFailsForOtherReason()
+    public async Task RemoveFromIndexAsync_ShouldSendBatches_AndThrowOnRejectedDocuments()
     {
-        var searchIndexClient = new FailOnDeleteSearchIndexClient(503);
-        var service = new IndexAdminService(searchIndexClient, new ConfigurationBuilder().Build());
+        var batches = new List<int>();
+        var client = new Mock<SearchClient>();
+        client.Setup(c => c.DeleteDocumentsAsync("id", It.IsAny<IEnumerable<string>>(),
+                It.Is<IndexDocumentsOptions>(o => o.ThrowOnAnyError), It.IsAny<CancellationToken>()))
+            .Callback((string _, IEnumerable<string> keys, IndexDocumentsOptions _, CancellationToken _) => batches.Add(keys.Count()))
+            .ReturnsAsync((Response<IndexDocumentsResult>)null!);
 
-        var act = () => service.ClearIndexAsync<PartIndex>();
+        await BuildService(client.Object).RemoveFromIndexAsync<PartIndex>(Enumerable.Range(0, 1001).Select(i => $"{i}"));
 
-        await act.Should().ThrowAsync<RequestFailedException>();
+        batches.Should().Equal(1000, 1);
+    }
+
+    private static IndexAdminService BuildService(SearchClient searchClient)
+    {
+        var indexClient = new Mock<SearchIndexClient>();
+        indexClient.Setup(c => c.GetSearchClient("partindex")).Returns(searchClient);
+        return new IndexAdminService(indexClient.Object, new ConfigurationBuilder().Build());
     }
 
     private static IndexAdminService BuildService(string? indexPrefix = null)
@@ -70,18 +94,5 @@ public class IndexAdminServiceTests
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var searchIndexClient = new SearchIndexClient(new Uri("https://example.search.windows.net"), new AzureKeyCredential("test-admin-key"));
         return new IndexAdminService(searchIndexClient, configuration);
-    }
-
-    /// <summary>
-    /// Simulates the Azure AI Search service's real behavior of returning a failure status from
-    /// delete-index, so <see cref="IndexAdminService.ClearIndexAsync{T}"/> can be verified to treat
-    /// 404 (index never created) as a no-op while still propagating other failures.
-    /// </summary>
-    private class FailOnDeleteSearchIndexClient(int status) : SearchIndexClient(new Uri("https://example.search.windows.net"), new AzureKeyCredential("test-admin-key"))
-    {
-        public override Task<Response> DeleteIndexAsync(string indexName, MatchConditions? matchConditions = default, CancellationToken cancellationToken = default)
-        {
-            throw new RequestFailedException(status, "Delete index failed");
-        }
     }
 }

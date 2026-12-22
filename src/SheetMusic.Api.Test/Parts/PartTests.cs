@@ -675,7 +675,7 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
             throw new Exception("Input model not found for newly created entity");
 
         input.Indexable = false;
-        await adminClient.PutAsJsonAsync($"parts/{part.Id}", input); // triggers an index rebuild
+        await adminClient.PutAsJsonAsync($"parts/{part.Id}", input); // updates the index
 
         var response = await adminClient.GetAsync($"parts/index?searchTerm={part.Name}");
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -781,6 +781,158 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
             response.StatusCode.Should().Be(HttpStatusCode.NotFound, "'{0}' must not be found", term);
         }
+    }
+
+    // Incremental index updates (#653). Each test has its own factory, so every upload and removal is from the change under test.
+
+    [Fact]
+    public async Task AddPart_ShouldUploadOnlyTheNewPart_WhenIndexable()
+    {
+        using var isolatedFactory = new SheetMusicWebAppFactory();
+        var client = isolatedFactory.CreateClientWithTestToken(TestUser.Administrator);
+        var (_, untouched) = await SeedIndexedPartAsync(isolatedFactory);
+
+        await CreatePartAsync(client, "Hidden", indexable: false);
+        var added = await CreatePartAsync(client, "Cornet", indexable: true);
+
+        var index = isolatedFactory.FakeIndexAdmin;
+        index.UploadedDocuments.Should().ContainSingle().Which.Id.Should().Be(added.ToString());
+        index.RemovedKeys.Should().BeEmpty();
+        index.PartIndexItems.Should().HaveCount(2).And.Contain(untouched);
+        index.IndexEnsured.Should().BeFalse("only a rebuild may touch the index definition");
+    }
+
+    [Fact]
+    public async Task UpdatePart_ShouldReplaceRemoveAndRestoreOnlyThatPart()
+    {
+        using var isolatedFactory = new SheetMusicWebAppFactory();
+        var client = isolatedFactory.CreateClientWithTestToken(TestUser.Administrator);
+        var (part, _) = await SeedIndexedPartAsync(isolatedFactory, "Old alias");
+        var (_, untouched) = await SeedIndexedPartAsync(isolatedFactory);
+        var index = isolatedFactory.FakeIndexAdmin;
+        var id = part.Id.ToString();
+
+        async Task PutAsync(string name, bool indexable) =>
+            (await client.PutAsJsonAsync($"parts/{id}", new { Name = name, SortOrder = 1, Indexable = indexable }))
+                .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        await PutAsync("Renamed", indexable: true);
+
+        index.UploadedDocuments.Should().ContainSingle().Which.Id.Should().Be(id);
+        index.PartIndexItems.Single(p => p.Id == id).PartName.Should().Be("Renamed");
+        index.RemovedKeys.Should().BeEmpty();
+
+        await PutAsync("Renamed", indexable: false);
+
+        index.RemovedKeys.Should().Equal(id);
+        index.PartIndexItems.Should().ContainSingle().Which.Should().BeSameAs(untouched);
+
+        await PutAsync("Renamed", indexable: true);
+
+        index.PartIndexItems.Should().HaveCount(2).And.Contain(untouched);
+        index.PartIndexItems.Single(p => p.Id == id).Aliases.Should().Equal("Old alias");
+        index.UploadedDocuments.Should().OnlyContain(p => p.Id == id);
+        index.IndexEnsured.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task DeletePart_ShouldRemoveOnlyThatPartFromTheIndex()
+    {
+        using var isolatedFactory = new SheetMusicWebAppFactory();
+        var client = isolatedFactory.CreateClientWithTestToken(TestUser.Administrator);
+        var (part, _) = await SeedIndexedPartAsync(isolatedFactory);
+        var (_, untouched) = await SeedIndexedPartAsync(isolatedFactory);
+
+        (await client.DeleteAsync($"parts/{part.Id}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var index = isolatedFactory.FakeIndexAdmin;
+        index.RemovedKeys.Should().Equal(part.Id.ToString());
+        index.UploadedDocuments.Should().BeEmpty();
+        index.PartIndexItems.Should().ContainSingle().Which.Should().BeSameAs(untouched);
+    }
+
+    [Fact]
+    public async Task AddAndRemoveAlias_ShouldUpdateOnlyThatPartWithItsEnabledAliases()
+    {
+        using var isolatedFactory = new SheetMusicWebAppFactory();
+        var client = isolatedFactory.CreateClientWithTestToken(TestUser.Administrator);
+        var (part, _) = await SeedIndexedPartAsync(isolatedFactory, "Kept");
+        var (_, untouched) = await SeedIndexedPartAsync(isolatedFactory);
+        using (var scope = isolatedFactory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.MusicPartAliases.Add(new MusicPartAlias { Id = Guid.NewGuid(), Alias = "Disabled", Enabled = false, MusicPartId = part.Id });
+            await db.SaveChangesAsync();
+        }
+        var index = isolatedFactory.FakeIndexAdmin;
+        var id = part.Id.ToString();
+
+        (await client.PostAsJsonAsync($"parts/{id}/aliases?alias=Added", new { })).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        index.PartIndexItems.Single(p => p.Id == id).Aliases.Should().BeEquivalentTo("Kept", "Added");
+
+        (await client.DeleteAsync($"parts/{id}/aliases/Added")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        index.PartIndexItems.Single(p => p.Id == id).Aliases.Should().Equal("Kept");
+        index.UploadedDocuments.Select(p => p.Id).Should().Equal(id, id);
+        index.RemovedKeys.Should().BeEmpty();
+        index.PartIndexItems.Should().HaveCount(2).And.Contain(untouched);
+        index.IndexEnsured.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task PartChanges_ShouldBeSavedAndLogged_WhenTheIndexUpdateFails()
+    {
+        var logger = new RecordingLogger<PartIndexUpdater>();
+        using var isolatedFactory = new SheetMusicWebAppFactory();
+        using var loggingFactory = isolatedFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<ILogger<PartIndexUpdater>>(logger)));
+        var client = loggingFactory.CreateClient();
+        client.DefaultRequestHeaders.Add("Authorization", AuthTokenUtilities.WrapAuthToken(TestUser.Administrator));
+        var failure = new RequestFailedException(503, "Search is down");
+        isolatedFactory.FakeIndexAdmin.UpdateFailure = failure;
+
+        var id = await CreatePartAsync(client, "Cornet", indexable: true);
+        (await client.PutAsJsonAsync($"parts/{id}", new { Name = "Cornet 1", SortOrder = 1, Indexable = true }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.PostAsJsonAsync($"parts/{id}/aliases?alias=Kornett", new { })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.PostAsJsonAsync($"parts/{id}/aliases?alias=Temp", new { })).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await client.DeleteAsync($"parts/{id}/aliases/Temp")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using (var scope = loggingFactory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            var saved = await db.MusicParts.Include(p => p.Aliases).SingleAsync(p => p.Id == id);
+            saved.Name.Should().Be("Cornet 1");
+            saved.Aliases.Select(a => a.Alias).Should().Equal("Kornett");
+        }
+
+        (await client.DeleteAsync($"parts/{id}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        using (var scope = loggingFactory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            (await db.MusicParts.AnyAsync(p => p.Id == id)).Should().BeFalse();
+        }
+
+        logger.Levels.Should().HaveCount(6).And.OnlyContain(level => level == LogLevel.Error);
+        logger.Exceptions.Should().OnlyContain(e => e == failure);
+    }
+
+    private static async Task<Guid> CreatePartAsync(HttpClient client, string name, bool indexable)
+    {
+        var response = await client.PostAsJsonAsync("parts", new { Name = name, SortOrder = 1, Indexable = indexable });
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<ApiPart>(JsonDefaults.Options))!.Id;
+    }
+
+    private static async Task<(MusicPart Part, PartIndex Document)> SeedIndexedPartAsync(SheetMusicWebAppFactory target, params string[] aliases)
+    {
+        var part = NewSearchablePart($"Indexed {Guid.NewGuid():N}", aliases);
+        await SeedPartsAsync(target, part);
+        var document = PartIndex.From(part);
+        target.FakeIndexAdmin.PartIndexItems.Add(document);
+        return (part, document);
     }
 
     private static MusicPart NewSearchablePart(string name, params string[] aliases) => new()

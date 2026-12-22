@@ -20,8 +20,6 @@ public partial class IgnoreQueryFiltersGuardTests
         @"Database\DatabaseSeeder.cs",
         // Background job without an HTTP user (#510).
         @"BlobStorage\NoteBlobCopyJob.cs",
-        // Rebuild of the still-global part search index (#511).
-        @"Parts\Commands\BuildPartIndex.cs",
         // Platform admin, who is not a member: emptiness check before deleting an organization (#589).
         @"Organizations\Commands\DeleteOrganization.cs",
         // Last-Admin guard: emptiness check that only decides a generic 409 (#602).

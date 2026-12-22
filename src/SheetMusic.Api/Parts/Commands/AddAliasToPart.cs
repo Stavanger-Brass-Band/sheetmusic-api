@@ -16,7 +16,7 @@ public class AddAliasToPart(Guid partId, string alias) : IRequest
     public Guid PartId { get; } = partId;
     public string Alias { get; } = alias;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<AddAliasToPart>
+    public class Handler(SheetMusicContext db, PartIndexUpdater indexUpdater) : IRequestHandler<AddAliasToPart>
     {
         public async Task Handle(AddAliasToPart request, CancellationToken cancellationToken)
         {
@@ -44,6 +44,7 @@ public class AddAliasToPart(Guid partId, string alias) : IRequest
             db.MusicPartAliases.Add(alias);
 
             await db.SaveChangesAsync(cancellationToken);
+            await indexUpdater.UpdateAsync([part.Id]);
         }
     }
 }

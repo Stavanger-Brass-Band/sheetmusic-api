@@ -127,6 +127,15 @@ validation for non-nullable types are off. Check required input with a FluentVal
 
 **Why:** Parts stored before #638 block re-upload. The platform admin has no tenant, so `StoredPartFiles.AllParts` is an allowlisted `IgnoreQueryFilters` use.
 
+### 2026-12-22: Part index is updated per part and rebuilt per organization (#653)
+
+- Any write that changes a part's name, `Indexable` or aliases calls `PartIndexUpdater.UpdateAsync(ids)` after the
+  database save (outside any transaction). It logs failures and never throws.
+- The shared index is never deleted. `POST /parts/index` needs Admin in the caller's organization only.
+  `IIndexAdminService.ClearIndexAsync` is gone, and `BuildPartIndex` is no longer an `IgnoreQueryFilters` path.
+- Documents without `organizationId` that match none of the organization's parts are left in place (never searchable).
+- Parts should not be changed while a rebuild runs; if they are, a further rebuild repairs the index.
+
 ### 2026-12-22: Blob cleanup around serializable writes (#667)
 
 **What:** Upload blobs before `ExecuteSerializableAsync` and delete superseded ones after it returns. When the write
@@ -149,6 +158,11 @@ part is 404. `GetPartOnSet` scopes names to the set's organization but not ids, 
 still be viewed, replaced and removed. Repair: `docs/runbooks/677-cross-organization-set-parts.md`.
 
 **Why:** Part names are unique per organization only, and the tenant filter spans all the caller's organizations.
+
+### 2026-12-22: Deactivation and reactivation revoke refresh tokens (#672)
+**By:** Gillespie
+**What:** Deactivation, soft delete and inactive->active reactivation call `db.RevokeRefreshTokensAsync` after the user write, inside the same `db.ExecuteSerializableAsync` operation. New paths that change `ApplicationUser.Inactive` must do the same.
+**Why:** `Inactive` alone only blocks tokens until reactivation; revoking on reactivation covers accounts deactivated before #672.
 
 ## Governance
 

@@ -88,7 +88,7 @@ public sealed class CrossOrganizationFixture : IAsyncLifetime
             }
 
             world.Seed(db);
-            Factory.FakeIndexAdmin.PartIndexItems.Add(new PartIndex { Id = world.PartId.ToString(), PartName = world.PartName, Aliases = [world.AliasName] });
+            Factory.FakeIndexAdmin.PartIndexItems.Add(new PartIndex { Id = world.PartId.ToString(), PartName = world.PartName, Aliases = [world.AliasName], OrganizationId = world.OrganizationId.ToString() });
         }
 
         await db.SaveChangesAsync();

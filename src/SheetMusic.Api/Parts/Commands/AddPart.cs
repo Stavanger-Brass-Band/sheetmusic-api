@@ -20,7 +20,7 @@ public class AddPart(string name, int sortOrder, bool indexable, bool alwaysDisp
     public bool IsScore { get; } = isScore;
     public InstrumentGroup? InstrumentGroup { get; } = instrumentGroup;
 
-    public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<AddPart, MusicPart>
+    public class Handler(SheetMusicContext db, ActiveBandScope bandScope, PartIndexUpdater indexUpdater) : IRequestHandler<AddPart, MusicPart>
     {
         public async Task<MusicPart> Handle(AddPart request, CancellationToken cancellationToken)
         {
@@ -51,6 +51,9 @@ public class AddPart(string name, int sortOrder, bool indexable, bool alwaysDisp
             {
                 throw new PartAlreadyExistsError(request.Name);
             }
+
+            if (part.Indexable)
+                await indexUpdater.UpdateAsync([part.Id]);
 
             return part;
         }

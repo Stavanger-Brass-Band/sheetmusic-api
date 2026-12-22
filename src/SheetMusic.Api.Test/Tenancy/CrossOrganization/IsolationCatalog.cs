@@ -308,11 +308,6 @@ public static class IsolationCatalog
         }
     }
 
-    /// <summary>
-    /// The part index is one global search index by design (#511): the rebuild is an SBB-only operation that indexes every
-    /// organization's parts, and isolation is enforced when searching. So: org B can't trigger it, and after a real rebuild
-    /// neither organization can find the other's parts.
-    /// </summary>
     private static async Task ListUsersInNonAdminBandAsync(CrossOrganizationFixture fixture)
     {
         var caller = new TestUser
@@ -348,21 +343,27 @@ public static class IsolationCatalog
         }
     }
 
+    /// <summary>
+    /// The part index is shared by all organizations, but a rebuild only covers the caller's (#653): it leaves the other
+    /// organization's documents alone, and neither organization can find the other's parts afterwards.
+    /// </summary>
     private static async Task RebuildPartIndexAsync(CrossOrganizationFixture fixture)
     {
         var index = fixture.Factory.FakeIndexAdmin;
         var seeded = index.PartIndexItems.ToList();
         try
         {
-            index.PartIndexItems.Clear();
-            var orgB = fixture.CreateClient(fixture.OrgB.Admin.User);
-            (await orgB.SendAsync(WithApiVersion(new HttpRequestMessage(HttpMethod.Post, "parts/index")))).StatusCode
-                .Should().BeOneOf([HttpStatusCode.Forbidden, HttpStatusCode.NotFound], "only the platform (SBB) may rebuild the global index");
-            index.PartIndexItems.Should().BeEmpty();
-
             var orgA = fixture.CreateClient(fixture.OrgA.Admin.User);
-            (await orgA.SendAsync(WithApiVersion(new HttpRequestMessage(HttpMethod.Post, "parts/index")))).StatusCode.Should().Be(HttpStatusCode.NoContent);
-            index.PartIndexItems.Select(p => p.Id).Should().Contain(fixture.OrgA.PartId.ToString());
+            var orgB = fixture.CreateClient(fixture.OrgB.Admin.User);
+            var orgADocument = seeded.Single(p => p.Id == fixture.OrgA.PartId.ToString());
+
+            var foreignBand = WithApiVersion(new HttpRequestMessage(HttpMethod.Post, "parts/index"));
+            foreignBand.Headers.Add(ActiveBandScope.HeaderName, fixture.OrgA.BandId.ToString());
+            (await orgB.SendAsync(foreignBand)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+            index.PartIndexItems.Should().BeEquivalentTo(seeded);
+
+            (await orgB.SendAsync(WithApiVersion(new HttpRequestMessage(HttpMethod.Post, "parts/index")))).StatusCode.Should().Be(HttpStatusCode.NoContent);
+            index.PartIndexItems.Should().Contain(orgADocument, "another organization's documents must be left as they were");
 
             foreach (var (client, caller, other) in new[] { (orgA, fixture.OrgA, fixture.OrgB), (orgB, fixture.OrgB, fixture.OrgA) })
             {
@@ -371,8 +372,7 @@ public static class IsolationCatalog
                 var foreignBody = await foreign.Content.ReadAsStringAsync();
 
                 foreignBody.Should().NotContain(other.PartId.ToString(), $"{caller.Label} must not find {other.Label}'s part after a rebuild");
-                if (index.PartIndexItems.Any(p => p.Id == caller.PartId.ToString()))
-                    (await own.Content.ReadAsStringAsync()).Should().Contain(caller.PartId.ToString(), $"{caller.Label} must still find its own part, or the check proves nothing");
+                (await own.Content.ReadAsStringAsync()).Should().Contain(caller.PartId.ToString(), $"{caller.Label} must still find its own part, or the check proves nothing");
             }
         }
         finally

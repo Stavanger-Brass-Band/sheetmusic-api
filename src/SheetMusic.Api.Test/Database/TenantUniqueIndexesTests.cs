@@ -4,9 +4,11 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Parts;
 using SheetMusic.Api.Parts.Commands;
 using SheetMusic.Api.Parts.Errors;
 using SheetMusic.Api.Sets.Commands;
@@ -181,7 +183,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
     {
         await using var racingDb = CreateContextThatRacesWith(NewPart("Baryton", SbbOrganizationId));
 
-        var act = () => new AddPart.Handler(racingDb, SbbBandScope()).Handle(new AddPart("Baryton", 1, true, false, false, null), default);
+        var act = () => new AddPart.Handler(racingDb, SbbBandScope(), IndexUpdater(racingDb)).Handle(new AddPart("Baryton", 1, true, false, false, null), default);
 
         await act.Should().ThrowAsync<PartAlreadyExistsError>();
     }
@@ -193,7 +195,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
         await SaveAsync(part);
         await using var racingDb = CreateContextThatRacesWith(NewPart("Baryton", SbbOrganizationId));
 
-        var act = () => new UpdatePart.Handler(racingDb, Mock.Of<IMediator>()).Handle(new UpdatePart(part.Id, "Baryton", 1, true, false, false, null), default);
+        var act = () => new UpdatePart.Handler(racingDb, IndexUpdater(racingDb)).Handle(new UpdatePart(part.Id, "Baryton", 1, true, false, false, null), default);
 
         await act.Should().ThrowAsync<PartAlreadyExistsError>();
     }
@@ -219,6 +221,9 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
 
         await act.Should().ThrowAsync<CategoryAlreadyExistsError>();
     }
+
+    private static PartIndexUpdater IndexUpdater(SheetMusicContext context) =>
+        new(context, new FakeIndexAdminService(), NullLogger<PartIndexUpdater>.Instance);
 
     private ActiveBandScope SbbBandScope() => new(new HttpContextAccessor { HttpContext = new DefaultHttpContext() }, TestTenant.For(SbbOrganizationId), db);
 

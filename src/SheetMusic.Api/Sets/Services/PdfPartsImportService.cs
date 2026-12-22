@@ -4,13 +4,14 @@ using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Parts;
 
 namespace SheetMusic.Api.Sets.Services;
 
 /// <summary>
 /// Resolves split PDF parts against the catalog and persists recognized parts on a set.
 /// </summary>
-public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blobClient, SheetMusicAgent agent)
+public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blobClient, SheetMusicAgent agent, PartIndexUpdater indexUpdater)
 {
     /// <summary>
     /// Imports recognized PDF part groups into <paramref name="set"/>.
@@ -24,6 +25,7 @@ public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blob
         var candidates = parts.Select(part => part.Name).ToList();
         var unresolved = new List<string>();
         var pendingParts = new Dictionary<Guid, PendingPart>();
+        var aliasedPartIds = new HashSet<Guid>();
 
         foreach (var group in split.Groups)
         {
@@ -55,6 +57,7 @@ public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blob
                 var alias = new MusicPartAlias { Id = Guid.NewGuid(), Alias = detectedName, Enabled = true, MusicPartId = part.Id };
                 db.MusicPartAliases.Add(alias);
                 part.Aliases.Add(alias);
+                aliasedPartIds.Add(part.Id);
             }
 
             if (set.Parts.Any(existing => existing.MusicPartId == part.Id))
@@ -92,6 +95,7 @@ public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blob
         var allUnresolved = existingUnresolved.Concat(unresolved).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         set.MissingParts = allUnresolved.Count == 0 ? null : string.Join(", ", allUnresolved);
         await db.SaveChangesAsync(cancellationToken);
+        await indexUpdater.UpdateAsync(aliasedPartIds);
     }
 
     private static MusicPart? FindPart(IEnumerable<MusicPart> parts, string name) =>

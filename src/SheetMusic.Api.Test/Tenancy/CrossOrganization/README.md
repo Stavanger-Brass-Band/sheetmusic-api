@@ -29,7 +29,7 @@ Every name contains the organization's `Label`, and `OrganizationWorld.Markers` 
 | `ForeignIdCase` | The request built with the *other* organization's ids returns the same status as with the Ghost's ids (no existence oracle), never 2xx, exactly **404** for an organization Admin (403 is only accepted when the endpoint is off-limits to that Admin for any id), and no leaked markers. Afterwards the other organization's rows are unchanged. Use it for GET/PUT/DELETE by id, POST to a child of a foreign parent, file downloads (with the caller's own download token) and searches for a foreign name. |
 | `ListCase` | 200 or 403, no markers of the other organization; with `OwnMarker` the Admin must see its own row (so an empty list can't pass). |
 | `CreateCase` | Org A's Admin creates something with org B's name: 2xx (names are unique per organization), no leak, org B untouched. |
-| `CustomCase` | A delegate for anything else (e.g. the global part-index rebuild). |
+| `CustomCase` | A delegate for anything else (e.g. the per-organization part-index rebuild). |
 | `ExemptCase` | Endpoint with no organization data (anonymous auth endpoints, health, OpenAPI/Scalar). Needs a reason. |
 
 ## The guard: a new endpoint without a case fails the suite

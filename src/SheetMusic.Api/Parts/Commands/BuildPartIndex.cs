@@ -2,44 +2,45 @@
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Search;
+using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Parts.Commands;
 
-public class BuildPartIndex : IRequest
+/// <summary>
+/// Rebuilds one organization's documents in the part index, which all organizations of an environment share
+/// (#653). The index is never deleted and other organizations' documents are left alone. The caller must already
+/// be authorized as Admin in the organization.
+/// </summary>
+public record BuildPartIndex(Guid OrganizationId) : IRequest
 {
     public class Handler(IIndexAdminService indexAdminService, SheetMusicContext db) : IRequestHandler<BuildPartIndex>
     {
         public async Task Handle(BuildPartIndex request, CancellationToken cancellationToken)
         {
-            await indexAdminService.ClearIndexAsync<PartIndex>();
             await indexAdminService.EnsureIndexAsync<PartIndex>();
 
-            // The part index is shared by all organizations (one per environment) and this rebuild clears it first,
-            // so it must read every organization's parts or an admin would wipe the others: IgnoreQueryFilters is
-            // allowlisted here (#498, see SheetMusicContext). Each document carries its organizationId and every
-            // query filters on the caller's organizations (#511, see PartSearchFilter).
-            var dbParts = await db.MusicParts
-                .IgnoreQueryFilters()
-                .Include(mp => mp.Aliases)
-                .ToListAsync(cancellationToken: cancellationToken);
+            // List before reading the database, so a part added during the rebuild is not taken for an outdated one.
+            var indexedKeys = await indexAdminService.GetDocumentKeysAsync<PartIndex>(PartSearchFilter.ForOrganizations([request.OrganizationId])!);
 
-            var indexParts = dbParts
-                .Where(p => p.Indexable)
-                .Select(p => new PartIndex
-                {
-                    Id = p.Id.ToString(),
-                    PartName = p.Name,
-                    OrganizationId = p.OrganizationId.ToString(),
-                    Aliases = p.Aliases
-                    .Where(a => a.Enabled)
-                    .Select(pa => pa.Alias)
-                    .ToArray()
-                }).ToList();
+            var parts = await db.MusicParts
+                .AsNoTracking()
+                .Include(p => p.Aliases)
+                .Where(p => p.OrganizationId == request.OrganizationId)
+                .ToListAsync(cancellationToken);
 
-            await indexAdminService.FillIndexAsync(indexParts);
+            var documents = parts.Where(p => p.Indexable).Select(PartIndex.From).ToList();
+            await indexAdminService.FillIndexAsync(documents);
+
+            // Documents from before #511 lack organizationId and are not listed above, so add the non-indexable
+            // parts by key as well.
+            var outdated = indexedKeys
+                .Concat(parts.Where(p => !p.Indexable).Select(p => p.Id.ToString()))
+                .Except(documents.Select(d => d.Id))
+                .ToList();
+            await indexAdminService.RemoveFromIndexAsync<PartIndex>(outdated);
         }
     }
 }

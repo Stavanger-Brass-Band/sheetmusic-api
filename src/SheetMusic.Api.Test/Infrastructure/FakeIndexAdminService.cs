@@ -24,22 +24,27 @@ namespace SheetMusic.Api.Test.Infrastructure;
 public class FakeIndexAdminService : IIndexAdminService
 {
     public ConcurrentBag<object> IndexedItems { get; } = new();
+
+    /// <summary>The documents currently in the index, one per id.</summary>
     public List<PartIndex> PartIndexItems { get; } = new();
     public bool IndexEnsured { get; private set; }
-    public bool IndexCleared { get; private set; }
+
+    /// <summary>Every uploaded document, in order.</summary>
+    public ConcurrentQueue<PartIndex> UploadedDocuments { get; } = new();
+
+    /// <summary>The number of upload calls, to tell one batched upload from one per document.</summary>
+    public int UploadCallCount { get; private set; }
+
+    /// <summary>Every key a removal was requested for, in order.</summary>
+    public ConcurrentQueue<string> RemovedKeys { get; } = new();
+
+    /// <summary>When set, every upload and removal throws this, like an unavailable service.</summary>
+    public Exception? UpdateFailure { get; set; }
 
     /// <summary>When set, every search throws this instead of matching, like an unavailable service.</summary>
     public Exception? SearchFailure { get; set; }
 
     public string? LastSearchText { get; private set; }
-
-    public Task ClearIndexAsync<T>()
-    {
-        IndexCleared = true;
-        IndexedItems.Clear();
-        PartIndexItems.Clear();
-        return Task.CompletedTask;
-    }
 
     public Task EnsureIndexAsync<T>()
     {
@@ -49,13 +54,44 @@ public class FakeIndexAdminService : IIndexAdminService
 
     public Task FillIndexAsync<T>(IEnumerable<T> items)
     {
+        if (UpdateFailure is not null)
+            throw UpdateFailure;
+
+        UploadCallCount++;
         foreach (var item in items)
         {
             IndexedItems.Add(item!);
             if (item is PartIndex partIndex)
+            {
+                UploadedDocuments.Enqueue(partIndex);
+                PartIndexItems.RemoveAll(existing => existing.Id == partIndex.Id);
                 PartIndexItems.Add(partIndex);
+            }
         }
         return Task.CompletedTask;
+    }
+
+    public Task RemoveFromIndexAsync<T>(IEnumerable<string> keys)
+    {
+        if (UpdateFailure is not null)
+            throw UpdateFailure;
+
+        foreach (var key in keys)
+        {
+            RemovedKeys.Enqueue(key);
+            PartIndexItems.RemoveAll(existing => existing.Id == key);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<string>> GetDocumentKeysAsync<T>(string filter)
+    {
+        var organizationIds = ParseOrganizationFilter(filter);
+
+        return Task.FromResult<IReadOnlyList<string>>(PartIndexItems
+            .Where(part => part.OrganizationId is not null && organizationIds.Contains(part.OrganizationId))
+            .Select(part => part.Id)
+            .ToList());
     }
 
     /// <summary>
@@ -103,10 +139,7 @@ public class FakeIndexAdminService : IIndexAdminService
         if (string.IsNullOrEmpty(filter))
             throw new InvalidOperationException("Part search without an organization filter would return every tenant's parts.");
 
-        var match = Regex.Match(filter, @"^search\.in\(organizationId, '([^']*)', ','\)$");
-        if (!match.Success)
-            throw new NotSupportedException($"Unsupported filter: {filter}");
-        var organizationIds = match.Groups[1].Value.Split(',').ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var organizationIds = ParseOrganizationFilter(filter);
 
         var terms = searchText
             .TrimEnd('~')
@@ -122,6 +155,14 @@ public class FakeIndexAdminService : IIndexAdminService
             terms.All(term => Contains(part.PartName, term) || part.Aliases.Any(alias => Contains(alias, term))));
 
         return matches.Cast<T>().ToList();
+    }
+
+    private static HashSet<string> ParseOrganizationFilter(string filter)
+    {
+        var match = Regex.Match(filter, @"^search\.in\(organizationId, '([^']*)', ','\)$");
+        if (!match.Success)
+            throw new NotSupportedException($"Unsupported filter: {filter}");
+        return match.Groups[1].Value.Split(',').ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
     private static bool Contains(string value, string term) =>

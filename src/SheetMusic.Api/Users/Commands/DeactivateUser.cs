@@ -34,6 +34,8 @@ public class DeactivateUser(Guid userId, ClaimsPrincipal authenticatedUser) : IR
 
                 if (!result.Succeeded)
                     throw new IdentityOperationError(result.Errors.Select(e => e.Description));
+
+                await db.RevokeRefreshTokensAsync(user.Id, cancellationToken);
             }, cancellationToken);
     }
 }

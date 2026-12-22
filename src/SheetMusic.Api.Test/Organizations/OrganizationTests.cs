@@ -441,6 +441,31 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
     }
 
     [Fact]
+    public async Task ActivateAdmin_ShouldRevokeRefreshTokensFromBeforeTheReactivation()
+    {
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var admin = await CreateUserAsync(organization, Roles.Admin);
+        SetUserInactive(admin.Identifier);
+        Query(db =>
+        {
+            db.RefreshTokens.Add(new RefreshToken
+            {
+                Id = Guid.NewGuid(),
+                UserId = admin.Identifier,
+                Token = Guid.NewGuid().ToString("N"),
+                CreatedAt = DateTime.UtcNow,
+                ExpiresAt = DateTime.UtcNow.AddDays(1)
+            });
+            return db.SaveChanges();
+        });
+
+        var response = await platformAdmin.PutAsync($"organizations/{organization.Id}/admins/{admin.Identifier}/activate", null);
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        Query(db => db.RefreshTokens.Single(t => t.UserId == admin.Identifier).RevokedAt).Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task ActivateAdmin_ShouldReturn403_ForNonPlatformAdmin()
     {
         var admin = await CreateUserAsync(organization, Roles.Admin);

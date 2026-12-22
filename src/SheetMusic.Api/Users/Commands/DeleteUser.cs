@@ -43,6 +43,7 @@ public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool har
                 {
                     user.Inactive = true;
                     EnsureSucceeded(await userManager.UpdateAsync(user));
+                    await db.RevokeRefreshTokensAsync(user.Id, cancellationToken);
                     return;
                 }
 
