@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using Resend;
@@ -26,6 +27,8 @@ using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
@@ -218,6 +221,9 @@ public static class IServiceCollectionExtensions
         services.AddScoped<UserAdministrationAccess>();
         services.AddScoped<UserAccountAudit>();
         services.AddScoped<AuditLog>();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<AuditThrottle>();
+        services.AddHostedService<AuditThrottleFlushService>();
 
         return services;
     }
@@ -289,9 +295,22 @@ public static class IServiceCollectionExtensions
         var publicOrganizationPermitLimit = configuration.GetValue<int?>(ConfigKeys.RateLimitingPublicOrganizationPermitLimit) ?? 60;
         var publicOrganizationWindowSeconds = configuration.GetValue<int?>(ConfigKeys.RateLimitingPublicOrganizationWindowSeconds) ?? 60;
 
+        var registerPermitLimit = configuration.GetValue<int?>(ConfigKeys.RateLimitingRegisterPermitLimit) ?? 10;
+        var registerWindowSeconds = configuration.GetValue<int?>(ConfigKeys.RateLimitingRegisterWindowSeconds) ?? 60;
+
         services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+            options.AddPolicy(RateLimitPolicies.Register, httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: GetClientPartitionKey(httpContext),
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = registerPermitLimit,
+                        Window = TimeSpan.FromSeconds(registerWindowSeconds),
+                        QueueLimit = 0
+                    }));
 
             options.AddPolicy(RateLimitPolicies.ForgotPassword, httpContext =>
                 RateLimitPartition.GetFixedWindowLimiter(
@@ -337,6 +356,21 @@ public static class IServiceCollectionExtensions
         return services;
     }
 
-    private static string GetClientPartitionKey(HttpContext httpContext) =>
-        httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+    // An IPv6 client usually has a whole /64 to pick addresses from, so that is one client.
+    private static string GetClientPartitionKey(HttpContext httpContext)
+    {
+        var address = httpContext.Connection.RemoteIpAddress;
+        if (address is null)
+            return "unknown";
+
+        if (address.IsIPv4MappedToIPv6)
+            return address.MapToIPv4().ToString();
+
+        if (address.AddressFamily != AddressFamily.InterNetworkV6)
+            return address.ToString();
+
+        var bytes = address.GetAddressBytes();
+        Array.Clear(bytes, 8, 8);
+        return $"{new IPAddress(bytes)}/64";
+    }
 }

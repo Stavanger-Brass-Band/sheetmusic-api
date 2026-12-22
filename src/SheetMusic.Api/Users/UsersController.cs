@@ -67,7 +67,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
 
     /// <summary>
     /// Register a new user in a band. The user is created as inactive with a <c>Musikant</c> membership in the band
-    /// given by <c>bandId</c>, and must be activated by an admin.
+    /// given by <c>bandId</c>, and must be activated by an admin. Rate limited per client IP.
     /// </summary>
     /// <param name="request">Details about the new user, including the band they join</param>
     /// <response code="201">Details about the newly created user</response>
@@ -76,6 +76,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// returned by <c>GET users/password-requirements</c> produces a <see cref="PasswordRequirementsNotMetError"/></response>
     /// <response code="409">The supplied <c>id</c> is already in use. Omit <c>id</c> to have one generated.</response>
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.Register)]
     [HttpPost("users/register")]
     [ProducesResponseType<ApiUser>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]

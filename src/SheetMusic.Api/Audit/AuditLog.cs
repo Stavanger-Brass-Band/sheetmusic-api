@@ -16,6 +16,8 @@ public class AuditLog(
     SheetMusicContext db,
     IHttpContextAccessor httpContextAccessor,
     IServiceScopeFactory scopeFactory,
+    AuditThrottle throttle,
+    TimeProvider timeProvider,
     ILogger<AuditLog> logger)
 {
     private static readonly object RefusalRecordedKey = new();
@@ -51,6 +53,8 @@ public class AuditLog(
         try
         {
             var auditEvent = Create(entry, outcome);
+            if (entry.Throttling != AuditThrottling.None && !throttle.TryAdmit(auditEvent, entry.Throttling))
+                return;
 
             // Not the request's cancellation token: a caller that goes away must not lose the event.
             using var timeout = new CancellationTokenSource(SeparateWriteTimeout);
@@ -76,7 +80,7 @@ public class AuditLog(
         return new AuditEvent
         {
             Id = Guid.NewGuid(),
-            OccurredAt = DateTimeOffset.UtcNow,
+            OccurredAt = timeProvider.GetUtcNow(),
             ActorUserId = actorUserId,
             ActorKind = actorUserId is null ? AuditActorKind.Anonymous : AuditActorKind.User,
             Action = entry.Action,

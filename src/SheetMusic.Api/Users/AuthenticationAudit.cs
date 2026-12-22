@@ -38,6 +38,17 @@ public static class AuthenticationAudit
     /// <param name="userId">The account concerned, or <c>null</c> when there is none.</param>
     /// <param name="reason">Why it was refused or failed.</param>
     /// <param name="actorUserId">Only when the caller has proved to be that user.</param>
-    public static AuditEntry Entry(string action, Guid? userId, string? reason = null, Guid? actorUserId = null) =>
-        new(action, "user") { TargetId = userId, ReasonCode = reason, ActorUserId = actorUserId };
+    /// <param name="inactive">
+    /// Whether the account is inactive, as a newly registered one is. Implied by <see cref="Reasons.Inactive"/>.
+    /// </param>
+    public static AuditEntry Entry(string action, Guid? userId, string? reason = null, Guid? actorUserId = null, bool inactive = false) =>
+        new(action, "user")
+        {
+            TargetId = userId,
+            ReasonCode = reason,
+            ActorUserId = actorUserId,
+            Throttling = userId is null || inactive || reason == Reasons.Inactive
+                ? AuditThrottling.Unproven
+                : AuditThrottling.Account
+        };
 }

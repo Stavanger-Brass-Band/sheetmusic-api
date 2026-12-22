@@ -27,4 +27,10 @@ public sealed record AuditEntry(string Action, string TargetType)
     /// Overrides the actor taken from the request, for requests that are not authenticated yet, e.g. a password login.
     /// </summary>
     public Guid? ActorUserId { get; init; }
+
+    /// <summary>
+    /// Set for events an anonymous request can repeat. Applies to events written outside a change, not to
+    /// <see cref="AuditLog.Add"/>.
+    /// </summary>
+    public AuditThrottling Throttling { get; init; }
 }

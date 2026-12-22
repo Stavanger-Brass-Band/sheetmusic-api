@@ -4,6 +4,7 @@ using Azure.Core;
 using Azure.Provisioning;
 using Azure.Provisioning.AppContainers;
 using Azure.Provisioning.CognitiveServices;
+using Azure.Provisioning.Monitor;
 using Azure.Provisioning.OperationalInsights;
 using Azure.Provisioning.Search;
 using Azure.Provisioning.Sql;
@@ -52,6 +53,72 @@ sql.ConfigureInfrastructure(infrastructure =>
     var testDatabase = databases
         .Single(database => database.BicepIdentifier == Infrastructure.NormalizeBicepIdentifier("SheetMusicContextTest"));
     testDatabase.FreeLimitExhaustionBehavior = FreeLimitExhaustionBehavior.BillOverUsage;
+});
+
+// Storage alert for the production database (issue #709): Basic caps it at 2 GB, and writes fail once it
+// is full. It lives in the SQL server's bicep module so the deploy workflow's `aspire do` steps, which
+// only provision an app's dependencies, pick it up. See "Database storage alert" in docs/audit-log.md.
+// The recipient is optional: without it the alert is still created, it just notifies nobody. The parameter
+// is only declared when a value is configured, since Aspire fails a deploy on a parameter with no value.
+var alertEmail = string.IsNullOrWhiteSpace(builder.Configuration["Parameters:alert-email"] ?? builder.Configuration["Parameters:alert_email"])
+    ? null
+    : builder.AddParameter("alert-email", secret: true);
+
+sql.ConfigureInfrastructure(infrastructure =>
+{
+    var prodDatabase = infrastructure.GetProvisionableResources().OfType<SqlDatabase>()
+        .Single(database => database.BicepIdentifier == Infrastructure.NormalizeBicepIdentifier("SheetMusicContext"));
+
+    var storageAlert = new MetricAlert("databaseStorageAlert", "2018-03-01")
+    {
+        Name = "sheetmusic-db-storage",
+        Location = new AzureLocation("global"),
+        Description = "Production database data storage is at least 70% full.",
+        Severity = 2,
+        IsEnabled = true,
+        Scopes = { prodDatabase.Id.ToBicepExpression() },
+        EvaluationFrequency = TimeSpan.FromMinutes(15),
+        WindowSize = TimeSpan.FromHours(1),
+        IsAutoMitigateEnabled = true,
+        Criteria = new MetricAlertSingleResourceMultipleMetricCriteria
+        {
+            AllOf =
+            {
+                new MetricCriteria
+                {
+                    Name = "storage-percent",
+                    MetricName = "storage_percent",
+                    TimeAggregation = MetricCriteriaTimeAggregationType.Maximum,
+                    Operator = MetricCriteriaOperator.GreaterThanOrEqual,
+                    Threshold = 70,
+                },
+            },
+        },
+    };
+
+    if (alertEmail is not null)
+    {
+        var actionGroup = new ActionGroup("alertActionGroup", "2023-01-01")
+        {
+            Name = "sheetmusic-alerts",
+            Location = new AzureLocation("global"),
+            GroupShortName = "sheetmusic",
+            IsEnabled = true,
+            EmailReceivers =
+            {
+                new MonitorEmailReceiver
+                {
+                    Name = "operator",
+                    EmailAddress = alertEmail.AsProvisioningParameter(infrastructure),
+                    UseCommonAlertSchema = true,
+                },
+            },
+        };
+        infrastructure.Add(actionGroup);
+        storageAlert.Actions.Add(new MetricAlertAction { ActionGroupId = actionGroup.Id });
+    }
+
+    infrastructure.Add(storageAlert);
 });
 
 var storage = builder.AddAzureStorage("storage")

@@ -18,6 +18,12 @@ public static class ConfigKeys
     public const string RateLimitingForgotPasswordWindowSeconds = "RateLimiting:ForgotPassword:WindowSeconds";
     public const string RateLimitingResetPasswordPermitLimit = "RateLimiting:ResetPassword:PermitLimit";
     public const string RateLimitingResetPasswordWindowSeconds = "RateLimiting:ResetPassword:WindowSeconds";
+    public const string RateLimitingRegisterPermitLimit = "RateLimiting:Register:PermitLimit";
+    public const string RateLimitingRegisterWindowSeconds = "RateLimiting:Register:WindowSeconds";
+    public const string AuditAggregationPerKeyPerHour = "AuditLog:Aggregation:IndividualEventsPerKeyPerHour";
+    public const string AuditAggregationDailyBudget = "AuditLog:Aggregation:DailyBudget";
+    public const string AuditAggregationMaxTrackedKeys = "AuditLog:Aggregation:MaxTrackedKeys";
+    public const string AuditAggregationFlushIntervalSeconds = "AuditLog:Aggregation:FlushIntervalSeconds";
     public const string RateLimitingTokenPermitLimit = "RateLimiting:Token:PermitLimit";
     public const string RateLimitingTokenWindowSeconds = "RateLimiting:Token:WindowSeconds";
     public const string RateLimitingPublicOrganizationPermitLimit = "RateLimiting:PublicOrganization:PermitLimit";

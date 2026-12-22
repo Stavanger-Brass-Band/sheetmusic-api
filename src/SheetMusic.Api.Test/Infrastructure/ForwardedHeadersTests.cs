@@ -60,6 +60,31 @@ public class ForwardedHeadersTests
     }
 
     [Theory]
+    [InlineData("2001:db8:1:2::1", "2001:db8:1:2:ffff:ffff:ffff:ffff", true)]
+    [InlineData("2001:db8:1:2::1", "2001:db8:1:3::1", false)]
+    [InlineData("198.51.100.1", "198.51.100.2", false)]
+    [InlineData("198.51.100.1", "::ffff:198.51.100.1", true)]
+    public async Task RegisterRateLimit_ShouldCountAnIPv6ClientByItsSlash64(string first, string second, bool sharedQuota)
+    {
+        using var factory = new SheetMusicWebAppFactory().WithWebHostBuilder(builder =>
+            builder.UseSetting("RateLimiting:Register:PermitLimit", "1"));
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+
+        async Task<HttpStatusCode> SendAsync(string forwardedFor)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "users/register") { Content = JsonContent.Create(new { }) };
+            request.Headers.Add("X-Forwarded-For", forwardedFor);
+            using var response = await client.SendAsync(request);
+            return response.StatusCode;
+        }
+
+        (await SendAsync(first)).Should().NotBe(HttpStatusCode.TooManyRequests);
+        (await SendAsync(second) == HttpStatusCode.TooManyRequests).Should().Be(sharedQuota);
+        (await SendAsync(first)).Should().Be(HttpStatusCode.TooManyRequests);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task HttpsRedirection_ShouldHonorForwardedProto(bool forwardedHeadersEnabled)

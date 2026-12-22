@@ -76,6 +76,13 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
         builder.UseSetting("RateLimiting:ResetPassword:WindowSeconds", "60");
         builder.UseSetting("RateLimiting:PublicOrganization:PermitLimit", "1000");
         builder.UseSetting("RateLimiting:PublicOrganization:WindowSeconds", "60");
+        builder.UseSetting("RateLimiting:Register:PermitLimit", "1000");
+        builder.UseSetting("RateLimiting:Register:WindowSeconds", "60");
+
+        // Likewise, the audit throttle's counts are shared by every test using this instance. Tests of the throttling
+        // itself set low limits on their own factory.
+        builder.UseSetting("AuditLog:Aggregation:IndividualEventsPerKeyPerHour", "1000");
+        builder.UseSetting("AuditLog:Aggregation:DailyBudget", "100000");
 
         builder.ConfigureTestServices(services =>
         {

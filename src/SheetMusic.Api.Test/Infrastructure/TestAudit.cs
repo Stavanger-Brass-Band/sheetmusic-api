@@ -13,6 +13,7 @@ namespace SheetMusic.Api.Test.Infrastructure;
 public static class TestAudit
 {
     public static UserAccountAudit UserAccounts(IServiceProvider services, SheetMusicContext context, UserAdministrationAccess access) =>
-        new(new AuditLog(context, new HttpContextAccessor(), services.GetRequiredService<IServiceScopeFactory>(), NullLogger<AuditLog>.Instance),
+        new(new AuditLog(context, new HttpContextAccessor(), services.GetRequiredService<IServiceScopeFactory>(),
+                TestAuditLog.Throttle(services.GetRequiredService<IServiceScopeFactory>()), TimeProvider.System, NullLogger<AuditLog>.Instance),
             access, NullLogger<UserAccountAudit>.Instance);
 }

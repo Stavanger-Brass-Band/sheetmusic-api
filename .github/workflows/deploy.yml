@@ -34,6 +34,11 @@ jobs:
     # value below, while production's job resolves the same variable *name* to its own value - Azure
     # identity/resource group stay repo-level since those are genuinely identical for both jobs.
     environment: test
+    # Job-level because every `aspire do` step below redeploys the shared SQL server module, so a step
+    # without it would remove the storage alert's recipient (see docs/audit-log.md). Repository secret,
+    # not per environment: test and production write the same alert.
+    env:
+      Parameters__alert_email: ${{ secrets.ALERT_EMAIL_ADDRESS }}
 
     steps:
       - uses: actions/checkout@v7
@@ -178,6 +183,8 @@ jobs:
     # Name must be "prod", not "production" - it must match the Subject configured on the Azure AD
     # managed identity's federated credential exactly (repo:<owner>/<repo>:environment:prod).
     environment: prod
+    env:
+      Parameters__alert_email: ${{ secrets.ALERT_EMAIL_ADDRESS }}
 
     steps:
       - uses: actions/checkout@v7
