@@ -38,13 +38,17 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
             var currentBlob = PartRelatedToSet.For(partOnSet);
             var replacementBlob = PartRelatedToSet.ForSetOf(partOnSet, replacementPart.Id);
 
-            await using var currentContent = await blobClient.GetMusicPartContentStreamAsync(currentBlob);
-            await blobClient.AddMusicPartContentAsync(replacementBlob, currentContent, cancellationToken);
+            await using var currentContent = await blobClient.GetMusicPartContentStreamAsync(currentBlob, cancellationToken);
+
+            // Last point where the caller can cancel. Cancelling a write could orphan the replacement, and cancelling a
+            // save that the database has already committed would make the cleanup below delete the assigned file.
+            cancellationToken.ThrowIfCancellationRequested();
+            await blobClient.AddMusicPartContentAsync(replacementBlob, currentContent, CancellationToken.None);
 
             try
             {
                 partOnSet.MusicPartId = replacementPart.Id;
-                await db.SaveChangesAsync(cancellationToken);
+                await db.SaveChangesAsync(CancellationToken.None);
             }
             catch
             {

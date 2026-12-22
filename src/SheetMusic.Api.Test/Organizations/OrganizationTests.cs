@@ -8,6 +8,7 @@ using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.Authentication;
+using SheetMusic.Api.Test.Utility;
 using SheetMusic.Api.Users.Authorization;
 using System;
 using System.IO;
@@ -16,6 +17,7 @@ using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
@@ -559,6 +561,59 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
         var response = await client.GetAsync("organizations/by-slug/rate-limit-test");
 
         response.StatusCode.Should().Be((HttpStatusCode)429);
+    }
+
+    public static TheoryData<string, string> InvalidBandBodies => new()
+    {
+        { "Name", """{ "shortName": "B" }""" },
+        { "Name", """{ "name": null, "shortName": "B" }""" },
+        { "Name", """{ "name": "", "shortName": "B" }""" },
+        { "Name", """{ "name": "   ", "shortName": "B" }""" },
+        { "Name", $$"""{ "name": "{{new string('n', Band.NameMaxLength + 1)}}", "shortName": "B" }""" },
+        { "ShortName", """{ "name": "Band" }""" },
+        { "ShortName", """{ "name": "Band", "shortName": null }""" },
+        { "ShortName", """{ "name": "Band", "shortName": "" }""" },
+        { "ShortName", """{ "name": "Band", "shortName": "   " }""" },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidBandBodies))]
+    public async Task AddAndUpdateBand_ShouldReturn400AndSaveNothing_ForInvalidInput(string field, string json)
+    {
+        var admin = await CreateClientAsync(organization, Roles.Admin);
+        var band = organization.Bands.Single();
+        var url = $"organizations/{organization.Id}/bands";
+
+        var post = await admin.PostAsync(url, new StringContent(json, Encoding.UTF8, "application/json"));
+        var put = await admin.PutAsync($"{url}/{band.Id}", new StringContent(json, Encoding.UTF8, "application/json"));
+
+        await post.ShouldBeValidationProblemForAsync(field);
+        await put.ShouldBeValidationProblemForAsync(field);
+        var saved = Query(db => db.Bands.Where(b => b.OrganizationId == organization.Id).ToList()).Should().ContainSingle().Subject;
+        (saved.Name, saved.ShortName).Should().Be((band.Name, band.ShortName));
+    }
+
+    [Fact]
+    public async Task AddAndUpdateBand_ShouldAcceptNameOfMaximumLength()
+    {
+        var admin = await CreateClientAsync(organization, Roles.Admin);
+        var url = $"organizations/{organization.Id}/bands";
+
+        var post = await admin.PostAsJsonAsync(url, new { Name = new string('a', Band.NameMaxLength), ShortName = "A" });
+        var put = await admin.PutAsJsonAsync($"{url}/{organization.Bands.Single().Id}", new { Name = new string('b', Band.NameMaxLength), ShortName = "B" });
+
+        post.StatusCode.Should().Be(HttpStatusCode.Created);
+        put.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task OpenApiDocument_ShouldMarkBandNamesAsRequired()
+    {
+        var document = await factory.CreateClient().GetFromJsonAsync<JsonElement>("openapi/2.0.json");
+
+        var schema = document.GetProperty("components").GetProperty("schemas").GetProperty("BandRequest");
+
+        schema.GetProperty("required").EnumerateArray().Select(p => p.GetString()).Should().Contain(["name", "shortName"]);
     }
 
     [Fact]

@@ -993,7 +993,7 @@ public class GetSetListTests(SheetMusicWebAppFactory factory) : IClassFixture<Sh
 
     private static async Task AddPartToSetAsync(HttpClient adminClient, ApiSet set, string partName)
     {
-        await FileUploader.UploadOneFile($"{partName}.pdf", "not-a-real-pdf", adminClient, $"sheetmusic/sets/{set.Id}/parts/{partName}/content?api-version=2.0");
+        await FileUploader.UploadOneFile($"{partName}.pdf", TestPdf.Create(), adminClient, $"sheetmusic/sets/{set.Id}/parts/{partName}/content?api-version=2.0");
     }
 
     private static async Task<ApiProjectSummary> CreateProjectAsync(HttpClient adminClient, string prefix, DateTime startDate, DateTime endDate)
