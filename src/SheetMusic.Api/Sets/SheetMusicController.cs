@@ -639,7 +639,6 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [MapToApiVersion("2.0")]
     [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [AlsoProducesPlainText(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
@@ -649,17 +648,10 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
         if (await AuthorizeManageSetAsync(setIdentifier) is { } denied)
             return denied;
 
-        try
-        {
-            using var fileStream = await MultipartRequestHelper.ExtractSingleFileStreamFromRequestAsync(Request);
-            await mediator.Send(new AddPartOnSet(setIdentifier, partIdentifier, fileStream));
+        using var fileStream = await MultipartRequestHelper.ExtractSingleFileStreamFromRequestAsync(Request);
+        await mediator.Send(new AddPartOnSet(setIdentifier, partIdentifier, fileStream));
 
-            return new OkResult();
-        }
-        catch (MultipartFileError mfe)
-        {
-            return BadRequest(mfe.Message);
-        }
+        return new OkResult();
     }
 
     /// <summary>
@@ -721,7 +713,6 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [MapToApiVersion("2.0")]
     [ProducesResponseType<ApiSet>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [AlsoProducesPlainText(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
@@ -733,16 +724,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
         if (await AuthorizeCreateSetAsync() is { } denied)
             return denied;
 
-        try
-        {
-            using var pdfContent = await MultipartRequestHelper.ExtractSingleFileStreamFromRequestAsync(Request);
-            var set = await mediator.Send(new CreateSetFromPdf(pdfContent), cancellationToken);
-            return new ApiSet(set);
-        }
-        catch (MultipartFileError error)
-        {
-            return BadRequest(error.Message);
-        }
+        using var pdfContent = await MultipartRequestHelper.ExtractSingleFileStreamFromRequestAsync(Request);
+        var set = await mediator.Send(new CreateSetFromPdf(pdfContent), cancellationToken);
+        return new ApiSet(set);
     }
 
     /// <summary>Imports recognized parts from a combined score PDF into an existing set.</summary>
@@ -767,7 +751,6 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [MapToApiVersion("2.0")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [AlsoProducesPlainText(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
@@ -777,16 +760,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
         if (await AuthorizeManageSetAsync(setId.ToString()) is { } denied)
             return denied;
 
-        try
-        {
-            using var pdfContent = await MultipartRequestHelper.ExtractSingleFileStreamFromRequestAsync(Request);
-            await mediator.Send(new AddPartsFromPdf(setId, pdfContent), cancellationToken);
-            return NoContent();
-        }
-        catch (MultipartFileError error)
-        {
-            return BadRequest(error.Message);
-        }
+        using var pdfContent = await MultipartRequestHelper.ExtractSingleFileStreamFromRequestAsync(Request);
+        await mediator.Send(new AddPartsFromPdf(setId, pdfContent), cancellationToken);
+        return NoContent();
     }
 
     /// <summary>

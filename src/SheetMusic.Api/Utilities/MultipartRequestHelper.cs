@@ -60,7 +60,10 @@ public static class MultipartRequestHelper
         if (!IsMultipartContentType(request.ContentType ?? ""))
             throw new MultipartFileError("Not a multipart request");
 
-        var boundary = GetBoundary(MediaTypeHeaderValue.Parse(request.ContentType), FormOptions.DefaultMultipartBoundaryLengthLimit);
+        if (!MediaTypeHeaderValue.TryParse(request.ContentType, out var mediaType))
+            throw new MultipartFileError("Invalid content type.");
+
+        var boundary = GetBoundary(mediaType, FormOptions.DefaultMultipartBoundaryLengthLimit);
         var cancellationToken = request.HttpContext.RequestAborted;
 
         // Buffer the whole body before parsing it, so a truncated upload is rejected before any handler has

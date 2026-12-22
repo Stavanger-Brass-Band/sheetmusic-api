@@ -2002,45 +2002,19 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     [Fact]
-    public async Task V2_DeleteUser_ShouldDetachConnectedMusician_WhenHardDeleting()
-    {
-        var anonymousClient = CreateV2Client();
-        var (id, _) = await RegisterInactiveUserAsync(anonymousClient, "hard-delete-musician");
-
-        Guid musicianId;
-        using (var scope = factory.Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
-            var musician = new Musician { Id = Guid.NewGuid(), BandId = TenantSeed.SbbBandId, ApplicationUserId = id };
-            db.Musicians.Add(musician);
-            await db.SaveChangesAsync();
-            musicianId = musician.Id;
-        }
-
-        var adminClient = CreateV2ClientWithTestToken(TestUser.Administrator);
-        var response = await adminClient.DeleteAsync($"users/{id}?hardDelete=true");
-        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
-
-        using (var scope = factory.Services.CreateScope())
-        {
-            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
-            var musician = await db.Musicians.SingleAsync(m => m.Id == musicianId);
-            musician.ApplicationUserId.Should().BeNull();
-        }
-    }
-
-    [Fact]
-    public async Task V2_DeleteUser_ShouldDetachMusiciansInAllBands_WhenHardDeleting()
+    public async Task V2_DeleteUser_ShouldDeleteMusiciansAndAssignmentsInAllBands_WhenHardDeleting()
     {
         var (id, _) = await RegisterInactiveUserAsync(CreateV2Client(), "hard-delete-multi-band");
         var musicianIds = new[] { Guid.NewGuid(), Guid.NewGuid() };
+        var partId = Guid.NewGuid();
 
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.MusicParts.Add(new MusicPart { Id = partId, Name = "Hard delete part",             OrganizationId = TenantSeed.StavangerBrassBandOrganizationId });
             db.Musicians.AddRange(
-                new Musician { Id = musicianIds[0], BandId = TenantSeed.SbbBandId, ApplicationUserId = id },
-                new Musician { Id = musicianIds[1], BandId = TenantSeed.SbbUngBandId, ApplicationUserId = id });
+                new Musician { Id = musicianIds[0], BandId = TenantSeed.SbbBandId, ApplicationUserId = id, MusicianMusicParts = [new MusicianMusicPart { Id = Guid.NewGuid(), MusicPartId = partId }] },
+                new Musician { Id = musicianIds[1], BandId = TenantSeed.SbbUngBandId, ApplicationUserId = id, MusicianMusicParts = [new MusicianMusicPart { Id = Guid.NewGuid(), MusicPartId = partId }] });
             await db.SaveChangesAsync();
         }
 
@@ -2051,8 +2025,9 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         using (var scope = factory.Services.CreateScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
-            var musicians = await db.Musicians.AsNoTracking().Where(m => musicianIds.Contains(m.Id)).ToListAsync();
-            musicians.Should().HaveCount(2).And.OnlyContain(m => m.ApplicationUserId == null);
+            (await db.Musicians.IgnoreQueryFilters().AnyAsync(m => musicianIds.Contains(m.Id))).Should().BeFalse();
+            (await db.Set<MusicianMusicPart>().IgnoreQueryFilters().AnyAsync(a => musicianIds.Contains(a.MusicianId))).Should().BeFalse();
+            (await db.MusicParts.IgnoreQueryFilters().AnyAsync(p => p.Id == partId)).Should().BeTrue();
 
             var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
             (await userManager.FindByIdAsync(id.ToString())).Should().BeNull();

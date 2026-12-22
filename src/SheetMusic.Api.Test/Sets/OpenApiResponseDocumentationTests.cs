@@ -162,11 +162,14 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
     [InlineData("POST /sheetmusic/sets/pdf")]
     [InlineData("POST /sheetmusic/sets/{setId}/parts/pdf")]
     [InlineData("POST /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}/content")]
-    public async Task OpenApiDocument_ShouldDocumentBothBadRequestBodiesOfPdfUploads(string key)
+    public async Task OpenApiDocument_ShouldDocumentProblemDetailsAsTheBadRequestBodyOfPdfUploads(string key)
     {
         var operations = await ReadOperationsAsync("2.0");
 
-        MediaTypes(operations[key][400]).Should().Contain(["application/json", "text/plain"]);
+        var response = operations[key][400];
+        MediaTypes(response).Should().Equal("application/json");
+        response.GetProperty("content").GetProperty("application/json").GetProperty("schema").GetProperty("$ref").GetString()
+            .Should().Be("#/components/schemas/ProblemDetails");
     }
 
     [Theory]

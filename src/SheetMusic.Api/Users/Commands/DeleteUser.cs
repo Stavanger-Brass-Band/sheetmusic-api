@@ -16,6 +16,10 @@ using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Users.Commands;
 
+/// <summary>
+/// Soft deletes (deactivates) a user, or with <paramref name="hardDelete"/> permanently removes the account together
+/// with the user's musician records and their part assignments in every organization.
+/// </summary>
 public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool hardDelete = false) : IRequest
 {
     public Guid UserId { get; } = userId;
@@ -48,7 +52,7 @@ public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool har
                 }
 
                 await EnsureNotLastAdminAnywhereAsync();
-                await DetachMusiciansAsync(request.UserId, cancellationToken);
+                await DeleteMusiciansAsync(request.UserId, cancellationToken);
                 EnsureSucceeded(await userManager.DeleteAsync(user));
                 hardDeleteWritten = true;
             }, cancellationToken);
@@ -91,20 +95,20 @@ public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool har
                     await db.EnsureNotLastAdminAsync(request.UserId, organizationId, cancellationToken);
             }
 
-            async Task DetachMusiciansAsync(Guid applicationUserId, CancellationToken ct)
+            async Task DeleteMusiciansAsync(Guid applicationUserId, CancellationToken ct)
             {
                 // The user may have musician records outside the caller's tenant, and every one references the user
-                // (#634). Allowlisted bypass (#498, see SheetMusicContext), limited to the user being deleted.
+                // (#634, #651). Allowlisted bypass (#498, see SheetMusicContext), limited to the user being deleted.
+                // The assignments are loaded so EF deletes them too; the in-memory provider has no database cascade.
                 var musicians = await db.Musicians
                     .IgnoreQueryFilters()
+                    .Include(m => m.MusicianMusicParts)
                     .Where(m => m.ApplicationUserId == applicationUserId)
                     .ToListAsync(ct);
                 if (musicians.Count == 0)
                     return;
 
-                foreach (var musician in musicians)
-                    musician.ApplicationUserId = null;
-
+                db.Musicians.RemoveRange(musicians);
                 await db.SaveChangesAsync(ct);
             }
         }

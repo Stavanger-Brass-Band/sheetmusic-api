@@ -99,7 +99,7 @@ cascades. The in-memory provider runs without a transaction, so concurrency can 
 
 - **By:** Gillespie (API Dev)
 - **What:** Controller actions declare their success code and errors with `[ProducesResponseType]` (or a typed `[Produces]` for 200); XML `<response>` comments supply descriptions. `PipelineResponsesOperationTransformer` adds 401, 403 (policy/roles) and 429.
-  - Errors thrown below the action must be declared too: 424 on operations that read or write blob storage. A second plain-text body for a status uses `[AlsoProducesPlainText]`.
+  - Errors thrown below the action must be declared too: 424 on operations that read or write blob storage. Errors return `ProblemDetails`; `[AlsoProducesPlainText]` was removed in #626, so throw an `ExceptionBase` error rather than returning a plain-text body.
   - `OpenApiResponseDocumentationTests` holds the tables: add new 201/204 actions and new blob-storage operations there.
 - **Why:** ApiExplorer ignores XML comments, and success codes can only be stated truthfully per action.
 
@@ -187,6 +187,13 @@ An in-use check that guards a cascading delete must see every row the cascade wo
 - How to audit an operation, including action names: `docs/audit-log.md`.
 
 **Why:** One writer and one naming rule for the #601 sub-issues, which are built in parallel.
+### 2026-12-22: Hard delete of a user removes musician records (#651)
+
+**By:** Gillespie (API Dev), decided by Leif Bjarte Johansson
+
+**What:** `DELETE /users/{id}?hardDelete=true` deletes the user's `Musician` records and their `MusicianMusicPart` assignments in all organizations, instead of detaching them. Parts are kept. Soft delete and leaving an organization are unchanged.
+
+**Not done:** Records already detached by earlier hard deletes are left as they are, pending a production check. No migration, backfill or cleanup.
 
 ## Governance
 
