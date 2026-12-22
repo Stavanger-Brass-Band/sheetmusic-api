@@ -83,6 +83,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <param name="userId">The id of an existing Admin of the organization</param>
     /// <param name="cancellationToken"></param>
     /// <response code="204">The Admin's account is active again</response>
+    /// <response code="400">The account could not be updated</response>
     /// <response code="401">Authorization header is invalid or missing</response>
     /// <response code="403">The caller is not a platform admin</response>
     /// <response code="404">Organization not found, or the user is not an Admin of it</response>
@@ -90,8 +91,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [Authorize(Roles = Roles.PlatformAdmin)]
     [HttpPut("organizations/{organizationId:guid}/admins/{userId:guid}/activate")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> ActivateAdmin(Guid organizationId, Guid userId, CancellationToken cancellationToken)

@@ -36,6 +36,7 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
         ["POST /users/register"] = 201,
         ["POST /projects/{projectIdentifier}/sets"] = 201,
         ["POST /organizations/{organizationId}/admins"] = 204,
+        ["PUT /organizations/{organizationId}/admins/{userId}/activate"] = 204,
         ["DELETE /organizations/{organizationId}"] = 204,
         ["PUT /organizations/{organizationId}/deactivate"] = 204,
         ["PUT /organizations/{organizationId}/activate"] = 204,

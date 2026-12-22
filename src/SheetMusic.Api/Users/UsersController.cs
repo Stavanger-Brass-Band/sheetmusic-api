@@ -261,6 +261,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [Authorize(AuthPolicy.Admin)]
     [HttpGet("users")]
     [ProducesResponseType<ApiUserDetail[]>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetAll()
     {
         var users = await mediator.Send(new GetUserCollection([.. access.AdminOrganizationIds]));
