@@ -28,6 +28,11 @@ public class FakeIndexAdminService : IIndexAdminService
     public bool IndexEnsured { get; private set; }
     public bool IndexCleared { get; private set; }
 
+    /// <summary>When set, every search throws this instead of matching, like an unavailable service.</summary>
+    public Exception? SearchFailure { get; set; }
+
+    public string? LastSearchText { get; private set; }
+
     public Task ClearIndexAsync<T>()
     {
         IndexCleared = true;
@@ -64,7 +69,11 @@ public class FakeIndexAdminService : IIndexAdminService
         var mock = new Mock<SearchClient>();
 
         mock.Setup(c => c.SearchAsync<T>(It.IsAny<string>(), It.IsAny<SearchOptions>(), It.IsAny<CancellationToken>()))
-            .ReturnsAsync((string searchText, SearchOptions options, CancellationToken _) => BuildSearchResponse<T>(searchText, options?.Filter));
+            .ReturnsAsync((string searchText, SearchOptions options, CancellationToken _) =>
+            {
+                LastSearchText = searchText;
+                return SearchFailure is null ? BuildSearchResponse<T>(searchText, options?.Filter) : throw SearchFailure;
+            });
 
         return mock.Object;
     }
@@ -80,7 +89,7 @@ public class FakeIndexAdminService : IIndexAdminService
     }
 
     /// <summary>
-    /// Mimics the fuzzy "AND" query built by <c>SearchForPart.Handler</c>: fragments are joined with
+    /// Mimics the fuzzy "AND" query built by <see cref="PartSearchQuery"/>: escaped words are joined with
     /// " AND " and a trailing "~" is appended to request a fuzzy match. Only <see cref="PartIndex"/> is
     /// supported today, matching against PartName and Aliases (both SearchableField in the real index).
     /// The only filter supported is the <c>search.in(organizationId, '...', ',')</c> built by <c>PartSearchFilter</c>;
@@ -101,7 +110,9 @@ public class FakeIndexAdminService : IIndexAdminService
 
         var terms = searchText
             .TrimEnd('~')
-            .Split(" AND ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            .Split(" AND ", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Select(term => Regex.Replace(term, @"\\(.)", "$1"))
+            .ToArray();
 
         if (terms.Length == 0)
             return new List<T>();

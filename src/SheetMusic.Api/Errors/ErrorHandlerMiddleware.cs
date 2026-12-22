@@ -36,6 +36,14 @@ public class ErrorHandlerMiddleware(RequestDelegate next, ILogger<ErrorHandlerMi
 
             await WriteProblemDetailsAsync(context, error);
         }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            // The caller went away, so there is nobody to answer and nothing has failed.
+            logger.LogInformation("Request was cancelled by the caller");
+
+            if (!context.Response.HasStarted)
+                context.Response.StatusCode = StatusCodes.Status499ClientClosedRequest;
+        }
         catch (Exception ex)
         {
             logger.LogError(ex, "Unhandled error occured");

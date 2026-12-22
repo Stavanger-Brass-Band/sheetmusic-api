@@ -15,6 +15,7 @@ using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Parts;
@@ -93,10 +94,12 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
+    /// <response code="500">The search service is unavailable or rejected the query</response>
+    /// <param name="cancellationToken">Cancelled when the caller aborts the request</param>
     [HttpGet("parts/index")]
-    public async Task<ActionResult<ApiPart>> SearchForPartInIndex(string searchTerm)
+    public async Task<ActionResult<ApiPart>> SearchForPartInIndex(string searchTerm, CancellationToken cancellationToken)
     {
-        var part = await mediator.Send(new SearchForPart(searchTerm));
+        var part = await mediator.Send(new SearchForPart(searchTerm), cancellationToken);
         if (part == null) return NotFound();
 
         if (await AuthorizeManagePartAsync(part, searchTerm) is { } denied)

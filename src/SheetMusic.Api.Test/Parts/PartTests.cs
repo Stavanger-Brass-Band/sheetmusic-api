@@ -1,8 +1,12 @@
-﻿using FluentAssertions;
+﻿using Azure;
+using FluentAssertions;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Errors;
 using SheetMusic.Api.Parts;
 using SheetMusic.Api.Parts.ViewModels;
 using SheetMusic.Api.Test.Infrastructure;
@@ -659,6 +663,66 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         var response = await adminClient.GetAsync($"parts/index?searchTerm={part.Name}");
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData(503)]
+    [InlineData(400)]
+    public async Task SearchForPart_ShouldReturn500AndLogError_WhenSearchFails(int searchStatus)
+    {
+        var logger = new RecordingLogger<ErrorHandlerMiddleware>();
+        using var isolatedFactory = new SheetMusicWebAppFactory();
+        using var loggingFactory = isolatedFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<ILogger<ErrorHandlerMiddleware>>(logger)));
+        var client = loggingFactory.CreateClient();
+        client.DefaultRequestHeaders.Add("Authorization", AuthTokenUtilities.WrapAuthToken(TestUser.Administrator));
+        var failure = new RequestFailedException(searchStatus, "Search failed");
+        isolatedFactory.FakeIndexAdmin.SearchFailure = failure;
+
+        var response = await client.GetAsync("parts/index?searchTerm=cornet");
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        logger.Levels.Should().ContainSingle().Which.Should().Be(LogLevel.Error);
+        logger.Exceptions.Should().ContainSingle().Which.Should().BeSameAs(failure);
+    }
+
+    [Fact]
+    public async Task SearchForPart_ShouldSearchForEachWord_WhenTermContainsSlash()
+    {
+        const string alias = "TUBULAR BELLS / XYLOPHONE";
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var createResponse = await adminClient.PostAsJsonAsync("parts", new { Name = $"klokkespill-{Guid.NewGuid():N}", SortOrder = 1, Indexable = true });
+        var part = await createResponse.Content.ReadFromJsonAsync<ApiPart>(JsonDefaults.Options);
+        await adminClient.PostAsJsonAsync($"parts/{part!.Id}/aliases?alias={Uri.EscapeDataString(alias)}", new { });
+        (await adminClient.PostAsync("parts/index", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var response = await adminClient.GetAsync($"parts/index?searchTerm={Uri.EscapeDataString(alias)}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadFromJsonAsync<ApiPart>(JsonDefaults.Options))!.Id.Should().Be(part.Id);
+        factory.FakeIndexAdmin.LastSearchText.Should().Be("TUBULAR AND BELLS AND XYLOPHONE~");
+    }
+
+    // The fake search client accepts any text, so the Lucene syntax is asserted here.
+    [Theory]
+    [InlineData("Solo:Cornet (1/2)", @"Solo\:Cornet AND 1 AND 2~")]
+    [InlineData("Drums OR Percussion", "Drums AND or AND Percussion~")]
+    [InlineData("/ ( : )", null)]
+    public void PartSearchQuery_ShouldBuildValidQueryText(string searchTerm, string? expected)
+    {
+        PartSearchQuery.Build([searchTerm]).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task SearchForPart_ShouldReturn404_WhenTermIsOnlyPunctuation()
+    {
+        using var isolatedFactory = new SheetMusicWebAppFactory();
+        var client = isolatedFactory.CreateClientWithTestToken(TestUser.Administrator);
+
+        var response = await client.GetAsync($"parts/index?searchTerm={Uri.EscapeDataString("/ ( : )")}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        isolatedFactory.FakeIndexAdmin.LastSearchText.Should().BeNull("nothing searchable was entered");
     }
 
     [Fact]
