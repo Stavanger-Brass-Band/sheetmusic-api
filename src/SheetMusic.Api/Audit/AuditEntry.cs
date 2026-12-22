@@ -12,7 +12,10 @@ public sealed record AuditEntry(string Action, string TargetType)
 {
     public Guid? TargetId { get; init; }
 
-    /// <summary>The organization whose Admins may see the event. Leave <c>null</c> for platform and account events.</summary>
+    /// <summary>
+    /// The organization whose Admins may see the event. Leave <c>null</c> for platform and account events only; use
+    /// <see cref="Database.Entities.AuditEvent.UnknownOrganizationId"/> when finding the organization failed.
+    /// </summary>
     public Guid? OrganizationId { get; init; }
 
     public Guid? BandId { get; init; }

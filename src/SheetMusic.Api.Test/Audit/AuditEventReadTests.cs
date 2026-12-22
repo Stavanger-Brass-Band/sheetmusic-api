@@ -103,7 +103,21 @@ public class AuditEventReadTests(SheetMusicWebAppFactory factory) : IClassFixtur
         ids.Should().BeEquivalentTo(visible.Select(e => e.Id));
     }
 
-    /// <summary>Also fails when a platform-admin-only endpoint is added without listing it in the query.</summary>
+    /// <summary>Events stored before refusals on platform endpoints stopped getting the caller's organization.</summary>
+    [Fact]
+    public async Task StoredPlatformEndpointRefusalWithOrganization_ShouldBeReadAsAPlatformEvent()
+    {
+        var organizationId = await CreateOrganizationAsync();
+        var organizationAdmin = await CreateUserAsync((organizationId, Roles.Admin));
+        var platformAdmin = await CreatePlatformAdminAsync();
+        var actor = Guid.NewGuid();
+        var stored = Event(actor, "endpoint.organizations.deleteorganization", organizationId, outcome: AuditOutcome.Refused);
+        await SeedAsync(stored);
+
+        (await IdsAsync(platformAdmin, $"platform/audit-events?actorUserId={actor}")).Should().Equal(stored.Id);
+        (await IdsAsync(organizationAdmin, $"organizations/{organizationId}/audit-events")).Should().BeEmpty();
+    }
+
     [Fact]
     public async Task PlatformEndpoint_ShouldOnlyExposeRefusalsOfPlatformAdminEndpoints_AmongThoseWithoutOrganization()
     {

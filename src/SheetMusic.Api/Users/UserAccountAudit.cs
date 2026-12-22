@@ -1,4 +1,5 @@
 using SheetMusic.Api.Audit;
+using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Collections.Generic;
@@ -54,10 +55,12 @@ public sealed class UserAccountAudit(AuditLog auditLog, UserAdministrationAccess
 
     /// <summary>
     /// Records refused <paramref name="actions"/>. Call it outside the transaction operation. Never throws.
+    /// If the organizations can't be read, the event gets <see cref="AuditEvent.UnknownOrganizationId"/>: without one
+    /// it would be read as an account event in the platform log.
     /// </summary>
     public async Task RecordRefusedAsync(ClaimsPrincipal caller, Guid userId, string reasonCode, params string[] actions)
     {
-        IReadOnlyList<Guid> organizationIds = [];
+        IReadOnlyList<Guid> organizationIds;
         try
         {
             organizationIds = await GetOrganizationIdsAsync(caller, userId, CancellationToken.None);
@@ -65,6 +68,7 @@ public sealed class UserAccountAudit(AuditLog auditLog, UserAdministrationAccess
         catch (Exception ex)
         {
             logger.LogError(ex, "Failed to find the organizations of a refused account action on user {UserId}", userId);
+            organizationIds = [AuditEvent.UnknownOrganizationId];
         }
 
         foreach (var entry in actions.SelectMany(action => CreateEntries(action, userId, organizationIds)))

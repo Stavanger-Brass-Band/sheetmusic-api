@@ -1,4 +1,5 @@
 using MediatR;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Audit.RequestModels;
 using SheetMusic.Api.Audit.ViewModels;
@@ -12,7 +13,8 @@ using System.Threading.Tasks;
 namespace SheetMusic.Api.Audit.Queries;
 
 /// <summary>
-/// The platform's audit log (#691): platform and account events, and platform-admin actions on organizations.
+/// The platform's audit log (#691): platform and account events, platform-admin actions on organizations, and
+/// refused requests to platform endpoints.
 /// Everything done inside an organization stays out of it (#601, decision 1). For platform admins only.
 /// </summary>
 public class GetPlatformAuditEvents(AuditEventFilter filter) : IRequest<ApiAuditEventPage>
@@ -33,34 +35,22 @@ public class GetPlatformAuditEvents(AuditEventFilter filter) : IRequest<ApiAudit
         SetAudit.InvalidPartFileDeleted
     ];
 
-    /// <summary>
-    /// The <c>endpoint.*</c> names of the endpoints only a platform admin can call. A 403 anywhere else can have no
-    /// organization and still be about one, e.g. when the caller is in several, so those stay hidden.
-    /// </summary>
-    private static readonly string[] PlatformAdminEndpoints =
-    [
-        "endpoint.auditevents.getplatformauditevents",
-        "endpoint.invalidpartfiles.getinvalidpartfiles",
-        "endpoint.invalidpartfiles.removeinvalidpartfile",
-        "endpoint.organizations.activateadmin",
-        "endpoint.organizations.activateorganization",
-        "endpoint.organizations.appointfirstadmin",
-        "endpoint.organizations.createorganization",
-        "endpoint.organizations.deactivateorganization",
-        "endpoint.organizations.deleteorganization",
-        "endpoint.users.getuserswithoutmemberships"
-    ];
-
     public AuditEventFilter Filter { get; } = filter;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<GetPlatformAuditEvents, ApiAuditEventPage>
+    public class Handler(SheetMusicContext db, IActionDescriptorCollectionProvider actions) : IRequestHandler<GetPlatformAuditEvents, ApiAuditEventPage>
     {
         // A platform admin has no tenant: the bypass is approved, and the Where below is what keeps organizations apart.
-        public Task<ApiAuditEventPage> Handle(GetPlatformAuditEvents request, CancellationToken cancellationToken) =>
-            db.AuditEvents.IgnoreQueryFilters()
+        // Refusals on platform endpoints are included whatever their organization: older events got the caller's.
+        // Other 403s without an organization can still be about one, e.g. when the caller is in several.
+        public Task<ApiAuditEventPage> Handle(GetPlatformAuditEvents request, CancellationToken cancellationToken)
+        {
+            var platformRefusals = PlatformEndpoints.RefusalActions(actions);
+
+            return db.AuditEvents.IgnoreQueryFilters()
                 .Where(e => PlatformAdminActions.Contains(e.Action)
-                    || (e.OrganizationId == null
-                        && (!e.Action.StartsWith("endpoint.") || PlatformAdminEndpoints.Contains(e.Action))))
+                    || platformRefusals.Contains(e.Action)
+                    || (e.OrganizationId == null && !e.Action.StartsWith("endpoint.")))
                 .ToPageAsync(request.Filter, cancellationToken);
+        }
     }
 }

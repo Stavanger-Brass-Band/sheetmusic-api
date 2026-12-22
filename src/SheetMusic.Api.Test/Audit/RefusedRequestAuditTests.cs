@@ -70,18 +70,31 @@ public class RefusedRequestAuditTests(SheetMusicWebAppFactory factory) : IClassF
     }
 
     [Fact]
-    public async Task Denial_ShouldNeverBeRecordedInAnOrganizationTheCallerIsNotIn()
+    public async Task DenialOnAPlatformEndpoint_ShouldBeAPlatformEvent_WhicheverOrganizationItNames()
     {
         var otherOrganizationId = await CreateOrganizationAsync();
         var user = await CreateUserAsync((Roles.Admin, Sbb, null));
+        var client = OrganizationClient(user);
 
-        var response = await OrganizationClient(user)
-            .PostAsJsonAsync($"organizations/{otherOrganizationId}/admins", new { UserId = user.Identifier });
+        var responses = new[]
+        {
+            await client.GetAsync("platform/audit-events"),
+            await client.PutAsync($"organizations/{Sbb}/deactivate", null),
+            await client.DeleteAsync($"organizations/{otherOrganizationId}")
+        };
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        var audited = (await EventsByAsync(user)).Should().ContainSingle().Subject;
-        audited.OrganizationId.Should().Be(Sbb);
-        audited.TargetId.Should().Be(otherOrganizationId);
+        responses.Should().AllSatisfy(response => response.StatusCode.Should().Be(HttpStatusCode.Forbidden));
+        var audited = await EventsByAsync(user);
+        audited.Should().HaveCount(3).And.OnlyContain(e => e.OrganizationId == null && e.BandId == null);
+        audited.Select(e => e.RouteIds).Should().BeEquivalentTo(
+            null, $"organizationId={Sbb}", $"organizationId={otherOrganizationId}");
+
+        var platformAdmin = await CreateUserAsync();
+        await AddPlatformAdminRoleAsync(platformAdmin);
+        (await ReadIdsAsync(platformAdmin, $"platform/audit-events?actorUserId={user.Identifier}"))
+            .Should().BeEquivalentTo(audited.Select(e => e.Id));
+        (await ReadIdsAsync(user, $"organizations/{Sbb}/audit-events?actorUserId={user.Identifier}"))
+            .Should().BeEmpty();
     }
 
     [Fact]
