@@ -1,5 +1,7 @@
 using FluentAssertions;
 using MediatR;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -1253,14 +1255,21 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    [Fact]
-    public async Task GetPartsAsZip_ShouldNotReturnOk_WhenInvalidToken()
+    [Theory]
+    [InlineData("")]
+    [InlineData("?downloadToken=invalid")]
+    public async Task GetPartsAsZip_ShouldReturnBadRequestProblemDetails_WhenTokenIsMissingOrInvalid(string query)
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
         var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
 
-        var response = await adminClient.GetAsync($"sheetmusic/sets/{testSet.Id}/zip?downloadToken=invalid");
-        response.StatusCode.Should().NotBe(HttpStatusCode.OK);
+        var response = await adminClient.GetAsync($"sheetmusic/sets/{testSet.Id}/zip{query}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        problem!.Status.Should().Be(StatusCodes.Status400BadRequest);
+        problem.Detail.Should().Be("Download token must be provided and valid");
     }
 
     [Fact]

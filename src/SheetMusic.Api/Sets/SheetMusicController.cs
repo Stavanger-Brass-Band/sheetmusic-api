@@ -451,13 +451,13 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="cancellationToken">The request cancellation token</param>
     /// <returns>Zipped collection of parts</returns>
     /// <response code="200">The zipped collection of parts</response>
-    /// <response code="406">If the download token is missing or invalid</response>
+    /// <response code="400">If the download token is missing or invalid</response>
     /// <response code="404">Set not found, or an anonymous caller's download token is unknown</response>
     [AllowAnonymous]
     [Produces("application/zip")]
     [HttpGet("sets/{setIdentifier}/zip")]
     [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(void), StatusCodes.Status406NotAcceptable)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetPartsForSetAzZip(string setIdentifier, string downloadToken, CancellationToken cancellationToken)
     {
@@ -470,7 +470,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
 
         if (string.IsNullOrEmpty(downloadToken) || !TryConsumeDownloadToken(set.Id, downloadToken))
         {
-            return new BadRequestObjectResult("Download token must be provided and valid");
+            return BadRequest(new ProblemDetails { Detail = "Download token must be provided and valid" });
         }
 
         var zipStream = await mediator.Send(new GetPartsZipAsStream(setIdentifier), cancellationToken);
