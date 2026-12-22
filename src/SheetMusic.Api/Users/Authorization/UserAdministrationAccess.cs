@@ -133,7 +133,10 @@ public sealed class UserAdministrationAccess(SheetMusicContext db, ITenantContex
     public Task EnsureAccountActionAllowedAsync(ClaimsPrincipal caller, Guid targetUserId, CancellationToken cancellationToken = default) =>
         EnsureAllowedAsync(caller, targetUserId, UserAccessLevel.ManageAccount, () => new AccountActionForbiddenError(), cancellationToken);
 
-    /// <summary>Users may change their own picture; otherwise this is an account-level action.</summary>
+    /// <summary>
+    /// Users may change their own picture; otherwise this is an account-level action. Call it again inside the
+    /// serializable transaction that writes (#667).
+    /// </summary>
     public async Task EnsureProfilePictureChangeAllowedAsync(ClaimsPrincipal caller, Guid targetUserId, CancellationToken cancellationToken = default)
     {
         if (Guid.TryParse(caller.FindFirstValue(ClaimTypes.Name), out var callerId) && callerId == targetUserId)
