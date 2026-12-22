@@ -4,6 +4,9 @@ namespace SheetMusic.Api.Database.Entities;
 
 public class ApplicationUser : IdentityUser<Guid>
 {
+    // Enforced by the request validators only; the column is unbounded and may hold longer names.
+    public const int NameMaxLength = 200;
+
     public string? DisplayName { get; set; }
     public string? ProfilePictureBlobName { get; set; }
     public Guid? ProfilePictureVersion { get; set; }
