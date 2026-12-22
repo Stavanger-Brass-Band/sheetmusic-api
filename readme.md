@@ -115,6 +115,8 @@ If all of an organization's Admins are inactive, a platform admin can recover it
 
 The `PlatformAdmin` role by itself gives no access to any organization's sheet music.
 
+Permanently deleting a user (`DELETE /users/{id}?hardDelete=true`) also deletes the user's musician records and part assignments in all organizations. The parts themselves are kept.
+
 An organization's last Admin can't have the role removed or be hard-deleted (409) while the organization has bands, sets, parts, categories or other members. Deactivating (or soft deleting) that Admin is allowed; the membership remains, and the organization can be recovered as described above.
 
 ## Removing broken part files (#637)

@@ -33,8 +33,8 @@ namespace SheetMusic.Api.Database;
 /// <item>Last-Admin guard (#602, <c>OrganizationAdmins.EnsureNotLastAdminAsync</c>): checks whether the organization
 /// holds anything, possibly outside the caller's tenant (hard delete). No rows are returned; it only decides a
 /// generic 409.</item>
-/// <item>Hard delete of a user (#634, <c>DeleteUser</c>): detaches that user's musicians in every organization,
-/// since each references the user. No rows are returned.</item>
+/// <item>Hard delete of a user (#634, #651, <c>DeleteUser</c>): deletes that user's musicians and their part
+/// assignments in every organization. No rows are returned.</item>
 /// <item>Part deletion (#679, <c>DeletePart</c>): after resolving the part within the tenant, checks for set and
 /// musician links anywhere, since deleting cascades to them. No rows are returned; it only decides a generic 409.</item>
 /// <item>Anonymous organization profile by slug (#518, <c>GetPublicOrganizationProfile</c>): a dedicated read of
