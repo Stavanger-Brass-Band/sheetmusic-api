@@ -898,7 +898,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var anonymousClient = factory.CreateClient();
         var response = await anonymousClient.GetAsync($"sheetmusic/sets/{testSet.Title}/parts/{part.Name}/pdf?downloadToken={token}");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
-        factory.BlobMock.Verify(b => b.GetMusicPartContentAsync(It.Is<PartRelatedToSet>(r => r.SetId == testSet.Id && r.PartId == part.Id && r.OrganizationId == TenantSeed.StavangerBrassBandOrganizationId)), Times.Once);
+        factory.BlobMock.Verify(b => b.GetMusicPartContentAsync(It.Is<PartRelatedToSet>(r => r.SetId == testSet.Id && r.PartId == part.Id &&         r.OrganizationId == TenantSeed.StavangerBrassBandOrganizationId), It.Is<CancellationToken>(t => t.CanBeCanceled)), Times.Once);
         (await anonymousClient.GetAsync($"sheetmusic/sets/{testSet.Title}/parts/{part.Name}/pdf?downloadToken={token}"))
             .StatusCode.Should().NotBe(HttpStatusCode.OK);
     }
@@ -1000,6 +1000,9 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         changedPart.MusicPartId.Should().Be(parts[1].Id);
         (await adminClient.GetAsync($"sheetmusic/sets/{testSet.Id}/parts/{parts[0].Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
         replacementPdf.Should().Equal(originalPdf);
+        factory.BlobMock.Verify(blob => blob.GetMusicPartContentStreamAsync(
+            It.Is<PartRelatedToSet>(relation => relation.SetId == testSet.Id && relation.PartId == parts[0].Id),
+            It.Is<CancellationToken>(token => token.CanBeCanceled)), Times.Once);
         factory.BlobMock.Verify(blob => blob.DeletePartContentAsync(
             It.Is<PartRelatedToSet>(relation => relation.SetId == testSet.Id && relation.PartId == parts[0].Id && relation.OrganizationId == TenantSeed.StavangerBrassBandOrganizationId)), Times.Once);
     }
@@ -1115,6 +1118,48 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         await using var verificationDb = new SheetMusicContext(options, TestTenant.For(organizationId));
         var persistedAssignment = await verificationDb.SheetMusicParts.SingleAsync();
         persistedAssignment.MusicPartId.Should().Be(currentPart.Id);
+    }
+
+    [Fact]
+    public async Task ChangePart_ShouldCompleteChange_WhenCancelledAfterReplacementWriteStarts()
+    {
+        var options = new DbContextOptionsBuilder<SheetMusicContext>()
+            .UseInMemoryDatabase($"ChangePartCancellation-{Guid.NewGuid()}")
+            .Options;
+        var organizationId = Guid.NewGuid();
+        var set = new SheetMusicSet(1, "Test set") { OrganizationId = organizationId };
+        var currentPart = new MusicPart { Id = Guid.NewGuid(), Name = "Current", Indexable = true, OrganizationId = organizationId };
+        var replacementPart = new MusicPart { Id = Guid.NewGuid(), Name = "Replacement", Indexable = true, OrganizationId = organizationId };
+        var assignment = new SheetMusicPart { Id = Guid.NewGuid(), SetId = set.Id, MusicPartId = currentPart.Id };
+
+        await using var db = new SheetMusicContext(options, TestTenant.For(organizationId));
+        await db.AddRangeAsync(set, currentPart, replacementPart, assignment);
+        await db.SaveChangesAsync();
+
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(instance => instance.Send(It.IsAny<GetPartOnSet>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(assignment);
+        mediator.Setup(instance => instance.Send(It.IsAny<SheetMusic.Api.Parts.Queries.GetMusicPart>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(replacementPart);
+        using var cancellation = new CancellationTokenSource();
+        var blobClient = new Mock<IBlobClient>();
+        blobClient.Setup(instance => instance.GetMusicPartContentStreamAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("original PDF content")));
+        blobClient.Setup(instance => instance.AddMusicPartContentAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .Returns((PartRelatedToSet _, Stream _, CancellationToken token) =>
+            {
+                cancellation.Cancel();
+                token.ThrowIfCancellationRequested();
+                return Task.CompletedTask;
+            });
+        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object, NullLogger<ChangePartOnSet.Handler>.Instance);
+
+        await handler.Handle(new ChangePartOnSet(set.Id.ToString(), currentPart.Id.ToString(), replacementPart.Id.ToString()), cancellation.Token);
+
+        await using var verificationDb = new SheetMusicContext(options, TestTenant.For(organizationId));
+        (await verificationDb.SheetMusicParts.SingleAsync()).MusicPartId.Should().Be(replacementPart.Id);
+        blobClient.Verify(instance => instance.DeletePartContentAsync(
+            It.Is<PartRelatedToSet>(relation => relation.PartId == replacementPart.Id)), Times.Never);
     }
 
     [Fact]
@@ -1518,6 +1563,22 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
 
         var response = await adminClient.GetAsync("sheetmusic/sets/withoutFiles");
         response.StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task GetSetsThatHasPartsButNoFiles_ShouldPassRequestCancellationToStorage()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        (await FileUploader.UploadOneFile($"{part.Name}.pdf", "pdf content", adminClient, $"sheetmusic/sets/{testSet.Id}/parts/{part.Name}/content?api-version=2.0")).Should().BeTrue();
+
+        var response = await adminClient.GetAsync("sheetmusic/sets/withoutFiles");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        factory.BlobMock.Verify(b => b.HasPdfFileAsync(
+            It.Is<PartRelatedToSet>(identifier => identifier.SetId == testSet.Id),
+            It.Is<CancellationToken>(token => token.CanBeCanceled)));
     }
 
     [Fact]
