@@ -61,10 +61,30 @@ public static class MultipartRequestHelper
             throw new MultipartFileError("Not a multipart request");
 
         var boundary = GetBoundary(MediaTypeHeaderValue.Parse(request.ContentType), FormOptions.DefaultMultipartBoundaryLengthLimit);
-        var reader = new MultipartReader(boundary, request.Body);
+        var cancellationToken = request.HttpContext.RequestAborted;
 
-        // note: this is for a single file, you could also process multiple files
-        var section = await reader.ReadNextSectionAsync();
+        // Buffer the whole body before parsing it, so a truncated upload is rejected before any handler has
+        // started storing the file. Transport errors surface here and are not mistaken for a malformed body.
+        request.EnableBuffering();
+        await request.Body.DrainAsync(cancellationToken);
+        request.Body.Position = 0;
+
+        MultipartSection? section;
+        try
+        {
+            var reader = new MultipartReader(boundary, request.Body);
+
+            // note: this is for a single file, you could also process multiple files
+            section = await reader.ReadNextSectionAsync(cancellationToken);
+
+            // Reading past the file verifies that every part is closed by a boundary.
+            if (section != null)
+                while (await reader.ReadNextSectionAsync(cancellationToken) != null) { }
+        }
+        catch (IOException exception)
+        {
+            throw new InvalidMultipartBodyError(exception);
+        }
 
         if (section == null)
             throw new MultipartFileError("No sections in multipart defined");
@@ -81,6 +101,7 @@ public static class MultipartRequestHelper
         if (string.IsNullOrEmpty(fileName))
             throw new MultipartFileError("No filename defined.");
 
+        section.Body.Position = 0;
         return section.Body;
     }
 }

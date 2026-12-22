@@ -6,6 +6,9 @@ namespace SheetMusic.Api.Users.RequestModels;
 
 public class UserRequest
 {
+    /// <summary>
+    /// Optional id for the new user. Omit it to have one generated; an all-zero id is rejected.
+    /// </summary>
     public Guid? Id { get; set; }
     public string Name { get; set; } = null!;
     [DocumentedAsRequired]
@@ -25,6 +28,9 @@ public class UserRequest
     {
         public Validator()
         {
+            // EF would replace an empty user id with a generated one, leaving the membership on the empty id.
+            RuleFor(r => r.Id)
+                .NotEqual(Guid.Empty).WithMessage("id cannot be empty. Omit it to have one generated.");
             // NotNull, not NotEmpty: an empty password is left to Identity, which reports the failed requirements.
             RuleFor(r => r.Password)
                 .NotNull().WithMessage("Password is required.");

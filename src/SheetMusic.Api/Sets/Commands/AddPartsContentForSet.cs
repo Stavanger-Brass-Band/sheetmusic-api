@@ -51,14 +51,17 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
                 .ToListAsync(cancellationToken);
 
             using var zipArchive = await OpenReadableArchiveAsync(request.ZipFileStream, cancellationToken);
-            foreach (var entry in zipArchive.Entries)
-            {
-                if (string.IsNullOrWhiteSpace(entry.Name))
-                {
-                    logger.LogInformation("Skipping zip directory entry {EntryFullName}", entry.FullName);
-                    continue;
-                }
+            var entries = zipArchive.Entries.Where(entry => !IsNotAPartFile(entry)).ToList();
 
+            // Validate everything up front, so a rejected zip leaves no parts, blobs or aliases behind.
+            foreach (var entry in entries)
+            {
+                await using var candidate = entry.Open();
+                await using var validated = await PdfContent.ReadValidatedAsync(candidate, cancellationToken, entry.Name);
+            }
+
+            foreach (var entry in entries)
+            {
                 logger.LogInformation($"Processing entry {entry.Name}");
 
                 var partName = Path.GetFileNameWithoutExtension(entry.Name);
@@ -129,6 +132,15 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
                 await db.SaveChangesAsync(cancellationToken);
             }
         }
+
+        // Directory entries and the metadata files that macOS and Windows put in zips.
+        private static bool IsNotAPartFile(ZipArchiveEntry entry) =>
+            string.IsNullOrWhiteSpace(entry.Name)
+            || entry.FullName.StartsWith("__MACOSX/", StringComparison.OrdinalIgnoreCase)
+            || entry.Name.StartsWith("._", StringComparison.Ordinal)
+            || entry.Name.Equals(".DS_Store", StringComparison.OrdinalIgnoreCase)
+            || entry.Name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase)
+            || entry.Name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase);
 
         // Parts are saved one at a time, so every entry must be readable before the first one is imported.
         private static async Task<ZipArchive> OpenReadableArchiveAsync(Stream zipFileStream, CancellationToken cancellationToken)

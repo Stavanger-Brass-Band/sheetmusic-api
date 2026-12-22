@@ -231,6 +231,29 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
     }
 
     [Fact]
+    public async Task PartReads_ReportCallerCancellationAsCancellation_NotAsStorageFailure()
+    {
+        var blobClient = CreateBlobClient(azurite.CreateClientFromConnectionString());
+        await blobClient.EnsureContainerExistsAsync();
+        var identifier = new PartRelatedToSet(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await blobClient.AddMusicPartContentAsync(identifier, new MemoryStream(Encoding.UTF8.GetBytes("content")), CancellationToken.None);
+        await using var stream = await blobClient.GetMusicPartContentStreamAsync(identifier);
+        var cancelled = new CancellationToken(canceled: true);
+
+        var open = () => blobClient.GetMusicPartContentStreamAsync(identifier, cancelled);
+        var read = () => stream.ReadAsync(new byte[16], cancelled).AsTask();
+
+        var exists = () => blobClient.HasPdfFileAsync(identifier, cancelled);
+        var download = () => blobClient.GetMusicPartContentAsync(identifier, cancelled);
+
+        await download.Should().ThrowAsync<OperationCanceledException>();
+
+        await open.Should().ThrowAsync<OperationCanceledException>();
+        await read.Should().ThrowAsync<OperationCanceledException>();
+        await exists.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Fact]
     public async Task DeletePartContentAsync_RemovesBothPaths()
     {
         var serviceClient = azurite.CreateClientFromConnectionString();
