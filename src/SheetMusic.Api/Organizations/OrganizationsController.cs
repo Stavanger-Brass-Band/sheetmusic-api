@@ -51,16 +51,24 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <summary>
     /// Appoint an Admin of an organization without an active Admin: typically the first one, right after creating it,
     /// or a replacement when all its Admins are inactive. Platform admin only. While the organization has an active
-    /// Admin, its Admins manage roles with <c>PUT users/{id}/roles</c>. Inactive Admins keep their role.
+    /// Admin who has set a password, its Admins manage roles with <c>PUT users/{id}/roles</c>. Inactive Admins keep
+    /// their role.
     /// </summary>
+    /// <remarks>
+    /// An existing account is appointed immediately. An unknown e-mail given with a name gets an account without a
+    /// password, and is e-mailed a link for setting one, valid for one hour; after that the person can request a new
+    /// link with <c>POST users/forgot-password</c>. The response does not tell whether the e-mail was delivered: call
+    /// again with the same e-mail to resend the invitation. An Admin who has never set a password is replaced by the
+    /// appointment of someone else, losing the Admin role and making the invitation link stop working.
+    /// </remarks>
     /// <param name="organizationId">The organization id</param>
-    /// <param name="request">The existing, active account's e-mail or user id (exactly one)</param>
+    /// <param name="request">The account's e-mail or user id (exactly one), and the name when inviting</param>
     /// <param name="cancellationToken"></param>
-    /// <response code="204">The account is now Admin in the organization</response>
-    /// <response code="400">Neither or both of e-mail and user id given, or the e-mail is invalid</response>
+    /// <response code="204">The account is now Admin in the organization; an invitation was sent if it has no password</response>
+    /// <response code="400">Neither or both of e-mail and user id given, or the e-mail or name is invalid</response>
     /// <response code="401">Authorization header is invalid or missing</response>
     /// <response code="403">The caller is not a platform admin</response>
-    /// <response code="404">Organization or user not found</response>
+    /// <response code="404">Organization not found, or no account and no name to invite with</response>
     /// <response code="409">The organization already has an active Admin, or the user is inactive</response>
     [Authorize(Roles = Roles.PlatformAdmin)]
     [HttpPost("organizations/{organizationId:guid}/admins")]
@@ -70,14 +78,15 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> AppointFirstAdmin(Guid organizationId, [FromBody] AppointFirstAdminRequest request, CancellationToken cancellationToken)
     {
-        await mediator.Send(new AppointFirstAdmin(organizationId, request.Email, request.UserId), cancellationToken);
+        await mediator.Send(new AppointFirstAdmin(organizationId, request.Email, request.UserId, request.Name), cancellationToken);
         return NoContent();
     }
 
     /// <summary>
     /// Reactivate an inactive Admin of an organization that has no active Admin. Platform admin only. No membership is
     /// added. The inactive flag belongs to the account, so this also restores the user's access in any other
-    /// organization they are a member of.
+    /// organization they are a member of. An invited Admin who has not set a password yet does not count as active:
+    /// they lose the Admin role, and links already e-mailed to them stop working.
     /// </summary>
     /// <param name="organizationId">The organization id</param>
     /// <param name="userId">The id of an existing Admin of the organization</param>
@@ -87,7 +96,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="401">Authorization header is invalid or missing</response>
     /// <response code="403">The caller is not a platform admin</response>
     /// <response code="404">Organization not found, or the user is not an Admin of it</response>
-    /// <response code="409">The organization already has an active Admin</response>
+    /// <response code="409">The organization already has an active Admin who has set a password, or the user's account is already active</response>
     [Authorize(Roles = Roles.PlatformAdmin)]
     [HttpPut("organizations/{organizationId:guid}/admins/{userId:guid}/activate")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
