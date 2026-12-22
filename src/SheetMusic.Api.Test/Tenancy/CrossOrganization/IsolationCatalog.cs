@@ -300,10 +300,16 @@ public static class IsolationCatalog
         var client = fixture.CreateClient(platformAdmin);
         foreach (var world in new[] { fixture.OrgA, fixture.OrgB })
         {
-            var response = await client.SendAsync(WithApiVersion(await Json(HttpMethod.Post,
-                $"organizations/{world.OrganizationId}/admins", new { UserId = platformAdmin.Identifier })));
+            var invitee = $"invitee-{Guid.NewGuid():N}@isolation.test";
+            foreach (object appointment in new object[] { new { UserId = platformAdmin.Identifier }, new { Email = invitee, Name = "Isolation invitee" } })
+            {
+                var response = await client.SendAsync(WithApiVersion(await Json(HttpMethod.Post,
+                    $"organizations/{world.OrganizationId}/admins", appointment)));
 
-            response.StatusCode.Should().Be(HttpStatusCode.Conflict, world.Label);
+                response.StatusCode.Should().Be(HttpStatusCode.Conflict, world.Label);
+            }
+
+            (await userManager.FindByEmailAsync(invitee)).Should().BeNull(world.Label);
             (await client.SendAsync(WithApiVersion(await Get($"{Sets}/{world.SetId}")))).StatusCode.Should().Be(HttpStatusCode.NotFound, world.Label);
         }
     }

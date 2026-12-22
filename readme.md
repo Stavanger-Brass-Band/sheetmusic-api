@@ -108,7 +108,11 @@ Migrations are applied automatically at startup (unless the `SkipMigrations` con
 All calls use API version 2.0.
 
 1. A platform admin (`PlatformAdmin` role) creates the organization with `POST /organizations`.
-2. The platform admin appoints an existing, active account as its first Admin with `POST /organizations/{id}/admins` (`{"email": "…"}` or `{"userId": "…"}`). This only works while the organization has no active Admin (otherwise 409).
+2. The platform admin appoints its first Admin with `POST /organizations/{id}/admins`. This only works while the organization has no active Admin who has set a password (otherwise 409).
+   - An existing, active account (`{"email": "…"}` or `{"userId": "…"}`) is appointed immediately.
+   - For a new person, send `{"email": "…", "name": "…"}`. An account without a password is created, made Admin, and e-mailed a link to set the password. The link works for 1 hour; after that the person can request a new one with "forgot password".
+   - Until the person has set a password, call it again with the same address to resend the invitation, or with another address to replace them (for example after a typo). The replaced person loses the Admin membership, and links already sent to them stop working.
+   - The request succeeds even if the e-mail can't be sent (see the API log), so resend if the invitation doesn't arrive.
 3. That Admin creates bands (`POST /organizations/{id}/bands`), adds existing accounts (`POST /users/memberships`) and assigns roles (`PUT /users/{userId}/roles`). New users can register into a band that has self-registration enabled and are then activated by the Admin.
 
 If all of an organization's Admins are inactive, a platform admin can recover it by appointing another Admin (step 2) or by reactivating one of them with `PUT /organizations/{id}/admins/{userId}/activate`. Reactivation is account-wide: the user also regains access in other organizations. Both actions are logged.
