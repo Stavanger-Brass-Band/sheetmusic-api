@@ -6,7 +6,7 @@ namespace SheetMusic.Api.Test.Utility;
 
 public static class TestPdf
 {
-    public static byte[] Create(int pageCount = 1, string? ownerPassword = null, int paddingBytes = 0)
+    public static byte[] Create(int pageCount = 1, string? ownerPassword = null, string? userPassword = null, int paddingBytes = 0)
     {
         using var document = new PdfDocument();
         for (var page = 0; page < pageCount; page++)
@@ -25,6 +25,8 @@ public static class TestPdf
 
         if (ownerPassword is not null)
             document.SecuritySettings.OwnerPassword = ownerPassword;
+        if (userPassword is not null)
+            document.SecuritySettings.UserPassword = userPassword;
 
         using var content = new MemoryStream();
         document.Save(content, false);
