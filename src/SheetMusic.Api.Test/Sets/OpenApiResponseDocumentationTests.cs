@@ -163,6 +163,25 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
         MediaTypes(operations[key][400]).Should().Contain(["application/json", "text/plain"]);
     }
 
+    [Theory]
+    [InlineData("1.0")]
+    [InlineData("2.0")]
+    public async Task OpenApiDocument_ShouldNotRepeatErrorBodiesUnderExtraMediaTypes(string apiVersion)
+    {
+        var operations = await ReadOperationsAsync(apiVersion);
+
+        var problems =
+            from operation in operations
+            from response in operation.Value
+            where response.Key >= 400 && response.Value.TryGetProperty("content", out _)
+            from media in response.Value.GetProperty("content").EnumerateObject()
+            where media.Name == "text/json"
+                || media.Name == "text/plain" && media.Value.GetProperty("schema").TryGetProperty("$ref", out _)
+            select $"{operation.Key} {response.Key}: {media.Name}";
+
+        problems.Should().BeEmpty();
+    }
+
     private async Task<Dictionary<string, Dictionary<int, JsonElement>>> ReadOperationsAsync(string apiVersion)
     {
         var client = factory.CreateClientWithTestToken(TestUser.Testesen);
