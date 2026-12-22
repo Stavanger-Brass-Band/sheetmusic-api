@@ -16,6 +16,8 @@ public static class ConfigKeys
     public const string EmailFrontendBaseUrl = "Email:FrontendBaseUrl";
     public const string RateLimitingForgotPasswordPermitLimit = "RateLimiting:ForgotPassword:PermitLimit";
     public const string RateLimitingForgotPasswordWindowSeconds = "RateLimiting:ForgotPassword:WindowSeconds";
+    public const string RateLimitingResetPasswordPermitLimit = "RateLimiting:ResetPassword:PermitLimit";
+    public const string RateLimitingResetPasswordWindowSeconds = "RateLimiting:ResetPassword:WindowSeconds";
     public const string RateLimitingTokenPermitLimit = "RateLimiting:Token:PermitLimit";
     public const string RateLimitingTokenWindowSeconds = "RateLimiting:Token:WindowSeconds";
     public const string RateLimitingPublicOrganizationPermitLimit = "RateLimiting:PublicOrganization:PermitLimit";
