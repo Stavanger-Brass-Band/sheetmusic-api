@@ -813,6 +813,28 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         isolatedFactory.FakeIndexAdmin.LastSearchText.Should().BeNull("nothing searchable was entered");
     }
 
+    [Theory]
+    [InlineData("", "1.0")]
+    [InlineData("?searchTerm=", "1.0")]
+    [InlineData("?searchTerm=%20%09%20", "1.0")]
+    [InlineData("", "2.0")]
+    [InlineData("?searchTerm=", "2.0")]
+    [InlineData("?searchTerm=%20%09%20", "2.0")]
+    public async Task SearchForPart_ShouldReturn400_WhenTermIsMissingOrBlank(string query, string apiVersion)
+    {
+        var client = factory.CreateClientWithTestToken(TestUser.Administrator);
+        client.DefaultRequestHeaders.Add("x-api-version", apiVersion);
+
+        var response = await client.GetAsync($"parts/index{query}");
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        var problem = JsonSerializer.Deserialize<JsonElement>(body);
+        problem.GetProperty("status").GetInt32().Should().Be(400);
+        problem.GetProperty("title").GetString().Should().Be(nameof(InvalidQueryParametersError));
+        problem.GetProperty("detail").GetString().Should().Contain("searchTerm");
+    }
+
     [Fact]
     public async Task SearchForPart_ShouldBeForbidden_WhenMusikant()
     {

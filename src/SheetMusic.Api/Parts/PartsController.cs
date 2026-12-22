@@ -103,6 +103,7 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// </summary>
     /// <param name="searchTerm">The search term to use when searching</param>
     /// <response code="200">The exact match, or else the best near match</response>
+    /// <response code="400">The search term is missing, empty or only whitespace</response>
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
@@ -113,8 +114,12 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status500InternalServerError)]
-    public async Task<ActionResult<ApiPart>> SearchForPartInIndex(string searchTerm, CancellationToken cancellationToken)
+    public async Task<ActionResult<ApiPart>> SearchForPartInIndex([DocumentedAsRequired] string searchTerm, CancellationToken cancellationToken)
     {
+        // A missing, empty or whitespace-only query value binds as null.
+        if (string.IsNullOrWhiteSpace(searchTerm))
+            throw new InvalidQueryParametersError("The searchTerm query parameter is required and cannot be blank.");
+
         var part = await mediator.Send(new SearchForPart(searchTerm), cancellationToken);
         if (part == null) return NotFound();
 
