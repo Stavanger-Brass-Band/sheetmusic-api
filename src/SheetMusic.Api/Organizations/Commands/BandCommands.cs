@@ -39,7 +39,7 @@ public record AddBand(Guid OrganizationId, BandRequest Request) : IRequest<Band>
     }
 }
 
-/// <summary>Updates the band's name, short name, sort order and inactive flag. Bands are never hard-deleted.</summary>
+/// <summary>Updates the band's name, short name, sort order and inactive flag.</summary>
 public record UpdateBand(Guid OrganizationId, Guid BandId, BandRequest Request) : IRequest<Band>
 {
     public class Handler(SheetMusicContext db) : IRequestHandler<UpdateBand, Band>

@@ -176,11 +176,17 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
             : new[] { $"{setId}/" };
 
         foreach (var prefix in prefixes)
+            await DeleteByPrefixAsync(container, prefix);
+    }
+
+    public Task DeleteOrganizationContentAsync(Guid organizationId) =>
+        DeleteByPrefixAsync(GetContainer(), $"{organizationId}/");
+
+    private static async Task DeleteByPrefixAsync(BlobContainerClient container, string prefix)
+    {
+        await foreach (var blobItem in container.GetBlobsAsync(new GetBlobsOptions { Prefix = prefix }))
         {
-            await foreach (var blobItem in container.GetBlobsAsync(new GetBlobsOptions { Prefix = prefix }))
-            {
-                await container.DeleteBlobIfExistsAsync(blobItem.Name);
-            }
+            await container.DeleteBlobIfExistsAsync(blobItem.Name);
         }
     }
 

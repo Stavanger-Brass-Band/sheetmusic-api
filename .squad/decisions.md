@@ -56,6 +56,13 @@
 **What:** `GetUserCollection` uses `ActiveBandScope.GetListScope()`. With an active band it lists users with a role in that band or any organization-wide role in its organization, only if the caller administers that organization. A reachable band outside the caller's admin organizations gives 200 with an empty list, not 404. Returned roles are not narrowed (#517).
 **Why:** #502: the header only narrows, and 404 is for unknown or unreachable bands.
 
+### 2026-12-22: Check-then-delete runs in a serializable transaction (#589)
+**By:** Gillespie
+**What:** "Delete only when empty" uses `db.ExecuteSerializableAsync` (retrying execution strategy + serializable
+transaction) around the explicit content checks and the delete. Don't rely on FKs: Organization -> Band/Membership
+cascades. The in-memory provider runs without a transaction, so concurrency can only be tested on SQL Server.
+**Why:** Range locks keep content from being added between check and delete; deadlocks are retried and re-checked.
+
 ## Governance
 
 - All meaningful changes require team consensus

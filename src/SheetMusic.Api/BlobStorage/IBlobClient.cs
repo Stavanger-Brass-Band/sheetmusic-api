@@ -13,6 +13,8 @@ public interface IBlobClient
     Task<byte[]> GetMusicPartContentAsync(PartRelatedToSet identifier);
     Task<Stream> GetMusicPartContentStreamAsync(PartRelatedToSet identifier, CancellationToken cancellationToken = default);
     Task DeleteSetContentAsync(Guid setId, Guid? organizationId);
+    /// <summary>Deletes every blob under <c>{organizationId}/</c>. Only for an organization that is being deleted.</summary>
+    Task DeleteOrganizationContentAsync(Guid organizationId);
     Task<bool> HasPdfFileAsync(PartRelatedToSet identifier);
     Task DeletePartContentAsync(PartRelatedToSet identifier);
     Task AddProfilePictureAsync(string blobName, Stream contentStream, CancellationToken cancellationToken);
