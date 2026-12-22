@@ -1,6 +1,7 @@
 ﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
@@ -30,7 +31,8 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
         IMediator mediator,
         SheetMusicContext db,
         SheetMusicAgent agent,
-        PartIndexUpdater indexUpdater) : IRequestHandler<AddPartsContentForSet>
+        PartIndexUpdater indexUpdater,
+        AuditLog auditLog) : IRequestHandler<AddPartsContentForSet>
     {
         public async Task Handle(AddPartsContentForSet request, CancellationToken cancellationToken)
         {
@@ -133,6 +135,7 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
                                 Enabled = true,
                                 MusicPartId = part.Id,
                             });
+                            auditLog.Add(PartAudit.Entry(PartAudit.AliasAdded, part));
                             await db.SaveChangesAsync(cancellationToken);
                             aliasedPartIds.Add(part.Id);
                         }

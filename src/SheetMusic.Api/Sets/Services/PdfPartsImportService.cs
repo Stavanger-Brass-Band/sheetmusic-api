@@ -1,6 +1,7 @@
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
@@ -11,7 +12,7 @@ namespace SheetMusic.Api.Sets.Services;
 /// <summary>
 /// Resolves split PDF parts against the catalog and persists recognized parts on a set.
 /// </summary>
-public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blobClient, SheetMusicAgent agent, PartIndexUpdater indexUpdater)
+public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blobClient, SheetMusicAgent agent, PartIndexUpdater indexUpdater, AuditLog auditLog)
 {
     /// <summary>
     /// Imports recognized PDF part groups into <paramref name="set"/>.
@@ -56,6 +57,7 @@ public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blob
             {
                 var alias = new MusicPartAlias { Id = Guid.NewGuid(), Alias = detectedName, Enabled = true, MusicPartId = part.Id };
                 db.MusicPartAliases.Add(alias);
+                auditLog.Add(PartAudit.Entry(PartAudit.AliasAdded, part));
                 part.Aliases.Add(alias);
                 aliasedPartIds.Add(part.Id);
             }

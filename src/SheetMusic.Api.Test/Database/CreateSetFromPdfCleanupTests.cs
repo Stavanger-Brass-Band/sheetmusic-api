@@ -113,7 +113,7 @@ public class CreateSetFromPdfCleanupTests(SqlServerFixture sqlServer) : IAsyncLi
         metadataExtractor.Setup(e => e.ExtractAsync(It.IsAny<System.Collections.Generic.IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PdfSetMetadata("Cleanup", null, null));
         var importer = new PdfPartsImportService(context, blobClient.Object, new SheetMusicAgent(Mock.Of<IChatClient>(), NullLogger<SheetMusicAgent>.Instance),
-            new PartIndexUpdater(context, new FakeIndexAdminService(), NullLogger<PartIndexUpdater>.Instance));
+            new PartIndexUpdater(context, new FakeIndexAdminService(), NullLogger<PartIndexUpdater>.Instance), TestAuditLog.For(context));
         IRequestHandler<CreateSetFromPdf, SheetMusicSet> handler = new CreateSetFromPdf.Handler(context, blobClient.Object,
             new PdfPartSplitter(recognizer.Object, nameExtractor.Object), metadataExtractor.Object, importer,
             new ActiveBandScope(new HttpContextAccessor(), tenant, context), NullLogger<CreateSetFromPdf.Handler>.Instance);

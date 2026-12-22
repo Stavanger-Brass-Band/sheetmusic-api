@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
@@ -21,15 +22,16 @@ public class AssignSetsToProject(Guid projectId, IReadOnlyList<Guid> setIds) : I
     public Guid ProjectId { get; } = projectId;
     public IReadOnlyList<Guid> SetIds { get; } = setIds;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<AssignSetsToProject>
+    public class Handler(SheetMusicContext db, AuditLog auditLog) : IRequestHandler<AssignSetsToProject>
     {
         public async Task Handle(AssignSetsToProject request, CancellationToken cancellationToken)
         {
-            var organizationId = await db.Projects
+            var project = await db.Projects
                 .Where(p => p.Id == request.ProjectId)
-                .Join(db.Bands, p => p.BandId, b => b.Id, (p, b) => (Guid?)b.OrganizationId)
+                .Join(db.Bands, p => p.BandId, b => b.Id, (p, b) => new { p.BandId, b.OrganizationId })
                 .SingleOrDefaultAsync(cancellationToken)
                 ?? throw new NotFoundError($"projects/{request.ProjectId}", "Project was not found");
+            var organizationId = project.OrganizationId;
 
             // A project only takes sets from its own organization's archive (#503).
             var distinctSetIds = request.SetIds.Distinct().ToList();
@@ -66,6 +68,16 @@ public class AssignSetsToProject(Guid projectId, IReadOnlyList<Guid> setIds) : I
                     SheetMusicSetId = setId,
                     SortOrder = nextSortOrder++
                 }, cancellationToken);
+            }
+
+            if (db.ChangeTracker.HasChanges())
+            {
+                auditLog.Add(new AuditEntry(ProjectAudit.SetsAssigned, ProjectAudit.ProjectTarget)
+                {
+                    TargetId = request.ProjectId,
+                    OrganizationId = organizationId,
+                    BandId = project.BandId
+                });
             }
 
             await db.SaveChangesAsync(cancellationToken);

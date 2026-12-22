@@ -183,9 +183,10 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
     {
         await using var racingDb = CreateContextThatRacesWith(NewPart("Baryton", SbbOrganizationId));
 
-        var act = () => new AddPart.Handler(racingDb, SbbBandScope(), IndexUpdater(racingDb)).Handle(new AddPart("Baryton", 1, true, false, false, null), default);
+        var act = () => new AddPart.Handler(racingDb, SbbBandScope(), IndexUpdater(racingDb), TestAuditLog.For(racingDb)).Handle(new AddPart("Baryton", 1, true, false, false, null), default);
 
         await act.Should().ThrowAsync<PartAlreadyExistsError>();
+        (await db.AuditEvents.IgnoreQueryFilters().CountAsync()).Should().Be(0, "the event rolls back with the rejected insert");
     }
 
     [Fact]
@@ -195,7 +196,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
         await SaveAsync(part);
         await using var racingDb = CreateContextThatRacesWith(NewPart("Baryton", SbbOrganizationId));
 
-        var act = () => new UpdatePart.Handler(racingDb, IndexUpdater(racingDb)).Handle(new UpdatePart(part.Id, "Baryton", 1, true, false, false, null), default);
+        var act = () => new UpdatePart.Handler(racingDb, IndexUpdater(racingDb), TestAuditLog.For(racingDb)).Handle(new UpdatePart(part.Id, "Baryton", 1, true, false, false, null), default);
 
         await act.Should().ThrowAsync<PartAlreadyExistsError>();
     }
@@ -205,7 +206,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
     {
         await using var racingDb = CreateContextThatRacesWith(NewCategory("Hymne", SbbOrganizationId));
 
-        var act = () => new AddCategory.Handler(racingDb, SbbBandScope()).Handle(new AddCategory("Hymne", false), default);
+        var act = () => new AddCategory.Handler(racingDb, SbbBandScope(), TestAuditLog.For(racingDb)).Handle(new AddCategory("Hymne", false), default);
 
         await act.Should().ThrowAsync<CategoryAlreadyExistsError>();
     }
@@ -217,7 +218,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
         await SaveAsync(category);
         await using var racingDb = CreateContextThatRacesWith(NewCategory("Hymne", SbbOrganizationId));
 
-        var act = () => new UpdateCategory.Handler(racingDb).Handle(new UpdateCategory(category.Id, new CategoryRequest { Name = "Hymne" }), default);
+        var act = () => new UpdateCategory.Handler(racingDb, TestAuditLog.For(racingDb)).Handle(new UpdateCategory(category.Id, new CategoryRequest { Name = "Hymne" }), default);
 
         await act.Should().ThrowAsync<CategoryAlreadyExistsError>();
     }

@@ -1,4 +1,5 @@
 using MediatR;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
@@ -14,7 +15,7 @@ public class AddProject(NewProjectRequest request, Guid bandId) : IRequest<Proje
     public Guid BandId { get; } = bandId;
     public NewProjectRequest Request { get; } = request;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<AddProject, Project>
+    public class Handler(SheetMusicContext db, AuditLog auditLog) : IRequestHandler<AddProject, Project>
     {
         public async Task<Project> Handle(AddProject command, CancellationToken cancellationToken)
         {
@@ -32,6 +33,7 @@ public class AddProject(NewProjectRequest request, Guid bandId) : IRequest<Proje
             };
 
             await db.Projects.AddAsync(project, cancellationToken);
+            auditLog.Add(await ProjectAudit.EntryAsync(db, ProjectAudit.Created, project, cancellationToken));
             await db.SaveChangesAsync(cancellationToken);
 
             return project;
