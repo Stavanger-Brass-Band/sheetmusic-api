@@ -237,7 +237,7 @@ public static class IServiceCollectionExtensions
                 options.AddOperationTransformer<OpenApiDefaultValuesTransformer>();
                 options.AddOperationTransformer<HideApiVersionHeaderTransformer>();
                 options.AddOperationTransformer<ODataQueryParamsTransformer>();
-                options.AddOperationTransformer<ResponseContentTransformer>();
+                options.AddOperationTransformer<PipelineResponsesOperationTransformer>();
             });
         }
 

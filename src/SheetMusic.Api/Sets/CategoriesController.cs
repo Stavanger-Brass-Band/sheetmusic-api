@@ -37,13 +37,10 @@ public class CategoriesController(IMediator mediator, IAuthorizationService auth
     /// <param name="queryParams">The OData query parameters specified</param>
     /// <response code="200">A list of categories matching filter, or all categories. Empty list if no matching results</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="400">If the OData query is invalid</response>
-    /// <response code="404">The active band (X-Band-Id) was not found for the caller</response>
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpGet("categories")]
+    [ProducesResponseType<List<ApiCategory>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<List<ApiCategory>>> GetCategoryList([FromQuery] ODataQueryParams queryParams)
     {
         var results = await mediator.Send(new GetCategoryCollection(queryParams));
@@ -58,10 +55,9 @@ public class CategoriesController(IMediator mediator, IAuthorizationService auth
     /// <response code="200">The category matching the identifier</response>
     /// <response code="404">Category not found</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpGet("categories/{categoryIdentifier}")]
+    [ProducesResponseType<ApiCategory>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ApiCategory>> GetCategory(string categoryIdentifier)
     {
         var category = await mediator.Send(new GetCategory(categoryIdentifier));
@@ -82,15 +78,12 @@ public class CategoriesController(IMediator mediator, IAuthorizationService auth
     /// <response code="409">A category with the same name already exists</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
-    /// <response code="404">The active band (X-Band-Id) was not found for the caller</response>
     [Authorize(AuthPolicy.ManageMusic)]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [HttpPost("categories")]
+    [ProducesResponseType<ApiCategory>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    [HttpPost("categories")]
     public async Task<ActionResult<ApiCategory>> AddNewCategory(CategoryRequest request)
     {
         // Categories are created in Stavanger Brass Band (see AddCategory).
@@ -113,15 +106,12 @@ public class CategoriesController(IMediator mediator, IAuthorizationService auth
     /// <response code="409">A different category with the same name already exists</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
-    /// <response code="400">If provided input is invalid. Should include a body with ProblemDetails-formatted errors.</response>
     [Authorize(AuthPolicy.ManageMusic)]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [HttpPut("categories/{categoryIdentifier}")]
+    [ProducesResponseType<ApiCategory>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    [HttpPut("categories/{categoryIdentifier}")]
     public async Task<ActionResult<ApiCategory>> UpdateCategory(string categoryIdentifier, CategoryRequest request)
     {
         var category = await mediator.Send(new GetCategory(categoryIdentifier));
@@ -153,12 +143,10 @@ public class CategoriesController(IMediator mediator, IAuthorizationService auth
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
+    [HttpDelete("categories/{categoryIdentifier}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    [HttpDelete("categories/{categoryIdentifier}")]
     public async Task<ActionResult> DeleteCategory(string categoryIdentifier)
     {
         var category = await mediator.Send(new GetCategory(categoryIdentifier));

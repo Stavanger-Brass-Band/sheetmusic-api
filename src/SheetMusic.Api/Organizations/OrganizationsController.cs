@@ -39,10 +39,8 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="409">The slug is already used by another organization</response>
     [Authorize(Roles = Roles.PlatformAdmin)]
     [HttpPost("organizations")]
-    [ProducesResponseType(typeof(ApiOrganization), StatusCodes.Status201Created)]
+    [ProducesResponseType<ApiOrganization>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ApiOrganization>> CreateOrganization([FromBody] CreateOrganizationRequest request)
     {
@@ -68,8 +66,6 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [HttpPost("organizations/{organizationId:guid}/admins")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> AppointFirstAdmin(Guid organizationId, [FromBody] AppointFirstAdminRequest request, CancellationToken cancellationToken)
@@ -96,8 +92,6 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [HttpPut("organizations/{organizationId:guid}/admins/{userId:guid}/activate")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> ActivateAdmin(Guid organizationId, Guid userId, CancellationToken cancellationToken)
@@ -111,8 +105,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="401">Authorization header is invalid or missing</response>
     /// <response code="404">Organization not found, or the caller is not a member</response>
     [HttpGet("organizations/{organizationId:guid}")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<ApiOrganization>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ApiOrganization>> GetOrganization(Guid organizationId)
     {
@@ -129,10 +122,9 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="403">The caller is a member but not Admin in the organization</response>
     /// <response code="404">Organization not found, or the caller is not a member</response>
     [HttpPut("organizations/{organizationId:guid}")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiOrganization>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(void), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ApiOrganization>> UpdateOrganization(Guid organizationId, [FromBody] UpdateOrganizationRequest request)
     {
@@ -154,8 +146,6 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [Authorize(Roles = Roles.PlatformAdmin)]
     [HttpDelete("organizations/{organizationId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> DeleteOrganization(Guid organizationId, CancellationToken cancellationToken)
@@ -175,8 +165,6 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [Authorize(Roles = Roles.PlatformAdmin)]
     [HttpPut("organizations/{organizationId:guid}/deactivate")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeactivateOrganization(Guid organizationId, CancellationToken cancellationToken)
     {
@@ -192,8 +180,6 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [Authorize(Roles = Roles.PlatformAdmin)]
     [HttpPut("organizations/{organizationId:guid}/activate")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ActivateOrganization(Guid organizationId, CancellationToken cancellationToken)
     {
@@ -207,15 +193,14 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="401">Authorization header is invalid or missing</response>
     /// <response code="403">The caller is a member but not Admin in the organization</response>
     /// <response code="404">Organization not found, or the caller is not a member</response>
-    /// <response code="424">Blob storage could not store the logo</response>
+    /// <response code="424">The logo could not be stored in blob storage</response>
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(OrganizationLogoFormat.MaxFileSize + 64 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = OrganizationLogoFormat.MaxFileSize + 64 * 1024)]
     [HttpPut("organizations/{organizationId:guid}/logo")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiOrganization>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(void), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<ActionResult<ApiOrganization>> UploadLogo(Guid organizationId, [FromForm] OrganizationLogoUploadRequest request, CancellationToken cancellationToken)
@@ -239,11 +224,10 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="304">The cached logo is current</response>
     /// <response code="401">Authorization header is invalid or missing</response>
     /// <response code="404">Organization or logo not found, or the caller is not a member</response>
-    /// <response code="424">Blob storage could not be read</response>
+    /// <response code="424">The logo could not be read from blob storage</response>
     [HttpGet("organizations/{organizationId:guid}/logo")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status304NotModified)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(void), StatusCodes.Status304NotModified)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> GetLogo(Guid organizationId, CancellationToken cancellationToken)
@@ -265,9 +249,8 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicies.PublicOrganization)]
     [HttpGet("organizations/by-slug/{slug}")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType<ApiPublicOrganization>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<ActionResult<ApiPublicOrganization>> GetPublicOrganization(string slug, CancellationToken cancellationToken) =>
         new ApiPublicOrganization(await mediator.Send(new GetPublicOrganizationProfile(slug), cancellationToken));
 
@@ -278,16 +261,15 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="200">The logo image</response>
     /// <response code="304">The cached logo is current</response>
     /// <response code="404">No active organization with this slug, or it has no logo</response>
-    /// <response code="424">Blob storage could not be read</response>
+    /// <response code="424">The logo could not be read from blob storage</response>
     /// <response code="429">Too many requests from this client</response>
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicies.PublicOrganization)]
     [HttpGet("organizations/by-slug/{slug}/logo")]
-    [ProducesResponseType(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status304NotModified)]
+    [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(void), StatusCodes.Status304NotModified)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
-    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     public async Task<IActionResult> GetPublicLogo(string slug, [FromQuery] string? v, CancellationToken cancellationToken)
     {
         var logo = await mediator.Send(new GetPublicOrganizationLogo(slug), cancellationToken);
@@ -315,8 +297,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="404">Organization or logo not found, or the caller is not a member</response>
     [HttpDelete("organizations/{organizationId:guid}/logo")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(void), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> RemoveLogo(Guid organizationId, CancellationToken cancellationToken)
     {
