@@ -68,6 +68,8 @@ public class UpdateUser(Guid userId, ClaimsPrincipal authenticatedUser, UpdateUs
 
                     if (!result.Succeeded)
                         throw PasswordRequirementsNotMetError.FromFailedResult(result, ApiPasswordRequirements.FromPasswordOptions(identityOptions.Value.Password));
+
+                    await db.RevokeRefreshTokensAsync(userToChange.Id, cancellationToken);
                 }
             }, cancellationToken);
         }

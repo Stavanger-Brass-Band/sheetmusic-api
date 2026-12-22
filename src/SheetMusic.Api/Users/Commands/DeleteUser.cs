@@ -27,8 +27,14 @@ public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool har
         public async Task Handle(DeleteUser request, CancellationToken cancellationToken)
         {
             ApplicationUser user = null!;
+            var hardDeleteWritten = false;
             await db.ExecuteSerializableAsync(async () =>
             {
+                // A retry after a commit that succeeded but was reported as failed (#670). `user` is still the one
+                // that attempt deleted, for the blob cleanup. If the user remains, it rolled back: check everything again.
+                if (hardDeleteWritten && await userManager.FindByIdAsync(request.UserId.ToString()) is null)
+                    return;
+
                 await access.EnsureAccountActionAllowedAsync(request.AuthenticatedUser, request.UserId, cancellationToken);
                 user = await FindUserAsync();
 
@@ -43,6 +49,7 @@ public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool har
                 await EnsureNotLastAdminAnywhereAsync();
                 await DetachMusiciansAsync(request.UserId, cancellationToken);
                 EnsureSucceeded(await userManager.DeleteAsync(user));
+                hardDeleteWritten = true;
             }, cancellationToken);
 
             if (request.HardDelete && user.ProfilePictureBlobName is not null)

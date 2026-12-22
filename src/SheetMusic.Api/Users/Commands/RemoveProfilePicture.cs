@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Identity;
 using SheetMusic.Api.BlobStorage;
+using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Users.Authorization;
@@ -17,7 +18,7 @@ public sealed class RemoveProfilePicture(Guid userId, ClaimsPrincipal authentica
     public Guid UserId { get; } = userId;
     public ClaimsPrincipal AuthenticatedUser { get; } = authenticatedUser;
 
-    public sealed class Handler(UserManager<ApplicationUser> userManager, UserAdministrationAccess access, IBlobClient blobClient, ILogger<Handler> logger) : IRequestHandler<RemoveProfilePicture>
+    public sealed class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access, IBlobClient blobClient, ILogger<Handler> logger) : IRequestHandler<RemoveProfilePicture>
     {
         public async Task Handle(RemoveProfilePicture request, CancellationToken cancellationToken)
         {
@@ -32,16 +33,37 @@ public sealed class RemoveProfilePicture(Guid userId, ClaimsPrincipal authentica
                 throw new NotFoundError($"users/{request.UserId}/profile-picture", "Profile picture not found");
 
             var blobName = user.ProfilePictureBlobName;
-            user.ProfilePictureBlobName = null;
-            user.ProfilePictureVersion = null;
-            var result = await userManager.UpdateAsync(user);
-            if (!result.Succeeded)
+            var readStamp = user.ConcurrencyStamp;
+            string? writtenStamp = null;
+
+            // Checked again in the writing transaction, so the target cannot join another organization in between (#667).
+            await db.ExecuteSerializableAsync(async () =>
             {
-                if (result.Errors.Any(error => error.Code == "ConcurrencyFailure"))
+                var current = await userManager.FindByIdAsync(request.UserId.ToString());
+
+                // A retry after a commit that succeeded but was reported as failed.
+                if (writtenStamp is not null && current?.ConcurrencyStamp == writtenStamp)
+                    return;
+
+                await access.EnsureProfilePictureChangeAllowedAsync(request.AuthenticatedUser, request.UserId, cancellationToken);
+                if (current is null)
+                    throw new NotFoundError($"users/{request.UserId}", "User not found");
+                if (current.ConcurrencyStamp != readStamp)
                     throw new ProfilePictureUpdateConflictError();
 
-                throw new IdentityOperationError(result.Errors.Select(error => error.Description));
-            }
+                current.ProfilePictureBlobName = null;
+                current.ProfilePictureVersion = null;
+                var result = await userManager.UpdateAsync(current);
+                if (!result.Succeeded)
+                {
+                    if (result.Errors.Any(error => error.Code == "ConcurrencyFailure"))
+                        throw new ProfilePictureUpdateConflictError();
+
+                    throw new IdentityOperationError(result.Errors.Select(error => error.Description));
+                }
+
+                writtenStamp = current.ConcurrencyStamp;
+            }, cancellationToken);
 
             try
             {

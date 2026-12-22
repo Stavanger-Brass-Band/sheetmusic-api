@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
@@ -41,7 +42,15 @@ public class Login(string username, string password) : IRequest<ApiAccessTokens>
             var (refreshToken, rawRefreshToken) = AccessTokenFactory.CreateRefreshToken(user.Id, configuration);
             user.LastLoginAt = DateTimeOffset.UtcNow;
             db.RefreshTokens.Add(refreshToken);
-            await db.SaveChangesAsync(cancellationToken);
+            try
+            {
+                await db.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                // The account changed after the password was checked, e.g. a password change. No token is saved.
+                throw new InvalidCredentialsError();
+            }
 
             var (accessToken, expiresAt) = AccessTokenFactory.CreateAccessToken(user.Id, configuration);
 
