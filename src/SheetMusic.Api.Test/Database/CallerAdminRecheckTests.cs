@@ -249,6 +249,7 @@ public class CallerAdminRecheckTests(SqlServerFixture sqlServer) : IAsyncLifetim
         var caller = TestCaller.Principal(callerId, roles);
         var userId = onSelf ? callerId : target.Id;
         var blobs = new Mock<IBlobClient>().Object;
+        var audit = TestAudit.UserAccounts(scope.ServiceProvider, context, access);
 
         switch (write)
         {
@@ -263,22 +264,22 @@ public class CallerAdminRecheckTests(SqlServerFixture sqlServer) : IAsyncLifetim
                 await Send(new AddMember.Handler(context, users, tenant), new AddMember(null, userId, Sbb, TenantSeed.SbbBandId));
                 break;
             case Write.UpdateUser:
-                await Send(new UpdateUser.Handler(users, context, access, Options.Create(new IdentityOptions())),
+                await Send(new UpdateUser.Handler(users, context, access, Options.Create(new IdentityOptions()), audit),
                     new UpdateUser(userId, caller, new UpdateUserRequest { Name = "Changed" }));
                 break;
             case Write.SoftDelete:
             case Write.HardDelete:
-                await Send(new DeleteUser.Handler(users, context, access, blobs, NullLogger<DeleteUser.Handler>.Instance),
+                await Send(new DeleteUser.Handler(users, context, access, blobs, NullLogger<DeleteUser.Handler>.Instance, audit),
                     new DeleteUser(userId, caller, hardDelete: write == Write.HardDelete));
                 break;
             case Write.Deactivate:
-                await Send(new DeactivateUser.Handler(users, context, access), new DeactivateUser(userId, caller));
+                await Send(new DeactivateUser.Handler(users, context, access, audit), new DeactivateUser(userId, caller));
                 break;
             case Write.Activate:
-                await Send(new ActivateUser.Handler(users, context, access), new ActivateUser(userId, caller));
+                await Send(new ActivateUser.Handler(users, context, access, audit), new ActivateUser(userId, caller));
                 break;
             case Write.RemovePicture:
-                await Send(new RemoveProfilePicture.Handler(users, context, access, blobs, NullLogger<RemoveProfilePicture.Handler>.Instance),
+                await Send(new RemoveProfilePicture.Handler(users, context, access, blobs, NullLogger<RemoveProfilePicture.Handler>.Instance, audit),
                     new RemoveProfilePicture(userId, caller));
                 break;
             case Write.UploadPicture:
@@ -288,7 +289,7 @@ public class CallerAdminRecheckTests(SqlServerFixture sqlServer) : IAsyncLifetim
                         await image.SaveAsPngAsync(content);
                     content.Position = 0;
                     var upload = new UploadProfilePicture.Handler(users, context, access, blobs, new ProfilePictureProcessor(),
-                        NullLogger<UploadProfilePicture.Handler>.Instance);
+                        NullLogger<UploadProfilePicture.Handler>.Instance, audit);
                     await upload.Handle(new UploadProfilePicture(userId, caller, content, new ProfilePictureCropRequest { X = 0, Y = 0, Size = 1 }),
                         CancellationToken.None);
                 }

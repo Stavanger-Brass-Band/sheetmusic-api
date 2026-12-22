@@ -76,6 +76,11 @@ public class DeleteUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
 
         failure.Failed.Should().BeTrue();
         (await db.Users.AnyAsync(u => u.Id == target.Id)).Should().BeFalse();
+        // The event survives the account and its memberships.
+        var audited = (await db.AuditEvents.IgnoreQueryFilters().ToListAsync()).Should().ContainSingle().Subject;
+        audited.Action.Should().Be("user.deleted");
+        audited.TargetId.Should().Be(target.Id);
+        audited.OrganizationId.Should().Be(TenantSeed.StavangerBrassBandOrganizationId);
         blobClient.Verify(client => client.DeleteProfilePictureAsync(Blob, It.IsAny<CancellationToken>()), Times.Once);
     }
 
@@ -123,12 +128,14 @@ public class DeleteUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
         await using var services = collection.BuildServiceProvider();
         using var scope = services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var access = new UserAdministrationAccess(context, tenant, scope.ServiceProvider.GetRequiredService<IAuthorizationService>());
         IRequestHandler<DeleteUser> handler = new DeleteUser.Handler(
             scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(),
             context,
-            new UserAdministrationAccess(context, tenant, scope.ServiceProvider.GetRequiredService<IAuthorizationService>()),
+            access,
             blobClient.Object,
-            NullLogger<DeleteUser.Handler>.Instance);
+            NullLogger<DeleteUser.Handler>.Instance,
+            TestAudit.UserAccounts(scope.ServiceProvider, context, access));
         var caller = TestCaller.Principal(callerId);
 
         await handler.Handle(new DeleteUser(target.Id, caller, hardDelete: true), CancellationToken.None);

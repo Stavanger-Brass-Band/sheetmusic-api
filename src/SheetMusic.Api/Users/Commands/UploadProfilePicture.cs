@@ -24,10 +24,23 @@ public sealed class UploadProfilePicture(Guid userId, ClaimsPrincipal authentica
     public Stream Content { get; } = content;
     public ProfilePictureCropRequest Crop { get; } = crop;
 
-    public sealed class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access, IBlobClient blobClient, ProfilePictureProcessor processor, ILogger<Handler> logger) : IRequestHandler<UploadProfilePicture, Guid>
+    public sealed class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access, IBlobClient blobClient,     ProfilePictureProcessor processor, ILogger<Handler> logger, UserAccountAudit audit) : IRequestHandler<UploadProfilePicture, Guid>
     {
         public async Task<Guid> Handle(UploadProfilePicture request, CancellationToken cancellationToken)
         {
+                try
+                {
+                    return await UploadAsync(request, cancellationToken);
+            }
+                catch (ProfilePictureForbiddenError)
+                {
+                    await audit.RecordRefusedAsync(request.AuthenticatedUser, request.UserId, UserAccountAudit.ForbiddenReason, UserAccountAudit.PictureUploaded);
+                    throw;
+            }
+            }
+
+            private async Task<Guid> UploadAsync(UploadProfilePicture request, CancellationToken cancellationToken)
+            {
             _ = GetAuthenticatedUserId(request.AuthenticatedUser);
             await access.EnsureProfilePictureChangeAllowedAsync(request.AuthenticatedUser, request.UserId, cancellationToken);
 
@@ -62,6 +75,7 @@ public sealed class UploadProfilePicture(Guid userId, ClaimsPrincipal authentica
                     previousBlobName = current.ProfilePictureBlobName;
                     current.ProfilePictureBlobName = newBlobName;
                     current.ProfilePictureVersion = newVersion;
+                    audit.Add(UserAccountAudit.PictureUploaded, current.Id, await audit.GetOrganizationIdsAsync(request.AuthenticatedUser, current.Id, cancellationToken));
                     var result = await userManager.UpdateAsync(current);
                     if (!result.Succeeded)
                     {

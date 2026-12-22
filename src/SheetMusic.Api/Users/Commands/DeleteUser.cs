@@ -6,6 +6,7 @@ using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Organizations;
+using SheetMusic.Api.Organizations.Errors;
 using SheetMusic.Api.Users.Authorization;
 using SheetMusic.Api.Users.Errors;
 using System;
@@ -26,9 +27,28 @@ public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool har
     public ClaimsPrincipal AuthenticatedUser { get; } = authenticatedUser;
     public bool HardDelete { get; } = hardDelete;
 
-    public class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access, IBlobClient blobClient, ILogger<Handler> logger) : IRequestHandler<DeleteUser>
+    public class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access, IBlobClient blobClient, ILogger<Handler> logger, UserAccountAudit audit) : IRequestHandler<DeleteUser>
     {
         public async Task Handle(DeleteUser request, CancellationToken cancellationToken)
+        {
+            var action = request.HardDelete ? UserAccountAudit.Deleted : UserAccountAudit.SoftDeleted;
+            try
+            {
+                await DeleteAsync(request, action, cancellationToken);
+            }
+            catch (AccountActionForbiddenError)
+            {
+                await audit.RecordRefusedAsync(request.AuthenticatedUser, request.UserId, UserAccountAudit.ForbiddenReason, action);
+                throw;
+            }
+            catch (LastOrganizationAdminError)
+            {
+                await audit.RecordRefusedAsync(request.AuthenticatedUser, request.UserId, UserAccountAudit.LastAdminReason, action);
+                throw;
+            }
+        }
+
+        private async Task DeleteAsync(DeleteUser request, string action, CancellationToken cancellationToken)
         {
             ApplicationUser user = null!;
             var hardDeleteWritten = false;
@@ -52,6 +72,9 @@ public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool har
                 // A soft delete keeps the memberships, so it cannot leave an organization without an Admin.
                 if (!request.HardDelete)
                 {
+                    if (!user.Inactive)
+                        audit.Add(action, user.Id, await audit.GetOrganizationIdsAsync(request.AuthenticatedUser, user.Id, cancellationToken));
+
                     user.Inactive = true;
                     EnsureSucceeded(await userManager.UpdateAsync(user));
                     await db.RevokeRefreshTokensAsync(user.Id, cancellationToken);
@@ -60,7 +83,9 @@ public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool har
                 }
 
                 await EnsureNotLastAdminAnywhereAsync();
+                var organizationIds = await audit.GetOrganizationIdsAsync(request.AuthenticatedUser, user.Id, cancellationToken);
                 await DeleteMusiciansAsync(request.UserId, cancellationToken);
+                audit.Add(action, user.Id, organizationIds);
                 EnsureSucceeded(await userManager.DeleteAsync(user));
                 hardDeleteWritten = true;
             }, cancellationToken);

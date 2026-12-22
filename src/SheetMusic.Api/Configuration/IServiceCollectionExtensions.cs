@@ -21,6 +21,7 @@ using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Email;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.Users;
 using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Collections.Generic;
@@ -215,6 +216,7 @@ public static class IServiceCollectionExtensions
         services.AddScoped<CatalogAccessService>();
         services.AddScoped<ActiveBandScope>();
         services.AddScoped<UserAdministrationAccess>();
+        services.AddScoped<UserAccountAudit>();
         services.AddScoped<AuditLog>();
 
         return services;
