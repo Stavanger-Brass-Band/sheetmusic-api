@@ -365,6 +365,45 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
     }
 
     [Fact]
+    public async Task AddNewSet_ShouldReturnTheNewSet_WhenTitleIsAlreadyInUse()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var existingSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+
+        var response = await adminClient.PostAsJsonAsync("sheetmusic/sets", new { existingSet.Title });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+        apiSet!.Id.Should().NotBe(existingSet.Id);
+        apiSet.ArchiveNumber.Should().NotBe(existingSet.ArchiveNumber);
+    }
+
+    [Theory]
+    [InlineData("archive number in use")]
+    [InlineData("unused number")]
+    [InlineData("guid")]
+    public async Task AddNewSet_ShouldReturnTheNewSet_WhenTitleLooksLikeAnotherIdentifier(string titleKind)
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var existingSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var title = titleKind switch
+        {
+            "archive number in use" => existingSet.ArchiveNumber.ToString(),
+            "unused number" => int.MaxValue.ToString(),
+            // Leading digit keeps this title from affecting the title-ordering test on the shared database:
+            // the database sorts case-insensitively, while the assertion compares ordinally.
+            _ => "0" + Guid.NewGuid().ToString()[1..]
+        };
+
+        var response = await adminClient.PostAsJsonAsync("sheetmusic/sets", new { Title = title });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+        apiSet!.Id.Should().NotBe(existingSet.Id);
+        apiSet.Title.Should().Be(title);
+    }
+
+    [Fact]
     public async Task AddNewSet_ShouldAssignSbbOrganization()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
@@ -1177,6 +1216,67 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var apiSet = await setPartsResponse.Content.ReadFromJsonAsync<ApiSet>();
         apiSet.Should().NotBeNull();
         apiSet!.Parts.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("plain-text")]
+    [InlineData("truncated")]
+    [InlineData("corrupt-entry")]
+    [InlineData("bad-checksum")]
+    public async Task UploadPartsForSet_ShouldReturn400AndImportNothing_WhenZipIsUnreadable(string corruption)
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var parts = await new PartDataBuilder(adminClient).WithParts(2).ProvisionAsync();
+
+        using var memoryStream = new MemoryStream(CreateUnreadableZip(corruption, parts));
+        var response = await FileUploader.UploadOneFileAndGetResponseFromStream(memoryStream, adminClient, $"sheetmusic/sets/{testSet.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>(JsonDefaults.Options);
+        problem!.Type.Should().Be("InvalidPartsZipError");
+
+        var apiSet = await adminClient.GetFromJsonAsync<ApiSet>($"sheetmusic/sets/{testSet.Id}/parts", JsonDefaults.Options);
+        apiSet!.Parts.Should().BeEmpty();
+        factory.BlobMock.Verify(b => b.AddMusicPartContentAsync(It.Is<PartRelatedToSet>(r => r.SetId == testSet.Id), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    // The first entry is always intact, so a partial import would show up as a part on the set.
+    private static byte[] CreateUnreadableZip(string corruption, List<ApiPart> parts)
+    {
+        if (corruption == "empty")
+            return [];
+        if (corruption == "plain-text")
+            return Encoding.UTF8.GetBytes("this is not a zip file");
+
+        using var memoryStream = new MemoryStream();
+        using (var zip = new ZipArchive(memoryStream, ZipArchiveMode.Create, true))
+        {
+            foreach (var part in parts)
+            {
+                using var entryStream = zip.CreateEntry($"{part.Name}.pdf", CompressionLevel.NoCompression).Open();
+                entryStream.Write(Encoding.UTF8.GetBytes("content"));
+            }
+        }
+
+        var bytes = memoryStream.ToArray();
+        if (corruption == "truncated")
+            return bytes[..(bytes.Length / 2)];
+        if (corruption == "bad-checksum")
+        {
+            // Stored uncompressed, so the changed data still reads and only the checksum gives it away.
+            bytes[bytes.AsSpan().LastIndexOf("content"u8)] = (byte)'C';
+            return bytes;
+        }
+
+        // Give the last entry an unsupported compression method, in its central directory record.
+        var header = bytes.AsSpan().LastIndexOf("PK\u0001\u0002"u8);
+        bytes[header + 10] = 99;
+        // .NET opens the entry using the method in the local header, so change that one too.
+        var localHeader = bytes.AsSpan().LastIndexOf("PK\u0003\u0004"u8);
+        bytes[localHeader + 8] = 99;
+        return bytes;
     }
 
     [Fact]

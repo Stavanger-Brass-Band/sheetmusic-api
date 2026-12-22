@@ -9,6 +9,7 @@ using SheetMusic.Api.Parts.Queries;
 using SheetMusic.Api.Sets.Errors;
 using SheetMusic.Api.Sets.Queries;
 using SheetMusic.Api.Sets.Services;
+using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -49,7 +50,7 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
                 .Select(part => part.Name)
                 .ToListAsync(cancellationToken);
 
-            using var zipArchive = new ZipArchive(request.ZipFileStream);
+            using var zipArchive = await OpenReadableArchiveAsync(request.ZipFileStream, cancellationToken);
             var entries = zipArchive.Entries.Where(entry => !IsNotAPartFile(entry)).ToList();
 
             // Validate everything up front, so a rejected zip leaves no parts, blobs or aliases behind.
@@ -140,6 +141,29 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
             || entry.Name.Equals(".DS_Store", StringComparison.OrdinalIgnoreCase)
             || entry.Name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase)
             || entry.Name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase);
+
+        // Parts are saved one at a time, so every entry must be readable before the first one is imported.
+        private static async Task<ZipArchive> OpenReadableArchiveAsync(Stream zipFileStream, CancellationToken cancellationToken)
+        {
+            ZipArchive? zipArchive = null;
+            try
+            {
+                zipArchive = new ZipArchive(zipFileStream);
+                foreach (var entry in zipArchive.Entries)
+                {
+                    await using var entryStream = entry.Open();
+                    await entryStream.CopyToAsync(Stream.Null, cancellationToken);
+                }
+
+                return zipArchive;
+            }
+            // ZipArchive reports an empty or non-zip stream as ArgumentOutOfRangeException.
+            catch (Exception ex) when (ex is InvalidDataException or ArgumentOutOfRangeException or IOException)
+            {
+                zipArchive?.Dispose();
+                throw new InvalidPartsZipError(ex);
+            }
+        }
     }
 }
 

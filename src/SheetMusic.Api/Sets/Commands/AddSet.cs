@@ -12,13 +12,16 @@ using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Sets.Commands;
 
-public class AddSet(SetRequest input) : IRequest
+/// <summary>
+/// Creates a set without parts and returns its ID.
+/// </summary>
+public class AddSet(SetRequest input) : IRequest<Guid>
 {
     public SetRequest Input { get; } = input;
 
-    public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<AddSet>
+    public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<AddSet, Guid>
     {
-        public async Task Handle(AddSet request, CancellationToken cancellationToken)
+        public async Task<Guid> Handle(AddSet request, CancellationToken cancellationToken)
         {
             var input = request.Input;
             var organizationId = bandScope.GetWriteOrganizationId();
@@ -38,7 +41,7 @@ public class AddSet(SetRequest input) : IRequest
             if (input.ArchiveNumber is null)
             {
                 await ArchiveNumberAllocator.AddWithNextArchiveNumberAsync(db, set, cancellationToken);
-                return;
+                return set.Id;
             }
 
             if (await db.SheetMusicSets.AnyAsync(s => s.OrganizationId == organizationId && s.ArchiveNumber == set.ArchiveNumber, cancellationToken))
@@ -54,6 +57,8 @@ public class AddSet(SetRequest input) : IRequest
             {
                 throw new ArchiveNumberOccupiedError(set.ArchiveNumber);
             }
+
+            return set.Id;
         }
     }
 }

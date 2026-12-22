@@ -540,7 +540,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="cancellationToken">Cancellation token for the upload operation.</param>
     /// <returns>200 if successfull, 404 if not found, 500 if something bad happens</returns>
     /// <response code="200">Parts were uploaded successfully</response>
-    /// <response code="400">The file is missing, or a file in the zip is empty or not a PDF. Nothing is stored.</response>
+    /// <response code="400">The file is missing, is not a readable zip archive, or a file in it is empty or not a PDF. Nothing is stored.</response>
     /// <response code="404">Set not found</response>
     /// <response code="409">A part in the zip file is already assigned to the set</response>
     /// <response code="424">A blob storage operation failed</response>
@@ -826,9 +826,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
         if (await AuthorizeCreateSetAsync() is { } denied)
             return denied;
 
-        await mediator.Send(new AddSet(request));
+        var setId = await mediator.Send(new AddSet(request));
 
-        var set = await mediator.Send(new GetSet(request.Title));
+        var set = await mediator.Send(new GetSet(setId.ToString()));
 
         if (set is null)
             throw new Exception("Newly added set was not found");
