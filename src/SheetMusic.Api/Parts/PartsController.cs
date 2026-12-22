@@ -92,11 +92,12 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     }
 
     /// <summary>
-    /// Search for a part through the Part index.
+    /// Search for an indexable part. A part whose name or enabled alias equals the search term (ignoring case) is
+    /// returned first; only when there is none is the best near match from the Part index returned.
     /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="searchTerm">The search term to use when searching</param>
-    /// <response code="200">The best match for the part</response>
+    /// <response code="200">The exact match, or else the best near match</response>
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>

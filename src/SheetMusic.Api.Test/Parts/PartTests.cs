@@ -696,11 +696,99 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         await adminClient.PostAsJsonAsync($"parts/{part!.Id}/aliases?alias={Uri.EscapeDataString(alias)}", new { });
         (await adminClient.PostAsync("parts/index", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
-        var response = await adminClient.GetAsync($"parts/index?searchTerm={Uri.EscapeDataString(alias)}");
+        // Not the whole alias, so it is not an exact match and goes to the index.
+        var response = await adminClient.GetAsync($"parts/index?searchTerm={Uri.EscapeDataString("TUBULAR BELLS / XYLO")}");
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         (await response.Content.ReadFromJsonAsync<ApiPart>(JsonDefaults.Options))!.Id.Should().Be(part.Id);
-        factory.FakeIndexAdmin.LastSearchText.Should().Be("TUBULAR AND BELLS AND XYLOPHONE~");
+        factory.FakeIndexAdmin.LastSearchText.Should().Be("TUBULAR AND BELLS AND XYLO~");
+    }
+
+    [Fact]
+    public async Task SearchForPart_ShouldPreferExactNameOrEnabledAlias_OverTheIndex()
+    {
+        (string Name, string[] Aliases)[] parts =
+        [
+            ("Percussion 1", ["Perc1", "Slagverk"]),
+            ("Percussion 2", []),
+            ("Percussion 3", []),
+            ("Percussion 4", []),
+            ("Percussion 5", []),
+            ("2. kornett", ["Cornet 2", "Cornet2"]),
+            ("Euphonium", []),
+            ("Klokkespill", ["TUBULAR BELLS / XYLOPHONE"]),
+        ];
+        using var isolatedFactory = new SheetMusicWebAppFactory();
+        var client = isolatedFactory.CreateClientWithTestToken(TestUser.Administrator);
+        var expected = parts.Select(p => NewSearchablePart(p.Name, p.Aliases)).ToList();
+        var decoy = NewSearchablePart("Decoy");
+        await SeedPartsAsync(isolatedFactory, [.. expected, decoy]);
+        // The index ranks the decoy first for every term, as a near match can outrank the exact one (#596).
+        isolatedFactory.FakeIndexAdmin.PartIndexItems.Add(new PartIndex
+        {
+            Id = decoy.Id.ToString(),
+            PartName = string.Join(' ', parts.SelectMany(p => p.Aliases.Prepend(p.Name))),
+            Aliases = [],
+            OrganizationId = decoy.OrganizationId.ToString()
+        });
+
+        foreach (var part in expected)
+        {
+            foreach (var term in part.Aliases.Select(a => a.Alias).Prepend(part.Name))
+            {
+                (await SearchPartIdAsync(client, term)).Should().Be(part.Id, "'{0}' is exact", term);
+                (await SearchPartIdAsync(client, $" {term.ToUpperInvariant()} ")).Should().Be(part.Id, "case and outer spaces are ignored for '{0}'", term);
+            }
+        }
+
+        isolatedFactory.FakeIndexAdmin.LastSearchText.Should().BeNull();
+
+        // Misspelled: no exact match, so the index decides.
+        (await SearchPartIdAsync(client, "Euphoniu")).Should().Be(decoy.Id);
+        isolatedFactory.FakeIndexAdmin.LastSearchText.Should().Be("Euphoniu~");
+    }
+
+    [Fact]
+    public async Task SearchForPart_ShouldNotExactMatch_DisabledAliasOrNonIndexablePart()
+    {
+        using var isolatedFactory = new SheetMusicWebAppFactory();
+        var client = isolatedFactory.CreateClientWithTestToken(TestUser.Administrator);
+        var disabled = NewSearchablePart("Flugelhorn", "Old name");
+        disabled.Aliases[0].Enabled = false;
+        var hidden = NewSearchablePart("Partitur", "Score");
+        hidden.Indexable = false;
+        await SeedPartsAsync(isolatedFactory, disabled, hidden);
+
+        foreach (var term in new[] { "Old name", "Partitur", "Score" })
+        {
+            var response = await client.GetAsync($"parts/index?searchTerm={Uri.EscapeDataString(term)}");
+
+            response.StatusCode.Should().Be(HttpStatusCode.NotFound, "'{0}' must not be found", term);
+        }
+    }
+
+    private static MusicPart NewSearchablePart(string name, params string[] aliases) => new()
+    {
+        Id = Guid.NewGuid(),
+        Name = name,
+        Indexable = true,
+        OrganizationId = TenantSeed.StavangerBrassBandOrganizationId,
+        Aliases = aliases.Select(alias => new MusicPartAlias { Id = Guid.NewGuid(), Alias = alias, Enabled = true }).ToList()
+    };
+
+    private static async Task SeedPartsAsync(SheetMusicWebAppFactory target, params MusicPart[] parts)
+    {
+        using var scope = target.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.MusicParts.AddRange(parts);
+        await db.SaveChangesAsync();
+    }
+
+    private static async Task<Guid> SearchPartIdAsync(HttpClient client, string term)
+    {
+        var response = await client.GetAsync($"parts/index?searchTerm={Uri.EscapeDataString(term)}");
+        response.StatusCode.Should().Be(HttpStatusCode.OK, "'{0}' should be found", term);
+        return (await response.Content.ReadFromJsonAsync<ApiPart>(JsonDefaults.Options))!.Id;
     }
 
     // The fake search client accepts any text, so the Lucene syntax is asserted here.
