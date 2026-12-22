@@ -10,6 +10,7 @@ using SheetMusic.Api.Sets.Errors;
 using SheetMusic.Api.Sets.Queries;
 using SheetMusic.Api.Sets.Services;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -60,54 +61,70 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
                 await using var validated = await PdfContent.ReadValidatedAsync(candidate, cancellationToken, entry.Name);
             }
 
+            // Resolve every entry before writing anything, so a conflicting zip leaves nothing behind either.
+            var resolved = new List<(ZipArchiveEntry Entry, string PartName, MusicPart? Part, bool MatchedByAi)>();
+            var aiMatches = new Dictionary<string, MusicPart>(StringComparer.OrdinalIgnoreCase);
+            var takenPartIds = set.Parts.Select(setPart => setPart.MusicPartId).ToHashSet();
+
             foreach (var entry in entries)
             {
-                logger.LogInformation($"Processing entry {entry.Name}");
-
                 var partName = Path.GetFileNameWithoutExtension(entry.Name);
-                var part = await mediator.Send(new GetMusicPart(partName), cancellationToken);
+                // An earlier AI match for the same name is not saved as an alias yet, so reuse it here.
+                var part = await mediator.Send(new GetMusicPart(partName), cancellationToken)
+                    ?? aiMatches.GetValueOrDefault(partName);
                 var matchedByAi = false;
 
                 if (part is null)
                 {
                     var modelMatch = await agent.ClassifyPartAsync(partName, candidateNames, cancellationToken);
                     if (!string.IsNullOrWhiteSpace(modelMatch))
-                    {
                         part = await mediator.Send(new GetMusicPart(modelMatch), cancellationToken);
-                        if (part is not null)
-                        {
-                            matchedByAi = true;
-                            var aliasExists = await db.MusicPartAliases.AnyAsync(alias =>
-                                alias.MusicPartId == part.Id && alias.Alias.ToLower() == partName.ToLower(), cancellationToken);
-                            if (!aliasExists)
-                            {
-                                db.MusicPartAliases.Add(new MusicPartAlias
-                                {
-                                    Id = Guid.NewGuid(),
-                                    Alias = partName,
-                                    Enabled = true,
-                                    MusicPartId = part.Id,
-                                });
-                                await db.SaveChangesAsync(cancellationToken);
-                            }
-                        }
-                    }
 
-                    if (part is null)
+                    if (part is not null)
                     {
-                        if (!unresolvedParts.Any(p => string.Equals(p, partName, System.StringComparison.OrdinalIgnoreCase)))
-                        {
-                            unresolvedParts.Add(partName);
-                            unresolvedPartsChanged = true;
-                        }
-
-                        logger.LogWarning("Could not match zip entry {EntryName} to a known part. Marking as unresolved.", entry.Name);
-                        continue;
+                        matchedByAi = true;
+                        aiMatches[partName] = part;
                     }
                 }
 
-                if (set.Parts.Any(sp => sp.MusicPartId == part.Id))
+                if (part is not null && !takenPartIds.Add(part.Id))
                     throw new MusicSetPartAlreadyAddedError(set.Title, part.Name);
+
+                resolved.Add((entry, partName, part, matchedByAi));
+            }
+
+            foreach (var (entry, partName, part, matchedByAi) in resolved)
+            {
+                logger.LogInformation($"Processing entry {entry.Name}");
+
+                if (part is null)
+                {
+                    if (!unresolvedParts.Any(p => string.Equals(p, partName, System.StringComparison.OrdinalIgnoreCase)))
+                    {
+                        unresolvedParts.Add(partName);
+                        unresolvedPartsChanged = true;
+                    }
+
+                    logger.LogWarning("Could not match zip entry {EntryName} to a known part. Marking as unresolved.", entry.Name);
+                    continue;
+                }
+
+                if (matchedByAi)
+                {
+                    var aliasExists = await db.MusicPartAliases.AnyAsync(alias =>
+                        alias.MusicPartId == part.Id && alias.Alias.ToLower() == partName.ToLower(), cancellationToken);
+                    if (!aliasExists)
+                    {
+                        db.MusicPartAliases.Add(new MusicPartAlias
+                        {
+                            Id = Guid.NewGuid(),
+                            Alias = partName,
+                            Enabled = true,
+                            MusicPartId = part.Id,
+                        });
+                        await db.SaveChangesAsync(cancellationToken);
+                    }
+                }
 
                 logger.LogInformation($"Part identified as {part.Name}. Uploading.");
 

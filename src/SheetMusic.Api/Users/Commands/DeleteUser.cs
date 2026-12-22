@@ -10,39 +10,42 @@ using SheetMusic.Api.Users.Authorization;
 using SheetMusic.Api.Users.Errors;
 using System;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Users.Commands;
 
-public class DeleteUser(Guid userId, bool hardDelete = false) : IRequest
+public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool hardDelete = false) : IRequest
 {
     public Guid UserId { get; } = userId;
+    public ClaimsPrincipal AuthenticatedUser { get; } = authenticatedUser;
     public bool HardDelete { get; } = hardDelete;
 
-    public class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, IBlobClient blobClient, ILogger<Handler> logger) : IRequestHandler<DeleteUser>
+    public class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access, IBlobClient blobClient, ILogger<Handler> logger) : IRequestHandler<DeleteUser>
     {
         public async Task Handle(DeleteUser request, CancellationToken cancellationToken)
         {
-            // A soft delete keeps the memberships, so it cannot leave an organization without an Admin.
-            if (!request.HardDelete)
-            {
-                var userToDeactivate = await FindUserAsync();
-                userToDeactivate.Inactive = true;
-                EnsureSucceeded(await userManager.UpdateAsync(userToDeactivate));
-                return;
-            }
-
             ApplicationUser user = null!;
             await db.ExecuteSerializableAsync(async () =>
             {
+                await access.EnsureAccountActionAllowedAsync(request.AuthenticatedUser, request.UserId, cancellationToken);
                 user = await FindUserAsync();
+
+                // A soft delete keeps the memberships, so it cannot leave an organization without an Admin.
+                if (!request.HardDelete)
+                {
+                    user.Inactive = true;
+                    EnsureSucceeded(await userManager.UpdateAsync(user));
+                    return;
+                }
+
                 await EnsureNotLastAdminAnywhereAsync();
                 await DetachMusiciansAsync(request.UserId, cancellationToken);
                 EnsureSucceeded(await userManager.DeleteAsync(user));
             }, cancellationToken);
 
-            if (user.ProfilePictureBlobName is not null)
+            if (request.HardDelete && user.ProfilePictureBlobName is not null)
             {
                 try
                 {
