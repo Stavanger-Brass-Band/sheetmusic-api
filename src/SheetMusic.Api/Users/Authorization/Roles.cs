@@ -38,8 +38,8 @@ public static class Roles
 
     /// <summary>
     /// Platform administrator. A plain Identity role (no <c>Membership</c> row) that allows creating organizations,
-    /// appointing their first Admin and managing users without memberships; it gives no access to any organization's
-    /// sheet music. Deliberately not in <see cref="All"/>, so organization admins cannot grant it through
+    /// appointing or reactivating an Admin where there is no active one, and managing users without memberships; by
+    /// itself it gives no access to any organization's sheet music. Deliberately not in <see cref="All"/>, so organization admins cannot grant it through
     /// <c>PUT users/{id}/roles</c>.
     /// </summary>
     public const string PlatformAdmin = "PlatformAdmin";

@@ -67,6 +67,7 @@
 - **Lead review follow-ups:**
   - No guard against removing or deactivating the last Admin; a platform admin could then appoint a new one and so reach existing data.
   - An organization whose only Admin is inactive is stuck.
+- **Update (2026-12-22, #599):** "no Admin" is superseded: it is now no *active* Admin, and the "inactive Admin is stuck" follow-up is resolved. A legacy Identity-only Admin loses fallback access when given any membership (track with #515).
 
 ### 2026-12-22: Check-then-delete runs in a serializable transaction (#589)
 **By:** Gillespie
@@ -74,6 +75,13 @@
 transaction) around the explicit content checks and the delete. Don't rely on FKs: Organization -> Band/Membership
 cascades. The in-memory provider runs without a transaction, so concurrency can only be tested on SQL Server.
 **Why:** Range locks keep content from being added between check and delete; deadlocks are retried and re-checked.
+
+### 2026-12-22: Recovering an organization without an active Admin (#599)
+
+- **By:** Gillespie (API Dev), requested by Leif Bjarte Johansson
+- **What:** Inactive Admins no longer count. `POST organizations/{organizationId}/admins` works while there is no *active* Admin, and new `PUT organizations/{organizationId}/admins/{userId}/activate` reactivates an existing Admin then (both `PlatformAdmin` only, serializable, logged with user and organization ids). Supersedes the "has no Admin" rule of #590.
+- **Why:** An organization whose only Admin was inactive needed a database change to recover.
+- **Accepted:** `Inactive` is account-wide, so reactivation also restores access in other organizations.
 
 ## Governance
 
