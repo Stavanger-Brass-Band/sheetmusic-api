@@ -175,6 +175,8 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
             results.Should().OnlyContain(error => error == null, "each call after the first resends the invitation");
             var account = await db.Users.SingleAsync(u => u.Email == email);
             (await db.Memberships.CountAsync(m => m.OrganizationId == organization.Id && m.UserId == account.Id)).Should().Be(1);
+            (await db.AuditEvents.IgnoreQueryFilters().CountAsync(e => e.TargetId == account.Id && e.Action == "user.registered"))
+                .Should().Be(1, "the rolled back invitations leave no event");
         }
     }
 
@@ -185,7 +187,8 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
             scope.ServiceProvider.GetRequiredService<SheetMusicContext>(),
             scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(),
             new FakeEmailSender(),
-            scope.ServiceProvider.GetRequiredService<AuditLog>());
+            scope.ServiceProvider.GetRequiredService<AuditLog>(),
+            TestTenant.For());
 
         await handler.Handle(new AppointFirstAdmin(organizationId, email, userId, name), CancellationToken.None);
     }

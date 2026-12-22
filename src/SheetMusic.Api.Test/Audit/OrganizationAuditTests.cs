@@ -136,6 +136,34 @@ public class OrganizationAuditTests(SheetMusicWebAppFactory factory) : IClassFix
         ]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InvitingAFirstAdmin_ShouldRecordTheNewAccountOnce_InTheOrganizationOnlyIfTheCallerIsInIt(bool callerIsMember)
+    {
+        var platformAdmin = await CreateUserAsync(Roles.PlatformAdmin);
+        var organizationId = await CreateOrganizationAsync();
+        if (callerIsMember)
+            await AddMembershipsAsync(organizationId, Roles.Musikant, platformAdmin.Identifier);
+        var client = Client(platformAdmin);
+        var request = new { Email = $"invitee-{Guid.NewGuid():N}@user.com", Name = "Invitee" };
+
+        (await client.PostAsJsonAsync($"organizations/{organizationId}/admins", request)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        // Sends the invitation again, without creating another account.
+        (await client.PostAsJsonAsync($"organizations/{organizationId}/admins", request)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var accountId = await WithDbAsync(db => db.Users.Where(u => u.Email == request.Email).Select(u => u.Id).SingleAsync());
+        var events = await EventsAsync(e => e.TargetId == accountId && e.Action == "user.registered");
+        events.Should().ContainSingle().Which.Should().BeEquivalentTo(new
+        {
+            TargetType = "user",
+            ActorUserId = (Guid?)platformAdmin.Identifier,
+            OrganizationId = callerIsMember ? organizationId : (Guid?)null,
+            Outcome = AuditOutcome.Succeeded
+        });
+        JsonSerializer.Serialize(events).Should().NotContain("@").And.NotContain("Invitee");
+    }
+
     [Fact]
     public async Task DuplicateSlug_ShouldRecordARefusedCreation()
     {
@@ -212,14 +240,17 @@ public class OrganizationAuditTests(SheetMusicWebAppFactory factory) : IClassFix
         return organization.Id;
     });
 
-    private Task<int> AddAdminMembershipsAsync(Guid organizationId, params Guid[] userIds) => WithDbAsync(db =>
+    private Task<int> AddAdminMembershipsAsync(Guid organizationId, params Guid[] userIds) =>
+        AddMembershipsAsync(organizationId, Roles.Admin, userIds);
+
+    private Task<int> AddMembershipsAsync(Guid organizationId, string role, params Guid[] userIds) => WithDbAsync(db =>
     {
         db.Memberships.AddRange(userIds.Select(userId => new Membership
         {
             Id = Guid.NewGuid(),
             UserId = userId,
             OrganizationId = organizationId,
-            Role = Roles.Admin
+            Role = role
         }));
         return db.SaveChangesAsync();
     });
