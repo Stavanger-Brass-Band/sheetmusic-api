@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.Filters;
 using SheetMusic.Api.Parts.ViewModels;
 using SheetMusic.Api.Projects.ViewModels;
 using SheetMusic.Api.Sets.ViewModels;
+using SheetMusic.Api.Users.ViewModels;
 using System;
 using System.Collections;
 
@@ -38,6 +39,12 @@ public sealed class IncludeOwnerIdsInV2Attribute : ResultFilterAttribute
             case ApiSet set:
                 set.IncludeOwnerIds();
                 set.Categories?.ForEach(c => c.IncludeOwnerIds());
+                break;
+            case ApiUserDetail user:
+                Apply(user.Parts);
+                break;
+            case ApiMusician musician:
+                Apply(musician.Parts);
                 break;
             case string:
                 break;

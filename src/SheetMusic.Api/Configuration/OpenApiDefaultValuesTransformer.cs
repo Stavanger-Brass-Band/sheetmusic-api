@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 using System.Linq;
@@ -39,7 +40,8 @@ public class OpenApiDefaultValuesTransformer : IOpenApiOperationTransformer
                 }
             }
 
-            parameter.Required |= description.IsRequired;
+            parameter.Required |= description.IsRequired ||
+                (description.ParameterDescriptor as ControllerParameterDescriptor)?.ParameterInfo.IsDefined(typeof(DocumentedAsRequiredAttribute), false) == true;
         }
 
         return Task.CompletedTask;

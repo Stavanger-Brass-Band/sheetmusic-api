@@ -4,6 +4,7 @@ using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using SheetMusic.Api.Versioning;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.OData;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Sets.Commands;
 using SheetMusic.Api.Sets.Queries;
@@ -32,12 +33,14 @@ namespace SheetMusic.Api.Sets;
 public class CategoriesController(IMediator mediator, IAuthorizationService authorizationService, ActiveBandScope bandScope) : ControllerBase
 {
     /// <summary>
-    /// Gets a list of all available categories. OData filtering is supported, e.g. $filter=name eq 'march'.
+    /// Gets the categories of the active organization (<c>X-Band-Id</c> header, or the caller's only band), or of all the
+    /// caller's organizations when there is none. OData filtering is supported, e.g. $filter=name eq 'march'.
     /// </summary>
     /// <param name="queryParams">The OData query parameters specified</param>
-    /// <response code="200">A list of categories matching filter, or all categories. Empty list if no matching results</response>
+    /// <response code="200">A list of accessible categories matching the query. Empty list if no matching results</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     [HttpGet("categories")]
+    [ODataCapabilities<GetCategoryCollection>]
     public async Task<ActionResult<List<ApiCategory>>> GetCategoryList([FromQuery] ODataQueryParams queryParams)
     {
         var results = await mediator.Send(new GetCategoryCollection(queryParams));
@@ -130,6 +133,7 @@ public class CategoriesController(IMediator mediator, IAuthorizationService auth
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
     [HttpDelete("categories/{categoryIdentifier}")]
     public async Task<ActionResult> DeleteCategory(string categoryIdentifier)
     {

@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Versioning;
 using System;
 
 namespace SheetMusic.Api.Projects.ViewModels;
@@ -36,6 +37,7 @@ public class ApiProject
     /// <summary>
     /// Id of the owning band. Only included in API v2 responses.
     /// </summary>
+    [AddedInApiVersion(2)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? BandId { get; set; }
 

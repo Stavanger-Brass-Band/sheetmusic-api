@@ -374,6 +374,29 @@ public class ProjectTests(SheetMusicWebAppFactory factory) : IClassFixture<Sheet
         fetchedProject!.Comments.Should().Be(project.Comments);
     }
 
+    [Theory]
+    [InlineData("1.0", false)]
+    [InlineData("2.0", true)]
+    public async Task AssignSetToProject_ShouldOnlyReturnOwnerIdsInV2(string apiVersion, bool expected)
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        adminClient.DefaultRequestHeaders.Add("x-api-version", apiVersion);
+        var project = new
+        {
+            Name = $"Owner id test - {Guid.NewGuid():N}",
+            StartDate = DateTimeOffset.UtcNow.AddMonths(-1),
+            EndDate = DateTimeOffset.UtcNow.AddMonths(1)
+        };
+        await adminClient.PostAsJsonAsync("projects", project);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+
+        var response = await adminClient.PostAsJsonAsync($"projects/{project.Name}/sets",
+            new { SetIdentifiers = new List<string> { testSet.Id.ToString() } });
+
+        using var document = System.Text.Json.JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        document.RootElement[0].TryGetProperty("organizationId", out _).Should().Be(expected);
+    }
+
     [Fact]
     public async Task AssignSetToProject_ShouldBeSuccessful_WhenAdmin()
     {

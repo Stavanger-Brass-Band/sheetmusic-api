@@ -1,4 +1,5 @@
 using FluentValidation;
+using SheetMusic.Api.Configuration;
 using System;
 
 namespace SheetMusic.Api.Users.RequestModels;
@@ -18,6 +19,7 @@ public class AddMemberRequest
     /// <summary>
     /// The band in the caller's organization the account joins as <c>Musikant</c>.
     /// </summary>
+    [DocumentedAsRequired]
     public Guid? BandId { get; set; }
 
     public class Validator : AbstractValidator<AddMemberRequest>

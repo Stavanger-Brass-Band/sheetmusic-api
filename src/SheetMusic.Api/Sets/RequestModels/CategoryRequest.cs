@@ -1,10 +1,12 @@
 using FluentValidation;
+using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Database.Entities;
 
 namespace SheetMusic.Api.Sets.RequestModels;
 
 public class CategoryRequest
 {
+    [DocumentedAsRequired]
     public string Name { get; set; } = null!;
 
     public bool? Inactive { get; set; }

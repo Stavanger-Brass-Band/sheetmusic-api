@@ -56,6 +56,7 @@ public class OrganizationBandsController(IMediator mediator, IAuthorizationServi
     /// <response code="403">User is not Admin in the organization</response>
     /// <response code="404">Organization not found among the caller's organizations</response>
     [Authorize(AuthPolicy.Admin)]
+    [ProducesResponseType(typeof(ApiBand), StatusCodes.Status201Created)]
     [HttpPost("organizations/{organizationId:guid}/bands")]
     public async Task<ActionResult<ApiBand>> AddBand(Guid organizationId, BandRequest request)
     {

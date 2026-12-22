@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Versioning;
 using System;
 
 namespace SheetMusic.Api.Sets.ViewModels;
@@ -27,6 +28,7 @@ public class ApiCategory
     /// <summary>
     /// Id of the owning organization. Only included in API v2 responses.
     /// </summary>
+    [AddedInApiVersion(2)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? OrganizationId { get; set; }
 

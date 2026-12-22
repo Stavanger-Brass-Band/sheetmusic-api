@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Versioning;
 using SheetMusic.Api.Parts;
 using System;
 using System.Collections.Generic;
@@ -48,6 +49,7 @@ public class ApiPart
     /// <summary>
     /// Id of the owning organization. Only included in API v2 responses.
     /// </summary>
+    [AddedInApiVersion(2)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? OrganizationId { get; set; }
 

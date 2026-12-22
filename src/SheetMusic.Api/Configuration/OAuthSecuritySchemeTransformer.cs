@@ -5,11 +5,14 @@ using System.Collections.Generic;
 namespace SheetMusic.Api.Configuration;
 
 /// <summary>
-/// Adds the OAuth2 password flow security scheme used to sign in via <c>/token</c> to the OpenAPI document, and
-/// applies it as a global security requirement so every operation is documented as requiring a bearer token.
+/// Adds the OAuth2 password flow security scheme used to sign in via <c>/token</c> to the OpenAPI document.
+/// <see cref="SecurityRequirementTransformer"/> applies it to the operations that require authentication.
 /// </summary>
 public class OAuthSecuritySchemeTransformer : IOpenApiDocumentTransformer
 {
+    /// <summary>Name of the security scheme in the document's components.</summary>
+    public const string SchemeName = "oauth2";
+
     /// <inheritdoc />
     public Task TransformAsync(OpenApiDocument document, OpenApiDocumentTransformerContext context, CancellationToken cancellationToken)
     {
@@ -27,13 +30,7 @@ public class OAuthSecuritySchemeTransformer : IOpenApiDocumentTransformer
 
         document.Components ??= new OpenApiComponents();
         document.Components.SecuritySchemes ??= new Dictionary<string, IOpenApiSecurityScheme>();
-        document.Components.SecuritySchemes.Add("oauth2", securityScheme);
-
-        document.Security ??= [];
-        document.Security.Add(new OpenApiSecurityRequirement
-        {
-            [new OpenApiSecuritySchemeReference("oauth2", document)] = []
-        });
+        document.Components.SecuritySchemes.Add(SchemeName, securityScheme);
 
         return Task.CompletedTask;
     }

@@ -4,6 +4,7 @@ using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using SheetMusic.Api.Versioning;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.OData;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Projects.Commands;
 using SheetMusic.Api.Projects.Queries;
@@ -34,12 +35,14 @@ namespace SheetMusic.Api.Projects;
 public class ProjectsController(IMediator mediator, CatalogAccessService catalogAccess, IAuthorizationService authorizationService, ActiveBandScope bandScope) : ControllerBase
 {
     /// <summary>
-    /// Gets a list of all projects. OData filtering is supported, e.g. $filter=name eq 'Christmas concert'.
+    /// Gets the projects the caller can access, narrowed to the active band (<c>X-Band-Id</c> header, or the caller's
+    /// only band) when there is one. OData filtering is supported, e.g. $filter=name eq 'Christmas concert'.
     /// </summary>
     /// <param name="query">The OData query parameters specified</param>
-    /// <response code="200">A list of projects matching filter, or all projects. Empty list if no matching results</response>
+    /// <response code="200">A list of accessible projects matching the query. Empty list if no matching results</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     [HttpGet("projects")]
+    [ODataCapabilities<GetProjectCollection>]
     public async Task<ActionResult<List<ApiProject>>> GetProjects([FromQuery] ODataQueryParams? query)
     {
         var projects = await mediator.Send(new GetProjectCollection(query));
@@ -122,6 +125,7 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
+    [ProducesResponseType(typeof(List<ApiSet>), StatusCodes.Status201Created)]
     [HttpPost("projects/{projectIdentifier}/sets")]
     public async Task<ActionResult<List<ApiSet>>> AssignSetToProject(string projectIdentifier, [FromBody] SetCollectionRequest request)
     {
@@ -146,7 +150,7 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
 
         var setsForProject = await mediator.Send(new GetSetsForProject(project.Id));
 
-        return new CreatedResult($"projects/{projectIdentifier}/sets", setsForProject.Select(s => new ApiSet(s)));
+        return new CreatedResult($"projects/{projectIdentifier}/sets", setsForProject.Select(s => new ApiSet(s)).ToList());
     }
 
     /// <summary>
@@ -192,6 +196,7 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
     [HttpDelete("projects/{projectIdentifier}")]
     public async Task<ActionResult> DeleteProject(string projectIdentifier)
     {

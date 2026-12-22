@@ -15,23 +15,34 @@ using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Sets.Queries;
 
-public class GetSets(ODataQueryParams queryParams, Guid? categoryId = null, bool includeProjects = false) : IRequest<List<SheetMusicSet>>
+public class GetSets(ODataQueryParams queryParams, Guid? categoryId = null, bool includeProjects = false) : IRequest<List<SheetMusicSet>>, IODataDocumentedQuery
 {
+    private static readonly Action<ODataFieldMapping<SheetMusicSet>> FieldMapping = m =>
+    {
+        m.MapField("archiveNumber", s => s.ArchiveNumber);
+        m.MapField("title", s => s.Title);
+        m.MapField("composer", s => s.Composer);
+        m.MapField("arranger", s => s.Arranger);
+        m.MapField("soleSellingAgent", s => s.SoleSellingAgent);
+    };
+
+    public static ODataCapabilities ODataCapabilities => new()
+    {
+        SearchFields = ["archiveNumber", "title", "composer", "arranger"],
+        FilterFields = ODataCapabilities.FieldsOf(FieldMapping),
+        FilterExample = "archiveNumber gt 100",
+        OrderByFields = ODataCapabilities.FieldsOf(FieldMapping),
+        OrderByExample = "composer asc,title desc",
+        Paging = true,
+        Expand = ["parts", "projects"]
+    };
+
     public ODataQueryParams QueryParams { get; } = queryParams;
     public Guid? CategoryId { get; } = categoryId;
     public bool IncludeProjects { get; } = includeProjects;
 
     public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<GetSets, List<SheetMusicSet>>
     {
-        private static readonly Action<ODataFieldMapping<SheetMusicSet>> FieldMapping = m =>
-        {
-            m.MapField("archiveNumber", s => s.ArchiveNumber);
-            m.MapField("title", s => s.Title);
-            m.MapField("composer", s => s.Composer);
-            m.MapField("arranger", s => s.Arranger);
-            m.MapField("soleSellingAgent", s => s.SoleSellingAgent);
-        };
-
         public async Task<List<SheetMusicSet>> Handle(GetSets request, CancellationToken cancellationToken)
         {
             IQueryable<SheetMusicSet> baseQuery = db.SheetMusicSets;

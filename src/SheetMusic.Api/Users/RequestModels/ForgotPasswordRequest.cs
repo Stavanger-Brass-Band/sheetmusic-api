@@ -1,9 +1,11 @@
 using FluentValidation;
+using SheetMusic.Api.Configuration;
 
 namespace SheetMusic.Api.Users.RequestModels;
 
 public class ForgotPasswordRequest
 {
+    [DocumentedAsRequired]
     public string Email { get; set; } = null!;
 
     public class Validator : AbstractValidator<ForgotPasswordRequest>

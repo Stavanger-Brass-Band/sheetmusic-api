@@ -1,10 +1,13 @@
 ﻿using FluentValidation;
+using SheetMusic.Api.Configuration;
 
 namespace SheetMusic.Api.Sets.RequestModels;
 
 public class SetRequest
 {
     public int? ArchiveNumber { get; set; }
+
+    [DocumentedAsRequired]
     public string Title { get; set; } = null!;
     public string? Composer { get; set; } = null!;
     public string? RecordingUrl { get; set; }
