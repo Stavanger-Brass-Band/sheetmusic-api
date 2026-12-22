@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
@@ -159,7 +160,7 @@ public class InvalidPartFilesTests(SheetMusicWebAppFactory factory) : IClassFixt
             .ThrowsAsync(new BlobInteractionError("aborted", new IOException()));
         using var scope = factory.Services.CreateScope();
         var handler = new GetInvalidPartFiles.Handler(blobClient.Object, scope.ServiceProvider.GetRequiredService<SheetMusicContext>(),
-            NullLogger<GetInvalidPartFiles.Handler>.Instance);
+            scope.ServiceProvider.GetRequiredService<AuditLog>(), NullLogger<GetInvalidPartFiles.Handler>.Instance);
 
         var act = () => handler.Handle(new GetInvalidPartFiles(null, 200), cancellation.Token);
 

@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
@@ -22,7 +23,8 @@ public class GetInvalidPartFiles(Guid? after, int limit) : IRequest<ApiInvalidPa
     public Guid? After { get; } = after;
     public int Limit { get; } = limit;
 
-    public class Handler(IBlobClient blobClient, SheetMusicContext db, ILogger<Handler> logger) : IRequestHandler<GetInvalidPartFiles, ApiInvalidPartFilePage>
+    public class Handler(IBlobClient blobClient, SheetMusicContext db, AuditLog auditLog, ILogger<Handler> logger)
+        : IRequestHandler<GetInvalidPartFiles, ApiInvalidPartFilePage>
     {
         public async Task<ApiInvalidPartFilePage> Handle(GetInvalidPartFiles request, CancellationToken cancellationToken)
         {
@@ -61,6 +63,10 @@ public class GetInvalidPartFiles(Guid? after, int limit) : IRequest<ApiInvalidPa
                 else if (file.State == StoredPartFileState.Missing)
                     missing.Add(new ApiInvalidPartFile(part, null));
             }
+
+            // A platform admin reading across organizations is recorded once per page, as a platform event.
+            auditLog.Add(new AuditEntry("set.invalid-part-files.listed", "set-part"));
+            await db.SaveChangesAsync(cancellationToken);
 
             return new ApiInvalidPartFilePage(invalid, unreadable, missing, failed, page.Count, parts.Count > request.Limit ? page[^1].Id : null);
         }

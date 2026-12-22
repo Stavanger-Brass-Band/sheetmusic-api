@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
@@ -19,11 +20,26 @@ namespace SheetMusic.Api.Organizations.Commands;
 /// </summary>
 public record DeleteOrganization(Guid OrganizationId) : IRequest
 {
-    public class Handler(SheetMusicContext db, IBlobClient blobClient, ILogger<DeleteOrganization.Handler> logger) : IRequestHandler<DeleteOrganization>
+    public class Handler(SheetMusicContext db, IBlobClient blobClient, AuditLog auditLog,
+        ILogger<DeleteOrganization.Handler> logger) : IRequestHandler<DeleteOrganization>
     {
         public async Task Handle(DeleteOrganization command, CancellationToken cancellationToken)
         {
-            await db.ExecuteSerializableAsync(() => DeleteAsync(command.OrganizationId, cancellationToken), cancellationToken);
+            try
+            {
+                await db.ExecuteSerializableAsync(() => DeleteAsync(command.OrganizationId, cancellationToken), cancellationToken);
+            }
+            catch (ExceptionBase error)
+            {
+                var found = error is not NotFoundError;
+                await auditLog.RecordRefusedAsync(new AuditEntry(OrganizationAudit.Deleted, OrganizationAudit.OrganizationTarget)
+                {
+                    TargetId = command.OrganizationId,
+                    OrganizationId = found ? command.OrganizationId : null,
+                    ReasonCode = found ? OrganizationAudit.ReasonFor(error) : OrganizationAudit.OrganizationNotFound
+                });
+                throw;
+            }
 
             try
             {
@@ -51,6 +67,11 @@ public record DeleteOrganization(Guid OrganizationId) : IRequest
                 throw new OrganizationNotEmptyError(bands, sets, parts, categories, members);
 
             db.Organizations.Remove(organization);
+            auditLog.Add(new AuditEntry(OrganizationAudit.Deleted, OrganizationAudit.OrganizationTarget)
+            {
+                TargetId = organizationId,
+                OrganizationId = organizationId
+            });
             await db.SaveChangesAsync(cancellationToken);
         }
     }
