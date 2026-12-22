@@ -46,7 +46,12 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="204">Index was rebuilt successfully</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
+    /// <response code="404">The caller does not belong to the platform organization</response>
     [Authorize(AuthPolicy.Admin)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpPost("parts/index")]
     public async Task<ActionResult> BuildPartIndex()
     {
@@ -69,6 +74,12 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="400">If an unsupported $expand value is provided</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
+    /// <response code="404">The active band (X-Band-Id) was not found for the caller</response>
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpGet("parts")]
     public async Task<ActionResult<List<ApiPart>>> GetPartList([FromQuery] ODataQueryParams queryParams)
     {
@@ -91,11 +102,18 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// </summary>
     /// <param name="searchTerm">The search term to use when searching</param>
     /// <response code="200">The best match for the part</response>
+    /// <response code="400">The search term is missing</response>
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     /// <response code="500">The search service is unavailable or rejected the query</response>
     /// <param name="cancellationToken">Cancelled when the caller aborts the request</param>
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
     [HttpGet("parts/index")]
     public async Task<ActionResult<ApiPart>> SearchForPartInIndex(string searchTerm, CancellationToken cancellationToken)
     {
@@ -117,6 +135,14 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="400">If provided input is invalid. Should include a body with ProplemDetails-formatted errors.</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
+    /// <response code="404">The active band (X-Band-Id) was not found for the caller</response>
+    /// <response code="409">A part or alias with the same name already exists</response>
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [HttpPost("parts")]
     public async Task<ActionResult<ApiPart>> AddNewPart(PartRequest request)
     {
@@ -142,6 +168,10 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpGet("parts/{partIdentifier}")]
     public async Task<ActionResult<ApiPart>> GetPart(string partIdentifier)
     {
@@ -166,6 +196,14 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
+    /// <response code="400">If provided input is invalid. Should include a body with ProblemDetails-formatted errors.</response>
+    /// <response code="409">A part or alias with the same name already exists</response>
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [HttpPut("parts/{partIdentifier}")]
     public async Task<ActionResult<ApiPart>> UpdatePart(string partIdentifier, PartRequest request)
     {
@@ -197,6 +235,12 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
+    /// <response code="409">The part is used by one or more sets and cannot be deleted</response>
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [HttpDelete("parts/{partIdentifier}")]
     public async Task<ActionResult> DeletePart(string partIdentifier)
     {
@@ -223,6 +267,14 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
+    /// <response code="400">The alias is missing</response>
+    /// <response code="409">The alias is already in use</response>
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [HttpPost("parts/{partIdentifier}/aliases")]
     public async Task<ActionResult<ApiPart>> AddAlias(string partIdentifier, string alias)
     {
@@ -261,6 +313,10 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpDelete("parts/{partIdentifier}/aliases/{alias}")]
     public async Task<ActionResult<ApiPart>> DeleteAliasFromPart(string partIdentifier, string alias)
     {

@@ -44,9 +44,12 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <param name="request">The grant type, plus either username/password or a refresh_token</param>
     /// <response code="200">The access token and refresh token</response>
     /// <response code="400">Username or password is incorrect, or the refresh token is invalid/expired</response>
+    /// <response code="429">Too many requests from this client</response>
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicies.Token)]
     [ProducesResponseType(typeof(ApiAccessTokens), (int)HttpStatusCode.OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [HttpPost("token")]
     public async Task<IActionResult> AuthenticateAsync([FromForm] LoginRequest request)
     {
@@ -70,6 +73,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// already registered (in any organization). A password that does not meet the requirements
     /// returned by <c>GET users/password-requirements</c> produces a <see cref="PasswordRequirementsNotMetError"/></response>
     [AllowAnonymous]
+    [ProducesResponseType(typeof(ApiUser), StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [HttpPost("users/register")]
     public async Task<IActionResult> RegisterAsync([FromBody] UserRequest request)
     {
@@ -117,6 +122,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. Only the user themselves or an Administrator can update the password</response>
     /// <response code="404">User not found</response>
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpPut("users/{identifier}")]
     public async Task<IActionResult> UpdateUser(Guid identifier, [FromBody] UpdateUserRequest request)
     {
@@ -132,14 +142,21 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <param name="cancellationToken">The cancellation token for the upload operation.</param>
     /// <response code="200">The new profile-picture version.</response>
     /// <response code="400">The file is malformed, unsupported, too large, animated, or has an invalid crop.</response>
-    /// <response code="409">Another request changed this profile picture; retry the operation.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="403">The caller is neither the user nor an Administrator.</response>
-    /// <response code="409">Another request changed this profile picture; retry the operation.</response>
     /// <response code="404">User not found.</response>
+    /// <response code="409">Another request changed this profile picture; retry the operation.</response>
+    /// <response code="424">Blob storage could not store the picture.</response>
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(ProfilePictureProcessor.MaxFileSize)]
     [RequestFormLimits(MultipartBodyLengthLimit = ProfilePictureProcessor.MaxFileSize)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     [HttpPut("users/{identifier:guid}/profile-picture")]
     public async Task<ActionResult<ApiProfilePicture>> UploadProfilePictureAsync(Guid identifier, [FromForm] ProfilePictureUploadRequest request, CancellationToken cancellationToken)
     {
@@ -158,7 +175,14 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <param name="cancellationToken">The cancellation token for the download operation.</param>
     /// <response code="200">The processed WebP profile picture.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
+    /// <response code="304">The picture matches the <c>If-None-Match</c> entity tag.</response>
     /// <response code="404">User or profile picture not found.</response>
+    /// <response code="424">Blob storage could not be read.</response>
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status304NotModified)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     [HttpGet("users/{identifier:guid}/profile-picture")]
     public async Task<IActionResult> GetProfilePictureAsync(Guid identifier, CancellationToken cancellationToken)
     {
@@ -184,9 +208,17 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <param name="identifier">The guid of the user whose profile picture will be removed.</param>
     /// <param name="cancellationToken">The cancellation token for the deletion operation.</param>
     /// <response code="204">The profile picture was removed.</response>
+    /// <response code="400">The authenticated user could not be identified, or the account could not be updated.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="403">The caller is neither the user nor an Administrator.</response>
     /// <response code="404">User or profile picture not found.</response>
+    /// <response code="409">Another request changed this profile picture; retry the operation.</response>
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [HttpDelete("users/{identifier:guid}/profile-picture")]
     public async Task<IActionResult> RemoveProfilePictureAsync(Guid identifier, CancellationToken cancellationToken)
     {
@@ -201,6 +233,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// </summary>
     /// <response code="200">The configured password requirements</response>
     [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status200OK)]
     [HttpGet("users/password-requirements")]
     public async Task<ActionResult<ApiPasswordRequirements>> GetPasswordRequirementsAsync()
     {
@@ -215,6 +248,10 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <param name="cancellationToken">The token used to cancel the request.</param>
     /// <response code="200">A privacy-reduced list of active musicians with assigned parts and roles</response>
     /// <response code="401">Authorization header is invalid or missing</response>
+    /// <response code="404">The X-Band-Id band is malformed, unknown or unreachable</response>
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpGet("musicians")]
     public async Task<ActionResult<IReadOnlyList<ApiMusician>>> GetMusiciansAsync(CancellationToken cancellationToken)
     {
@@ -232,6 +269,10 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">The X-Band-Id band is malformed, unknown or unreachable</response>
     [Authorize(AuthPolicy.Admin)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpGet("users")]
     public async Task<IActionResult> GetAll()
     {
@@ -249,6 +290,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="403">The caller is not a platform admin</response>
     [Authorize(Roles = Roles.PlatformAdmin)]
     [ProducesResponseType(typeof(ApiUserDetail[]), (int)HttpStatusCode.OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [HttpGet("users/without-memberships")]
     public async Task<IActionResult> GetUsersWithoutMembershipsAsync(CancellationToken cancellationToken)
     {
@@ -273,6 +316,10 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="403">Forbidden. Only the user themselves or an Administrator can view this user</response>
     /// <response code="404">User not found</response>
     [ProducesResponseType(typeof(ApiUserDetail), (int)HttpStatusCode.OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpGet("users/{identifier}")]
     public async Task<IActionResult> GetByIdAsync(string identifier, [FromServices] ITenantContext tenantContext)
     {
@@ -314,6 +361,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">The band, user or one or more parts were not found in the band's organization</response>
     [Authorize(AuthPolicy.Admin)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpPut("users/{id}/parts")]
     public async Task<IActionResult> AssignPartsAsync(Guid id, [FromBody] AssignPartsToUserRequest request, [FromQuery] Guid? bandId)
     {
@@ -354,6 +406,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">User not found</response>
     [Authorize(AuthPolicy.ManageUserAccounts)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpPut("users/{id}/activate")]
     public async Task<IActionResult> ActivateUserAsync(Guid id)
     {
@@ -374,6 +431,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
     /// <response code="404">User not found</response>
     [Authorize(AuthPolicy.ManageUserAccounts)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpPut("users/{id}/deactivate")]
     public async Task<IActionResult> DeactivateUserAsync(Guid id)
     {
@@ -396,6 +458,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="403">Forbidden. User is not Admin in the target organization</response>
     /// <response code="404">The band, organization or user is not in the caller's organizations</response>
     [Authorize(AuthPolicy.Admin)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpPut("users/{id}/roles")]
     public async Task<IActionResult> AssignRoleAsync(Guid id, [FromBody] AssignRoleRequest request)
     {
@@ -422,8 +489,12 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="409">The user is the only Admin of an organization that still has bands, sets, parts,
     /// categories or other members</response>
     [Authorize(AuthPolicy.Admin)]
-    [ProducesResponseType((int)HttpStatusCode.NoContent)]
-    [ProducesResponseType((int)HttpStatusCode.Conflict)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [HttpDelete("users/{id}/roles/{roleName}")]
     public async Task<IActionResult> RemoveRoleAsync(Guid id, string roleName, [FromQuery] Guid? bandId, [FromQuery] Guid? organizationId)
     {
@@ -453,6 +524,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="403">Forbidden. User is not Admin in the band's organization</response>
     /// <response code="404">The band is not in the caller's organizations, or no account has that e-mail</response>
     [Authorize(AuthPolicy.Admin)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     [HttpPost("users/memberships")]
     public async Task<IActionResult> AddMemberAsync([FromBody] AddMemberRequest request)
     {
@@ -477,8 +553,12 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="409">Hard delete only: the user is the only Admin of an organization that still has bands,
     /// sets, parts, categories or other members. Nothing is changed</response>
     [Authorize(AuthPolicy.ManageUserAccounts)]
-    [ProducesResponseType((int)HttpStatusCode.NoContent)]
-    [ProducesResponseType((int)HttpStatusCode.Conflict)]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     [HttpDelete("users/{id}")]
     public async Task<IActionResult> DeleteUserAsync(Guid id, [FromQuery] bool hardDelete = false)
     {
@@ -495,8 +575,13 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// </summary>
     /// <param name="request">The email address of the user requesting a reset</param>
     /// <response code="200">Request was accepted (regardless of whether the email is registered)</response>
+    /// <response code="400">The email address is missing or invalid</response>
+    /// <response code="429">Too many requests from this client</response>
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicies.ForgotPassword)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status429TooManyRequests)]
     [HttpPost("users/forgot-password")]
     public async Task<IActionResult> ForgotPasswordAsync([FromBody] ForgotPasswordRequest request)
     {
@@ -511,6 +596,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="200">Password was reset successfully</response>
     /// <response code="400">The reset token is invalid or expired</response>
     [AllowAnonymous]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [HttpPost("users/reset-password")]
     public async Task<IActionResult> ResetPasswordAsync([FromBody] ResetPasswordRequest request)
     {
