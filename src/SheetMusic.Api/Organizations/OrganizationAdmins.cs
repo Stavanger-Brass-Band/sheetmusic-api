@@ -3,6 +3,7 @@ using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Organizations.Errors;
 using SheetMusic.Api.Users.Authorization;
+using SheetMusic.Api.Users.Errors;
 using System;
 using System.Linq;
 using System.Threading;
@@ -29,6 +30,21 @@ internal static class OrganizationAdmins
                 && db.UserRoles.Any(userRole => userRole.UserId == user.Id
                     && db.Roles.Any(role => role.Id == userRole.RoleId && role.Name == Roles.Admin))
                 && !db.Memberships.Any(m => m.UserId == user.Id)));
+    }
+
+    /// <summary>Whether the account is active and, as stored now, organization-wide Admin of the organization.</summary>
+    public static Task<bool> IsActiveAdminAsync(this SheetMusicContext db, Guid userId, Guid organizationId, CancellationToken cancellationToken) =>
+        db.AdminsOf(organizationId).AnyAsync(u => u.Id == userId && !u.Inactive, cancellationToken);
+
+    /// <summary>
+    /// Roles in <see cref="ITenantContext"/> are those held when the request started, so the caller may have lost
+    /// Admin since (#662). Call inside the serializable transaction that writes, before changing anything; the read
+    /// then keeps the caller's standing from being revoked until the write commits.
+    /// </summary>
+    public static async Task EnsureCallerStillAdminAsync(this SheetMusicContext db, Guid? callerId, Guid organizationId, CancellationToken cancellationToken)
+    {
+        if (callerId is not { } id || !await db.IsActiveAdminAsync(id, organizationId, cancellationToken))
+            throw new CallerNotAdminError();
     }
 
     /// <summary>
