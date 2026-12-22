@@ -68,7 +68,8 @@ public class PipelineResponsesOperationTransformer : IOpenApiOperationTransforme
         {
             foreach (var mediaType in new[] { "application/pdf", "application/zip" })
             {
-                if (content.Remove(mediaType, out var body))
+                // A problem+json declaration on the action is already accurate, so there is nothing to replace it with.
+                if (content.Remove(mediaType, out var body) && !content.ContainsKey("application/problem+json"))
                     content["application/json"] = body;
             }
         }

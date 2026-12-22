@@ -194,17 +194,19 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="cancellationToken">The request cancellation token</param>
     /// <returns>The PDF file, if it exists. 404 otherwise.</returns>
     /// <response code="200">The PDF file content</response>
-    /// <response code="400">If the download token is missing or invalid</response>
-    /// <response code="404">Set, part, or the relationship between them was not found</response>
+    /// <response code="400">If the download token is missing or invalid. Anonymous callers with a missing or unknown token always get this, whether or not the set and part exist</response>
+    /// <response code="404">Set, part, or the relationship between them was not found among those the caller, or the token's owner, can reach</response>
     [AllowAnonymous]
     [Produces("application/pdf")]
     [HttpGet("sets/{setIdentifier}/parts/{partIdentifier}/pdf")]
     [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
+    // A missing set or part is thrown as NotFoundError, which the error middleware sends as application/json.
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json", "application/json")]
     public async Task<IActionResult> GetSinglePartFile(string setIdentifier, string partIdentifier, string downloadToken, CancellationToken cancellationToken)
     {
-        await ResolveTenantFromDownloadTokenAsync(downloadToken);
+        if (!await TryResolveDownloadCallerAsync(downloadToken))
+            return InvalidDownloadToken();
 
         var partOnSet = await mediator.Send(new GetPartOnSet(setIdentifier, partIdentifier), cancellationToken);
 
@@ -216,7 +218,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
             !await catalogAccess.CanUserAccessPartAsync(authorization.UserId, partOnSet.SetId, partOnSet.MusicPartId, cancellationToken) ||
             !TryConsumeDownloadToken(partOnSet.SetId, downloadToken))
         {
-            return BadRequest();
+            return InvalidDownloadToken();
         }
 
         var pdf = await blobClient.GetMusicPartContentAsync(PartRelatedToSet.For(partOnSet));
@@ -451,17 +453,18 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="cancellationToken">The request cancellation token</param>
     /// <returns>Zipped collection of parts</returns>
     /// <response code="200">The zipped collection of parts</response>
-    /// <response code="400">If the download token is missing or invalid</response>
-    /// <response code="404">Set not found, or an anonymous caller's download token is unknown</response>
+    /// <response code="400">If the download token is missing or invalid. Anonymous callers with a missing or unknown token always get this, whether or not the set exists</response>
+    /// <response code="404">Set not found among those the caller, or the token's owner, can reach</response>
     [AllowAnonymous]
     [Produces("application/zip")]
     [HttpGet("sets/{setIdentifier}/zip")]
     [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
-    [ProducesResponseType(StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
     public async Task<IActionResult> GetPartsForSetAzZip(string setIdentifier, string downloadToken, CancellationToken cancellationToken)
     {
-        await ResolveTenantFromDownloadTokenAsync(downloadToken);
+        if (!await TryResolveDownloadCallerAsync(downloadToken))
+            return InvalidDownloadToken();
 
         var set = await mediator.Send(new GetSet(setIdentifier), cancellationToken);
 
@@ -470,7 +473,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
 
         if (string.IsNullOrEmpty(downloadToken) || !TryConsumeDownloadToken(set.Id, downloadToken))
         {
-            return BadRequest(new ProblemDetails { Detail = "Download token must be provided and valid" });
+            return InvalidDownloadToken();
         }
 
         var zipStream = await mediator.Send(new GetPartsZipAsStream(setIdentifier), cancellationToken);
@@ -863,14 +866,25 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// filters (#498) would hide every set. Scope the request to the organizations of the user the download token
     /// was issued to, so membership stays the boundary. The token is only peeked here; it is consumed later.
     /// </summary>
-    private async Task ResolveTenantFromDownloadTokenAsync(string? downloadToken)
+    /// <returns>
+    /// <c>false</c> when the request is neither signed in nor carries a token identifying an active user. The caller
+    /// must then answer before looking anything up, so the response can't reveal whether a resource exists.
+    /// </returns>
+    private async Task<bool> TryResolveDownloadCallerAsync(string? downloadToken)
     {
-        if (tenantContext.IsAuthenticated || string.IsNullOrEmpty(downloadToken))
-            return;
-
-        if (memoryCache.TryGetValue(DownloadTokenCacheKey(downloadToken), out DownloadAuthorization? authorization) && authorization is not null)
+        if (!tenantContext.IsAuthenticated
+            && !string.IsNullOrEmpty(downloadToken)
+            && memoryCache.TryGetValue(DownloadTokenCacheKey(downloadToken), out DownloadAuthorization? authorization)
+            && authorization is not null)
+        {
             await authResolver.ResolveAsync(authorization.UserId);
+        }
+
+        return tenantContext.IsAuthenticated;
     }
+
+    private BadRequestObjectResult InvalidDownloadToken() =>
+        BadRequest(new ProblemDetails { Detail = "Download token must be provided and valid" });
 
     private bool TryGetDownloadAuthorization(Guid setId, string providedToken, out DownloadAuthorization authorization)
     {

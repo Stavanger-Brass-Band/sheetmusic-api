@@ -1222,28 +1222,31 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
-    [Fact]
-    public async Task GetSinglePartFile_ShouldNotReturnOk_WhenNoToken()
+    [Theory]
+    [InlineData("", true)]
+    [InlineData("?downloadToken=invalid-token", true)]
+    [InlineData("", false)]
+    [InlineData("?downloadToken=invalid-token", false)]
+    public async Task GetSinglePartFile_ShouldReturnBadRequestProblemDetails_WhenTokenIsMissingOrInvalid(string query, bool signedIn)
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
         var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
         var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
         await AddPartToSetAsync(testSet, part);
+        var client = signedIn ? adminClient : factory.CreateClient();
 
-        var response = await adminClient.GetAsync($"sheetmusic/sets/{testSet.Title}/parts/{part.Name}/pdf");
-        response.StatusCode.Should().NotBe(HttpStatusCode.OK);
+        var response = await client.GetAsync($"sheetmusic/sets/{testSet.Title}/parts/{part.Name}/pdf{query}");
+
+        await AssertInvalidDownloadTokenAsync(response);
     }
 
-    [Fact]
-    public async Task GetSinglePartFile_ShouldNotReturnOk_WhenInvalidToken()
+    private static async Task AssertInvalidDownloadTokenAsync(HttpResponseMessage response)
     {
-        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
-        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
-        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
-        await AddPartToSetAsync(testSet, part);
-
-        var response = await adminClient.GetAsync($"sheetmusic/sets/{testSet.Title}/parts/{part.Name}/pdf?downloadToken=invalid-token");
-        response.StatusCode.Should().NotBe(HttpStatusCode.OK);
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        problem!.Status.Should().Be(StatusCodes.Status400BadRequest);
+        problem.Detail.Should().Be("Download token must be provided and valid");
     }
 
     [Fact]
@@ -1256,20 +1259,19 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
     }
 
     [Theory]
-    [InlineData("")]
-    [InlineData("?downloadToken=invalid")]
-    public async Task GetPartsAsZip_ShouldReturnBadRequestProblemDetails_WhenTokenIsMissingOrInvalid(string query)
+    [InlineData("", true)]
+    [InlineData("?downloadToken=invalid", true)]
+    [InlineData("", false)]
+    [InlineData("?downloadToken=invalid", false)]
+    public async Task GetPartsAsZip_ShouldReturnBadRequestProblemDetails_WhenTokenIsMissingOrInvalid(string query, bool signedIn)
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
         var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var client = signedIn ? adminClient : factory.CreateClient();
 
-        var response = await adminClient.GetAsync($"sheetmusic/sets/{testSet.Id}/zip{query}");
+        var response = await client.GetAsync($"sheetmusic/sets/{testSet.Id}/zip{query}");
 
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
-        response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
-        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
-        problem!.Status.Should().Be(StatusCodes.Status400BadRequest);
-        problem.Detail.Should().Be("Download token must be provided and valid");
+        await AssertInvalidDownloadTokenAsync(response);
     }
 
     [Fact]
