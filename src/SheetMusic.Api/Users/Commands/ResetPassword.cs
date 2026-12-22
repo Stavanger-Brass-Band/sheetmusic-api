@@ -25,6 +25,7 @@ public class ResetPassword(string email, string token, string newPassword) : IRe
         {
             Guid? userId = null;
             var failureReason = AuthenticationAudit.Reasons.UnknownAccount;
+            var inactive = false;
 
             try
             {
@@ -38,6 +39,7 @@ public class ResetPassword(string email, string token, string newPassword) : IRe
                         throw new InvalidPasswordResetTokenError();
 
                     userId = user.Id;
+                    inactive = user.Inactive;
 
                     // UserManager.ResetPasswordAsync verifies the token via VerifyUserTokenAsync first and
                     // returns an InvalidToken error immediately on failure, so password validators only run
@@ -64,14 +66,14 @@ public class ResetPassword(string email, string token, string newPassword) : IRe
             }
             catch (InvalidPasswordResetTokenError)
             {
-                await auditLog.RecordFailedAsync(AuthenticationAudit.Entry(AuthenticationAudit.PasswordReset, userId, failureReason));
+                await auditLog.RecordFailedAsync(AuthenticationAudit.Entry(AuthenticationAudit.PasswordReset, userId, failureReason, inactive: inactive));
                 throw;
             }
             catch (PasswordRequirementsNotMetError)
             {
                 // The token was accepted, so the caller is the account's owner.
                 await auditLog.RecordRefusedAsync(AuthenticationAudit.Entry(
-                    AuthenticationAudit.PasswordReset, userId, AuthenticationAudit.Reasons.PasswordRequirements, actorUserId: userId));
+                    AuthenticationAudit.PasswordReset, userId, AuthenticationAudit.Reasons.PasswordRequirements, actorUserId: userId, inactive: inactive));
                 throw;
             }
         }

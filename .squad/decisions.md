@@ -216,6 +216,31 @@ An in-use check that guards a cascading delete must see every row the cascade wo
 
 **Why:** #601 decision 2. A scheduled job runs even when the API is scaled to zero, and failed runs show in the job history.
 
+### 2026-12-22: Aggregation of anonymous authentication audit events (#709)
+
+**By:** Gillespie; design A chosen by Leif Bjarte Johansson
+
+**What:**
+- `AuditThrottle` (singleton, in memory per replica) limits events whose `AuditEntry.Throttling` is set and that are
+  written outside a change. `AuditLog.Add` is never throttled.
+- The account key is action, reason, target and actor.
+- `Account` keys (active accounts) always get their first event of the day; `Unproven` ones (unknown or inactive
+  accounts, including reset-password against an inactive account) get no guarantee.
+- A failed individual write is logged only, so the event can be lost.
+- Anonymous registration is rate limited (`RateLimiting:Register`); IPv6 clients are partitioned by /64 in all
+  rate limit policies.
+- A new anonymous request that writes events needs both rate limiting and `Throttling`. Semantics and bound:
+  `docs/audit-log.md`.
+
+### 2026-12-22: Database storage alert (#709)
+
+**By:** Hardenberger
+
+**What:**
+- Azure Monitor alerts live in the `ConfigureInfrastructure` of the resource they watch, so the deploy workflow's `aspire do` steps provision them.
+- Alert recipient: repository secret `ALERT_EMAIL_ADDRESS` -> `Parameters__alert_email`, optional. Action group: `sheetmusic-alerts`.
+- Added `Azure.Provisioning.Monitor` 1.0.0-beta.2 to the AppHost (no stable version exists).
+
 ## Governance
 
 - All meaningful changes require team consensus

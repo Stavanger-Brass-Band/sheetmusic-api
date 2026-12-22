@@ -22,7 +22,8 @@ public class RequestPasswordReset(string email) : IRequest
         {
             var user = await userManager.FindByEmailAsync(request.Email);
 
-            // Every outcome writes one event, so that the write doesn't make any of them stand out by its timing.
+            // Every outcome records one event, so that no outcome stands out by its timing. Repeats are throttled (#709),
+            // which only affects the audit log: the e-mail is still sent.
             if (user == null)
             {
                 await auditLog.RecordFailedAsync(Requested(null, AuthenticationAudit.Reasons.UnknownAccount));

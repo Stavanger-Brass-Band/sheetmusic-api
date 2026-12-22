@@ -50,7 +50,8 @@ public class DeleteConcurrencySqlServerTests(SqlServerFixture sqlServer) : IAsyn
         var band = new Band { Id = Guid.NewGuid(), OrganizationId = organization.Id, Name = "Late band", ShortName = "LB" };
         var concurrent = new ConcurrentInsert(() => InsertAsync(band));
         await using var db = CreateContext(concurrent);
-        var auditLog = new AuditLog(db, new HttpContextAccessor(), Mock.Of<IServiceScopeFactory>(), NullLogger<AuditLog>.Instance);
+        var auditLog = new AuditLog(db, new HttpContextAccessor(), Mock.Of<IServiceScopeFactory>(),
+            TestAuditLog.Throttle(Mock.Of<IServiceScopeFactory>()), TimeProvider.System, NullLogger<AuditLog>.Instance);
         var handler = new DeleteOrganization.Handler(db, Mock.Of<IBlobClient>(), auditLog, NullLogger<DeleteOrganization.Handler>.Instance);
 
         var deleteError = await Record.ExceptionAsync(() => handler.Handle(new DeleteOrganization(organization.Id), CancellationToken.None));

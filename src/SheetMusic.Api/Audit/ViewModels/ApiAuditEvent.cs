@@ -19,11 +19,12 @@ public record ApiAuditEvent(
     string? ReasonCode,
     string? RoleName,
     string? RouteIds,
-    string TraceId)
+    string TraceId,
+    int? RepeatCount)
 {
     public ApiAuditEvent(AuditEvent e)
         : this(e.Id, e.OccurredAt, e.ActorUserId, e.ActorKind, e.Action, e.TargetType, e.TargetId, e.OrganizationId, e.BandId,
-            e.Outcome, e.ReasonCode, e.RoleName, e.RouteIds, e.TraceId)
+            e.Outcome, e.ReasonCode, e.RoleName, e.RouteIds, e.TraceId, e.RepeatCount)
     {
     }
 }

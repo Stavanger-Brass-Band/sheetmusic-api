@@ -62,4 +62,7 @@ public class AuditEvent
     public string? RouteIds { get; init; }
 
     public string TraceId { get; init; } = null!;
+
+    /// <summary>The number of occurrences a summary event stands for (#709); <c>null</c> for a single occurrence.</summary>
+    public int? RepeatCount { get; init; }
 }

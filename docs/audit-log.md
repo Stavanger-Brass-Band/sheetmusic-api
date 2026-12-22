@@ -18,6 +18,7 @@ users and organizations they describe.
 | `RoleName` | The role assigned or removed |
 | `RouteIds` | Ids beside the target, as `name=id;…`: the route values of a 403, or the part (`partId`, `replacementPartId`) of a set's part file event |
 | `TraceId` | Ties the event to the request's logs and traces, set by the writer |
+| `RepeatCount` | The number of occurrences a summary event stands for; null for a single occurrence |
 
 **Only ids, role names and codes.** Never names, e-mail addresses, titles, file names, IP addresses, passwords
 or tokens, in any field.
@@ -56,8 +57,62 @@ organization Admins don't see them, and an unknown account has no `TargetId`.
 | `POST users/forgot-password` | `user.password-reset.requested` | Every request |
 | `POST users/reset-password` | `user.password.reset` | Success and failure |
 
-All four requests are anonymous, so each is rate limited per client IP (`RateLimiting:*`) to bound how fast the
-table can grow. Do the same for any other anonymous request that writes events.
+All four requests are anonymous, so each is rate limited per client IP (`RateLimiting:*`, an IPv6 client counted
+by its /64), as is anonymous registration (`POST users/register`). Rate limiting alone doesn't bound the table, so
+the repeatable events are also [aggregated](#aggregation-of-anonymous-authentication-events). Do both for any other
+anonymous request that writes events.
+
+## Aggregation of anonymous authentication events
+
+Every event in the table above that isn't saved together with a change goes through `AuditThrottle` (#709): all
+failures and refusals, and every password reset request, including accepted ones (the e-mail is still sent and the
+response is unchanged). Events saved with a change (`AuditLog.Add`: logins, completed password resets,
+registrations and all other changes) are always written, one row each.
+
+Events are counted per **key**: action, reason code, target and actor (not source address). Days and hours are UTC.
+
+| Occurrence | Written |
+| --- | --- |
+| First of the day for a key, about an active account | Always, as a normal row |
+| The first 5 of a key in an hour | As normal rows, while the daily budget lasts |
+| The rest | Counted; one summary row per key when the hour has ended, while the budget lasts |
+| What is still counted when the day ends | One closing summary per key, outside the budget |
+
+- A **summary row** has `RepeatCount`, the number of occurrences it stands for that have no row of their own. Its
+  `OccurredAt` and `TraceId` are those of the latest of them. Count occurrences as `SUM(COALESCE(RepeatCount, 1))`.
+- The **daily budget** is 500 rows per replica, shared by all keys.
+- **Unknown and inactive accounts** get no guaranteed first row, since anyone can create them by registering. Unknown
+  accounts share one key per action and reason. Closing summaries merge all of them, unknown and inactive, into one
+  row per action and reason; it has a `TargetId` only if it stands for a single account.
+- So a reused revoked refresh token is written the first time it happens each day, and the limits never drop a
+  failed login against an active account: it gets its own row or is counted. A failed write or a crash can still
+  lose it (see the accepted gaps).
+- Memory is bounded: at 10,000 tracked keys, new unknown or inactive accounts share a key.
+- Pending counts are written within about a minute of being due, and on shutdown. If that write fails it is logged
+  and tried again; requests are not affected.
+
+Settings, under `AuditLog:Aggregation:`: `IndividualEventsPerKeyPerHour` (5), `DailyBudget` (500),
+`MaxTrackedKeys` (10000) and `FlushIntervalSeconds` (60).
+
+**Upper bound** on rows per day from the aggregated events:
+
+replicas × (2 × account keys + 500 + a few shared keys)
+
+An *account key* is one action, reason, target (an active account) and actor that occurred that day (the first row
+and the closing summary). The actor is normally empty, but a signed-in caller who sends a bearer token with these
+requests creates a key for each actor and target pair. That needs valid credentials, so for anonymous flooding the
+account keys are still bounded by active accounts × actions and reasons. The shared keys are one per action and reason for
+unknown and inactive accounts. Up to 3 replicas run.
+
+Accepted gaps:
+
+- A crash (not a normal shutdown) loses the counts not yet written.
+- If writing an individual row fails, that occurrence is lost: it has already used its place (the day's first row,
+  or one of the hour's and the budget's), and the failure is only logged, neither counted nor retried.
+- State is in memory: a restart, a new revision or scaling out starts new budgets and counts.
+- Someone with valid credentials can still add a row per successful login, limited only by the rate limit.
+- Whether an event is written takes slightly different time, which could tell an inactive account from an unknown
+  one. Registration already reveals whether an e-mail address is taken.
 
 ## How to audit a new operation
 
@@ -129,7 +184,8 @@ catch (LastAdminError)
 
 `RecordRefusedAsync` and `RecordFailedAsync` write immediately on their own context. Call them **outside** the
 transaction operation, so a rollback doesn't affect them and a retry doesn't repeat them. They never throw: a
-failed write is logged as an error and the response is unchanged.
+failed write is logged as an error and the response is unchanged. If an anonymous request can repeat the event, set
+`Throttling` on the entry (see [aggregation](#aggregation-of-anonymous-authentication-events)).
 
 Set `OrganizationId` only to an organization you know the request concerns and the caller may see into, never
 to an unchecked id from the URL or body: that would let a caller write into another organization's log.
@@ -231,5 +287,46 @@ Production is on the Basic tier, which holds at most **2 GB** for the whole data
 organization is well below 1,000 events a day, so the log fits, but the live database size and event rate have
 not been measured; do that with the capacity review in #516 (Q8).
 
-Retention does not bound a flood: anonymous requests are rate limited per client IP, but each request still
-writes an event, so one address can add tens of thousands of events a day.
+Retention does not bound a flood. Anonymous requests are rate limited per client IP and their repeatable events are
+[aggregated](#aggregation-of-anonymous-authentication-events), but events saved with a change, such as successful
+logins and registrations, are one row each.
+
+## Database storage alert
+
+The Azure Monitor alert `sheetmusic-db-storage` (`AppHost.cs`) fires when the production database has used at
+least 70% of its data storage (`storage_percent`, checked every 15 minutes), about 1.4 GB on Basic (#709).
+The free-limit test database has no alert.
+
+### Setup
+
+Add the recipient as the GitHub Actions **repository** secret `ALERT_EMAIL_ADDRESS` (one address; not an
+environment secret, since test and production deploy the same alert), then deploy. The deploy workflow passes
+it as `Parameters__alert_email`. **Without it the deploy succeeds, but the alert notifies nobody** and only
+shows under Monitor > Alerts in the portal. Azure emails the recipient when they're added to the action group
+`sheetmusic-alerts`.
+
+Aspire caches parameter values in the deployment state, so if a changed address doesn't take effect, delete the
+`aspire-deployments-*` Actions caches and deploy again. Removing the secret doesn't delete the action group.
+
+### When it fires
+
+1. Check the size and what is growing (connect to `SheetMusicContext`):
+
+   ```sql
+   SELECT t.name, SUM(s.used_page_count) * 8 / 1024 AS used_mb, SUM(CASE WHEN s.index_id < 2 THEN s.row_count END) AS row_count
+   FROM sys.dm_db_partition_stats s JOIN sys.tables t ON t.object_id = s.object_id
+   GROUP BY t.name ORDER BY used_mb DESC;
+
+   SELECT Action, COUNT(*) AS events FROM AuditEvents
+   WHERE OccurredAt > DATEADD(day, -1, SYSUTCDATETIME()) GROUP BY Action ORDER BY events DESC;
+   ```
+
+2. If a flood of anonymous authentication events is the cause, find the source addresses in the log and block
+   them on the API container app (`az containerapp ingress access-restriction set --action Deny`).
+3. Buy time by moving to a larger tier before the database is full, for example
+   `az sql db update --resource-group <rg> --server <server> --name SheetMusicContext --service-objective S0 --max-size 250GB`
+   (higher cost). The next deploy sets the SKU back to Basic, so change `AppHost.cs` too if it must last, and
+   delete data or shrink below 2 GB before going back.
+4. Don't delete audit events by hand without a decision from the data owner; the log is append-only and the
+   purge job is the only sanctioned removal.
+

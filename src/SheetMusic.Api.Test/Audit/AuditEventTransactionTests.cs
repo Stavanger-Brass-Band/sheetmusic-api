@@ -41,7 +41,7 @@ public class AuditEventTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
             .UseSqlServer(db.Database.GetConnectionString(),
                 sql => sql.EnableRetryOnFailure(maxRetryCount: 5, maxRetryDelay: TimeSpan.FromSeconds(1), errorNumbersToAdd: null))
             .AddInterceptors(failure));
-        collection.AddScoped<AuditLog>();
+        collection.AddTestAuditLog();
         services = collection.BuildServiceProvider();
         scope = services.CreateScope();
     }

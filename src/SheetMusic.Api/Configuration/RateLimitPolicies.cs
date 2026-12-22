@@ -9,4 +9,5 @@ public static class RateLimitPolicies
     public const string ResetPassword = "reset-password";
     public const string Token = "token";
     public const string PublicOrganization = "public-organization";
+    public const string Register = "register";
 }

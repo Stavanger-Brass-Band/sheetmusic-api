@@ -199,7 +199,7 @@ public class AuditEventReadTests(SheetMusicWebAppFactory factory) : IClassFixtur
 
         item.EnumerateObject().Select(p => p.Name).Should().BeEquivalentTo(
             "id", "occurredAt", "actorUserId", "actorKind", "action", "targetType", "targetId", "organizationId", "bandId",
-            "outcome", "reasonCode", "roleName", "routeIds", "traceId");
+            "outcome", "reasonCode", "roleName", "routeIds", "traceId", "repeatCount");
         item.GetProperty("actorKind").GetString().Should().Be("User");
         item.GetProperty("outcome").GetString().Should().Be("Succeeded");
     }
