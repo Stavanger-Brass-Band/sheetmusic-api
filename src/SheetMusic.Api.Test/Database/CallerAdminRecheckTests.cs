@@ -254,14 +254,14 @@ public class CallerAdminRecheckTests(SqlServerFixture sqlServer) : IAsyncLifetim
         switch (write)
         {
             case Write.AssignRole:
-                await Send(new AssignRole.Handler(context, tenant), new AssignRole(userId, Roles.Admin, Sbb, null));
+                await Send(new AssignRole.Handler(context, tenant, TestAuditLog.For(context)), new AssignRole(userId, Roles.Admin, Sbb, null));
                 break;
             case Write.RemoveRole:
                 var (role, bandId) = onSelf ? (Roles.Admin, (Guid?)null) : (Roles.Arkivleser, TenantSeed.SbbBandId);
-                await Send(new RemoveRole.Handler(context, tenant), new RemoveRole(userId, role, Sbb, bandId));
+                await Send(new RemoveRole.Handler(context, tenant, TestAuditLog.For(context)), new RemoveRole(userId, role, Sbb, bandId));
                 break;
             case Write.AddMember:
-                await Send(new AddMember.Handler(context, users, tenant), new AddMember(null, userId, Sbb, TenantSeed.SbbBandId));
+                await Send(new AddMember.Handler(context, users, tenant, TestAuditLog.For(context)), new AddMember(null, userId, Sbb, TenantSeed.SbbBandId));
                 break;
             case Write.UpdateUser:
                 await Send(new UpdateUser.Handler(users, context, access, Options.Create(new IdentityOptions()), audit),

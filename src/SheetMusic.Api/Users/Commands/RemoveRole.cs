@@ -1,8 +1,10 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Organizations;
+using SheetMusic.Api.Organizations.Errors;
 using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Linq;
@@ -29,27 +31,44 @@ public class RemoveRole(Guid userId, string roleName, Guid organizationId, Guid?
     /// #493 mapping scope) is deleted as well, so the read fallback in <see cref="AuthResolver"/> can't bring a revoked
     /// role back once the user's last membership is gone. Nothing is ever added to <c>AspNetUserRoles</c>.
     /// </remarks>
-    public class Handler(SheetMusicContext db, ITenantContext tenant) : IRequestHandler<RemoveRole>
+    public class Handler(SheetMusicContext db, ITenantContext tenant, AuditLog auditLog) : IRequestHandler<RemoveRole>
     {
-        // Serializable so concurrent removals cannot both see another Admin.
-        public Task Handle(RemoveRole request, CancellationToken cancellationToken)
+        public async Task Handle(RemoveRole request, CancellationToken cancellationToken)
         {
             var written = false;
-            return db.ExecuteSerializableAsync(async () =>
+            try
             {
-                // A retry after a commit that succeeded but was reported as failed: the caller revoked their own
-                // Admin, so the check below would now refuse the request that did it.
-                if (written && request.UserId == tenant.UserId && RevokesAdmin(request)
-                    && !await db.AdminsOf(request.OrganizationId).AnyAsync(u => u.Id == request.UserId, cancellationToken))
-                    return;
+                // Serializable so concurrent removals cannot both see another Admin.
+                await db.ExecuteSerializableAsync(async () =>
+                {
+                    // A retry after a commit that succeeded but was reported as failed: the caller revoked their own
+                    // Admin, so the check below would now refuse the request that did it.
+                    if (written && request.UserId == tenant.UserId && RevokesAdmin(request)
+                        && !await db.AdminsOf(request.OrganizationId).AnyAsync(u => u.Id == request.UserId, cancellationToken))
+                        return;
 
-                await RemoveAsync(request, cancellationToken);
-                written = true;
-            }, cancellationToken);
+                    await RemoveAsync(request, cancellationToken);
+                    written = true;
+                }, cancellationToken);
+            }
+            catch (LastOrganizationAdminError)
+            {
+                await auditLog.RecordRefusedAsync(Entry(request, RoleScope.Canonical(request.RoleName))
+                    with { ReasonCode = MembershipAuditActions.LastAdminReason });
+                throw;
+            }
         }
 
         private static bool RevokesAdmin(RemoveRole request) =>
             request.BandId is null && RoleScope.Canonical(request.RoleName) == Roles.Admin;
+
+        private static AuditEntry Entry(RemoveRole request, string role) => new(MembershipAuditActions.RoleRemoved, "user")
+        {
+            TargetId = request.UserId,
+            OrganizationId = request.OrganizationId,
+            BandId = request.BandId,
+            RoleName = role
+        };
 
         private async Task RemoveAsync(RemoveRole request, CancellationToken cancellationToken)
         {
@@ -69,6 +88,7 @@ public class RemoveRole(Guid userId, string roleName, Guid organizationId, Guid?
                     && m.Role == role)
                 .ToListAsync(cancellationToken);
             db.Memberships.RemoveRange(memberships);
+            var removed = memberships.Count > 0;
 
             if (RoleMembershipMapping.TryGetScope(role, out var legacyScope)
                 && legacyScope.OrganizationId == request.OrganizationId
@@ -80,8 +100,13 @@ public class RemoveRole(Guid userId, string roleName, Guid organizationId, Guid?
                         && db.Roles.Any(r => r.Id == userRole.RoleId && r.NormalizedName == normalizedName))
                     .ToListAsync(cancellationToken);
                 db.UserRoles.RemoveRange(legacyRows);
+                removed |= legacyRows.Count > 0;
             }
 
+            if (!removed)
+                return;
+
+            auditLog.Add(Entry(request, role));
             await db.SaveChangesAsync(cancellationToken);
         }
     }

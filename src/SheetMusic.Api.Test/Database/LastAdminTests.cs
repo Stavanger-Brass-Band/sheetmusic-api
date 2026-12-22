@@ -241,13 +241,13 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         {
             using var scope = services.CreateScope();
             IRequestHandler<AddMember> handler = new AddMember.Handler(context,
-                scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(), tenant);
+                scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(), tenant, TestAuditLog.For(context));
 
             await handler.Handle(new AddMember(null, userId, TenantSeed.StavangerBrassBandOrganizationId, TenantSeed.SbbBandId), CancellationToken.None);
         }
         else
         {
-            IRequestHandler<AssignRole> handler = new AssignRole.Handler(context, tenant);
+            IRequestHandler<AssignRole> handler = new AssignRole.Handler(context, tenant, TestAuditLog.For(context));
 
             await handler.Handle(new AssignRole(userId, Roles.Arkivleser, TenantSeed.StavangerBrassBandOrganizationId, null), CancellationToken.None);
         }
@@ -277,8 +277,9 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
     private async Task RemoveAdminAsync(Guid userId, Guid organizationId)
     {
         using var scope = services.CreateScope();
-        IRequestHandler<RemoveRole> handler = new RemoveRole.Handler(scope.ServiceProvider.GetRequiredService<SheetMusicContext>(),
-            TestTenant.ForUser(userId, organizationId));
+        var context = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        IRequestHandler<RemoveRole> handler = new RemoveRole.Handler(context, TestTenant.ForUser(userId, organizationId),
+            TestAuditLog.For(context));
 
         await handler.Handle(new RemoveRole(userId, Roles.Admin, organizationId, null), CancellationToken.None);
     }

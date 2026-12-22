@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Organizations;
@@ -25,7 +26,7 @@ public class AssignRole(Guid userId, string roleName, Guid organizationId, Guid?
     /// <remarks>
     /// <c>Memberships</c> is the source of truth (#507); <c>AspNetUserRoles</c> is no longer written.
     /// </remarks>
-    public class Handler(SheetMusicContext db, ITenantContext tenant) : IRequestHandler<AssignRole>
+    public class Handler(SheetMusicContext db, ITenantContext tenant, AuditLog auditLog) : IRequestHandler<AssignRole>
     {
         // Serializable so a concurrent RemoveRole cannot revoke a legacy role between materializing and saving it.
         public Task Handle(AssignRole request, CancellationToken cancellationToken) =>
@@ -56,6 +57,13 @@ public class AssignRole(Guid userId, string roleName, Guid organizationId, Guid?
                 OrganizationId = request.OrganizationId,
                 BandId = request.BandId,
                 Role = role
+            });
+            auditLog.Add(new AuditEntry(MembershipAuditActions.RoleAssigned, "user")
+            {
+                TargetId = request.UserId,
+                OrganizationId = request.OrganizationId,
+                BandId = request.BandId,
+                RoleName = role
             });
             await db.SaveChangesAsync(cancellationToken);
         }

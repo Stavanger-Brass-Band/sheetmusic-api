@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
@@ -13,12 +14,21 @@ namespace SheetMusic.Api.Organizations.Commands;
 
 public record AddBand(Guid OrganizationId, BandRequest Request) : IRequest<Band>
 {
-    public class Handler(SheetMusicContext db) : IRequestHandler<AddBand, Band>
+    public class Handler(SheetMusicContext db, AuditLog auditLog) : IRequestHandler<AddBand, Band>
     {
         public async Task<Band> Handle(AddBand command, CancellationToken cancellationToken)
         {
             var name = command.Request.Name.Trim();
-            await BandNameGuard.EnsureUniqueAsync(db, command.OrganizationId, name, excludeBandId: null, cancellationToken);
+            try
+            {
+                await BandNameGuard.EnsureUniqueAsync(db, command.OrganizationId, name, excludeBandId: null, cancellationToken);
+            }
+            catch (BandAlreadyExistsError)
+            {
+                await auditLog.RecordRefusedAsync(BandAudit.Entry(BandAudit.Created, command.OrganizationId, bandId: null,
+                    BandAudit.AlreadyExistsReason));
+                throw;
+            }
 
             var band = new Band
             {
@@ -32,6 +42,8 @@ public record AddBand(Guid OrganizationId, BandRequest Request) : IRequest<Band>
             };
 
             db.Bands.Add(band);
+            auditLog.Add(BandAudit.Entry(BandAudit.Created, band.OrganizationId, band.Id));
+            auditLog.AddFlagChanges(band, wasInactive: false, allowedSelfRegistration: false);
             await db.SaveChangesAsync(cancellationToken);
 
             return band;
@@ -39,10 +51,10 @@ public record AddBand(Guid OrganizationId, BandRequest Request) : IRequest<Band>
     }
 }
 
-/// <summary>Updates the band's name, short name, sort order and inactive flag.</summary>
+/// <summary>Updates the band's name, short name, sort order, inactive flag and self-registration setting.</summary>
 public record UpdateBand(Guid OrganizationId, Guid BandId, BandRequest Request) : IRequest<Band>
 {
-    public class Handler(SheetMusicContext db) : IRequestHandler<UpdateBand, Band>
+    public class Handler(SheetMusicContext db, AuditLog auditLog) : IRequestHandler<UpdateBand, Band>
     {
         public async Task<Band> Handle(UpdateBand command, CancellationToken cancellationToken)
         {
@@ -50,13 +62,31 @@ public record UpdateBand(Guid OrganizationId, Guid BandId, BandRequest Request) 
                 ?? throw new NotFoundError($"organizations/{command.OrganizationId}/bands/{command.BandId}");
 
             var name = command.Request.Name.Trim();
-            await BandNameGuard.EnsureUniqueAsync(db, command.OrganizationId, name, band.Id, cancellationToken);
+            try
+            {
+                await BandNameGuard.EnsureUniqueAsync(db, command.OrganizationId, name, band.Id, cancellationToken);
+            }
+            catch (BandAlreadyExistsError)
+            {
+                await auditLog.RecordRefusedAsync(BandAudit.Entry(BandAudit.Updated, command.OrganizationId, band.Id,
+                    BandAudit.AlreadyExistsReason));
+                throw;
+            }
+
+            var shortName = command.Request.ShortName.Trim();
+            var detailsChanged = band.Name != name || band.ShortName != shortName || band.SortOrder != command.Request.SortOrder;
+            var wasInactive = band.Inactive;
+            var allowedSelfRegistration = band.AllowSelfRegistration;
 
             band.Name = name;
-            band.ShortName = command.Request.ShortName.Trim();
+            band.ShortName = shortName;
             band.SortOrder = command.Request.SortOrder;
             band.Inactive = command.Request.Inactive;
             band.AllowSelfRegistration = command.Request.AllowSelfRegistration;
+
+            if (detailsChanged)
+                auditLog.Add(BandAudit.Entry(BandAudit.Updated, command.OrganizationId, band.Id));
+            auditLog.AddFlagChanges(band, wasInactive, allowedSelfRegistration);
 
             await db.SaveChangesAsync(cancellationToken);
 
