@@ -53,6 +53,7 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
         ["DELETE /sheetmusic/sets/{setIdentifier}/categories/{categoryIdentifier}"] = 204,
         ["DELETE /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}"] = 204,
         ["POST /sheetmusic/sets/{setId}/parts/pdf"] = 204,
+        ["DELETE /sheetmusic/invalid-part-files/{id}"] = 204,
     };
 
     /// <summary>Anonymous operations that cannot fail.</summary>
@@ -147,6 +148,7 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
             "PUT /organizations/{organizationId}/logo",
             "GET /organizations/{organizationId}/logo",
             "GET /organizations/by-slug/{slug}/logo",
+            "DELETE /sheetmusic/invalid-part-files/{id}",
         ];
 
         foreach (var key in apiVersion == "2.0" ? [.. allVersions, .. version2Only] : allVersions)

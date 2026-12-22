@@ -1,5 +1,8 @@
 using FluentAssertions;
+using MediatR;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SheetMusic.Api.Database;
@@ -616,6 +619,64 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         (await client.DeleteAsync($"users/{orphan.Identifier}?hardDelete=true")).IsSuccessStatusCode.Should().BeTrue();
         (await client.GetAsync($"users/{orphan.Identifier}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("PUT", "deactivate", false)]
+    [InlineData("PUT", "activate", true)]
+    [InlineData("DELETE", "", false)]
+    [InlineData("DELETE", "?hardDelete=true", false)]
+    public async Task V2_AccountAction_ShouldBeForbidden_WhenTargetJoinsAnotherOrganizationAfterTheControllerCheck(string method, string action, bool inactive)
+    {
+        Func<Task> beforeHandler = () => Task.CompletedTask;
+        using var hookedFactory = new SheetMusicWebAppFactory();
+        using var host = hookedFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<Func<Task>>(() => beforeHandler());
+            services.AddTransient(typeof(IPipelineBehavior<,>), typeof(BeforeHandlerBehavior<,>));
+        }));
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+        client.DefaultRequestHeaders.Add("Authorization", AuthTokenUtilities.WrapAuthToken(TestUser.Administrator));
+
+        var userId = Guid.NewGuid();
+        var otherOrganization = new Organization { Id = Guid.NewGuid(), Name = "Other", ShortName = "O", Slug = "other" };
+        using (var scope = hookedFactory.TestServices.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var email = $"joins-{userId:N}@example.com";
+            (await userManager.CreateAsync(new ApplicationUser { Id = userId, UserName = email, Email = email, DisplayName = "Joins", Inactive = inactive })).Succeeded.Should().BeTrue();
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Add(otherOrganization);
+            db.Add(new Membership { Id = Guid.NewGuid(), UserId = userId, OrganizationId = TenantSeed.StavangerBrassBandOrganizationId, BandId = TenantSeed.SbbBandId, Role = Roles.Musikant });
+            await db.SaveChangesAsync();
+        }
+
+        beforeHandler = async () =>
+        {
+            using var scope = hookedFactory.TestServices.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Add(new Membership { Id = Guid.NewGuid(), UserId = userId, OrganizationId = otherOrganization.Id, Role = Roles.Musikant });
+            await db.SaveChangesAsync();
+        };
+
+        var response = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), $"users/{userId}/{action}".Replace("/?", "?").TrimEnd('/')));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        using var assertScope = hookedFactory.TestServices.CreateScope();
+        var user = await assertScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(userId.ToString());
+        user.Should().NotBeNull();
+        user!.Inactive.Should().Be(inactive);
+    }
+
+    private sealed class BeforeHandlerBehavior<TRequest, TResponse>(Func<Task> beforeHandler) : IPipelineBehavior<TRequest, TResponse>
+        where TRequest : notnull
+    {
+        public async Task<TResponse> Handle(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
+        {
+            await beforeHandler();
+            return await next();
+        }
     }
 
     private static IEnumerable<string?> RolesOf(JsonElement membership) =>
@@ -1531,6 +1592,66 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         (await GetMembershipsAsync(Guid.Empty)).Should().BeEmpty();
         using var scope = factory.Services.CreateScope();
         (await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(email)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(256, HttpStatusCode.Created)]
+    [InlineData(257, HttpStatusCode.BadRequest)]
+    public async Task V2_Register_ShouldLimitEmailTo256Characters(int length, HttpStatusCode expected)
+    {
+        var id = Guid.NewGuid();
+        var email = EmailOfLength(length);
+
+        var response = await CreateV2Client().PostAsJsonAsync("users/register", new
+        {
+            BandId = TenantSeed.SbbBandId,
+            Id = id,
+            Name = "Long email",
+            Email = email,
+            Password = "SecurePassword123!"
+        });
+
+        response.StatusCode.Should().Be(expected);
+        using var scope = factory.Services.CreateScope();
+        var user = await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(id.ToString());
+        if (expected == HttpStatusCode.Created)
+        {
+            user!.Email.Should().Be(email);
+            return;
+        }
+
+        (await response.Content.ReadFromJsonAsync<ValidationProblemDetails>())!.Errors.Should().ContainKey("Email");
+        user.Should().BeNull();
+        (await GetMembershipsAsync(id)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(256, HttpStatusCode.OK)]
+    [InlineData(257, HttpStatusCode.BadRequest)]
+    public async Task V2_UpdateUser_ShouldLimitEmailTo256Characters(int length, HttpStatusCode expected)
+    {
+        var (id, originalEmail) = await RegisterInactiveUserAsync(CreateV2Client(), "long-update");
+        var email = EmailOfLength(length);
+
+        var response = await CreateV2ClientWithTestToken(TestUser.Administrator)
+            .PutAsJsonAsync($"users/{id}", new { Name = "Renamed", Email = email });
+
+        response.StatusCode.Should().Be(expected);
+        if (expected == HttpStatusCode.BadRequest)
+            (await response.Content.ReadFromJsonAsync<ValidationProblemDetails>())!.Errors.Should().ContainKey("Email");
+
+        using var scope = factory.Services.CreateScope();
+        var user = await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(id.ToString());
+        var saved = expected == HttpStatusCode.OK
+            ? new { Email = email, UserName = email, DisplayName = "Renamed" }
+            : new { Email = originalEmail, UserName = originalEmail, DisplayName = "long-update" };
+        user.Should().BeEquivalentTo(saved);
+    }
+
+    private static string EmailOfLength(int length)
+    {
+        var suffix = $"-{Guid.NewGuid():N}@user.com";
+        return new string('a', length - suffix.Length) + suffix;
     }
 
     private async Task<List<Membership>> GetMembershipsAsync(Guid userId)
