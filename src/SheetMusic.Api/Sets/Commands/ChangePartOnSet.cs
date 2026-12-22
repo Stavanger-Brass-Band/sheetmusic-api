@@ -25,7 +25,7 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
             var partOnSet = await mediator.Send(new GetPartOnSet(request.SetIdentifier, request.CurrentPartIdentifier), cancellationToken)
                 ?? throw new NotFoundError($"{request.SetIdentifier}/{request.CurrentPartIdentifier}", "Part is not assigned to the set");
 
-            var replacementPart = await mediator.Send(new GetMusicPart(request.ReplacementPartIdentifier), cancellationToken)
+            var replacementPart = await mediator.Send(new GetMusicPart(request.ReplacementPartIdentifier, partOnSet.Set.OrganizationId), cancellationToken)
                 ?? throw new NotFoundError(request.ReplacementPartIdentifier, "Replacement part was not found");
 
             if (await db.SheetMusicParts.AnyAsync(part => part.SetId == partOnSet.SetId && part.MusicPartId == replacementPart.Id, cancellationToken))

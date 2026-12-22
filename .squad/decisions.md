@@ -141,6 +141,15 @@ commit must not leave a row pointing at a deleted blob.
 **By:** Gillespie (user decision by Leif Bjarte Johansson)
 **What:** Own password change, admin change and forgot-password reset sign the user out everywhere, including the current session. Any new password-writing path must call `db.RevokeRefreshTokensAsync` after the write, inside the same `db.ExecuteSerializableAsync` operation. No schema or contract change; access tokens live until they expire.
 
+### 2026-12-22: A set only takes parts from its own organization (#677)
+
+**What:** Code that links a part to a set passes the set's organization to `GetMusicPart(identifier, organizationId)`
+(`AddPartOnSet`, zip upload, `ChangePartOnSet`); PDF import filters its part list the same way. Another organization's
+part is 404. `GetPartOnSet` scopes names to the set's organization but not ids, so existing cross-organization links can
+still be viewed, replaced and removed. Repair: `docs/runbooks/677-cross-organization-set-parts.md`.
+
+**Why:** Part names are unique per organization only, and the tenant filter spans all the caller's organizations.
+
 ## Governance
 
 - All meaningful changes require team consensus

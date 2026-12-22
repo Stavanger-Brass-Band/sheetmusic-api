@@ -37,7 +37,7 @@ public class AddPartOnSet(
             var set = await mediator.Send(new GetSet(request.SetIdentifier), cancellationToken);
             if (set is null) throw new NotFoundError(request.SetIdentifier, "Set was not found");
 
-            var part = await mediator.Send(new GetMusicPart(request.PartIdentifier), cancellationToken);
+            var part = await mediator.Send(new GetMusicPart(request.PartIdentifier, set.OrganizationId), cancellationToken);
             if (part is null) throw new NotFoundError(request.PartIdentifier, "Part was not found");
 
             var partOnSet = await mediator.Send(new GetPartOnSet(request.SetIdentifier, request.PartIdentifier), cancellationToken);
