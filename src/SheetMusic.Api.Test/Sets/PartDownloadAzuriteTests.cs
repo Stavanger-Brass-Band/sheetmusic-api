@@ -38,6 +38,7 @@ namespace SheetMusic.Api.Test.Sets;
 [Collection(Collections.Azurite)]
 public class PartDownloadAzuriteTests(AzuriteFixture azurite)
 {
+    private static readonly byte[] PartFile = TestPdf.Create();
     private readonly string containerName = $"sheet-music-{Guid.NewGuid():N}";
     private readonly BlobServiceClient blobServiceClient = azurite.CreateClientFromConnectionString();
 
@@ -78,8 +79,10 @@ public class PartDownloadAzuriteTests(AzuriteFixture azurite)
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var zip = new ZipArchive(await response.Content.ReadAsStreamAsync(), ZipArchiveMode.Read);
         zip.Entries.Select(entry => entry.Name).Should().BeEquivalentTo([$"{present.Name}.pdf"]);
-        using var reader = new StreamReader(zip.Entries.Single().Open());
-        (await reader.ReadToEndAsync()).Should().Be("pdf content");
+        await using var entryStream = zip.Entries.Single().Open();
+        using var downloaded = new MemoryStream();
+        await entryStream.CopyToAsync(downloaded);
+        downloaded.ToArray().Should().Equal(PartFile);
     }
 
     [Fact]
@@ -203,7 +206,7 @@ public class PartDownloadAzuriteTests(AzuriteFixture azurite)
 
     private static async Task UploadPartFileAsync(HttpClient adminClient, Guid setId, ApiPart part)
     {
-        (await FileUploader.UploadOneFile($"{part.Name}.pdf", "pdf content", adminClient, $"sheetmusic/sets/{setId}/parts/{part.Name}/content?api-version=2.0")).Should().BeTrue();
+        (await FileUploader.UploadOneFile($"{part.Name}.pdf", PartFile, adminClient, $"sheetmusic/sets/{setId}/parts/{part.Name}/content?api-version=2.0")).Should().BeTrue();
     }
 
     private async Task DeletePartFileAtBothPathsAsync(Guid setId, Guid partId)

@@ -7,6 +7,7 @@ using SheetMusic.Api.Parts.Queries;
 using SheetMusic.Api.Sets;
 using SheetMusic.Api.Sets.Errors;
 using SheetMusic.Api.Sets.Queries;
+using SheetMusic.Api.Sets.Services;
 using System;
 using System.IO;
 using System.Threading;
@@ -44,7 +45,8 @@ public class AddPartOnSet(
             if (partOnSet is not null)
                 throw new MusicSetPartAlreadyAddedError(set.Title, part.Name);
 
-            await blobClient.AddMusicPartContentAsync(new PartRelatedToSet(set.Id, part.Id, set.OrganizationId), request.Content, cancellationToken);
+            await using var content = await PdfContent.ReadValidatedAsync(request.Content, cancellationToken);
+            await blobClient.AddMusicPartContentAsync(new PartRelatedToSet(set.Id, part.Id, set.OrganizationId), content, cancellationToken);
 
             db.SheetMusicParts.Add(new SheetMusicPart
             {
