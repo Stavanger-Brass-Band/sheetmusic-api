@@ -18,7 +18,7 @@ public sealed class CreateSetFromPdf(Stream pdfContent) : IRequest<SheetMusicSet
     public Stream PdfContent { get; } = pdfContent;
 
     /// <summary>Handles metadata extraction, archive allocation, and part import.</summary>
-    public sealed class Handler(SheetMusicContext db, IBlobClient blobClient, PdfPartSplitter splitter, IPdfSetMetadataExtractor metadataExtractor, PdfPartsImportService importer, ActiveBandScope bandScope) : IRequestHandler<CreateSetFromPdf, SheetMusicSet>
+    public sealed class Handler(SheetMusicContext db, IBlobClient blobClient, PdfPartSplitter splitter, IPdfSetMetadataExtractor metadataExtractor, PdfPartsImportService importer, ActiveBandScope bandScope, ILogger<Handler> logger) : IRequestHandler<CreateSetFromPdf, SheetMusicSet>
     {
         /// <inheritdoc />
         public async Task<SheetMusicSet> Handle(CreateSetFromPdf request, CancellationToken cancellationToken)
@@ -45,14 +45,44 @@ public sealed class CreateSetFromPdf(Stream pdfContent) : IRequest<SheetMusicSet
             }
             catch
             {
-                await blobClient.DeleteSetContentAsync(set.Id, set.OrganizationId);
-                foreach (var alias in db.ChangeTracker.Entries<MusicPartAlias>().Where(entry => entry.State == EntityState.Added))
-                    alias.State = EntityState.Detached;
-                db.SheetMusicSets.Remove(set);
-                await db.SaveChangesAsync(CancellationToken.None);
+                await RemoveFailedImportAsync(set.Id, set.OrganizationId);
                 throw;
             }
             return set;
+        }
+
+        // Never throws, so the import error reaches the caller.
+        private async Task RemoveFailedImportAsync(Guid setId, Guid organizationId)
+        {
+            try
+            {
+                // Re-read on each attempt: a delete whose commit acknowledgement was lost leaves nothing to remove.
+                await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+                {
+                    // Drops the failed import's pending changes, so they are not saved with the removal.
+                    db.ChangeTracker.Clear();
+                    var set = await db.SheetMusicSets.SingleOrDefaultAsync(s => s.Id == setId, CancellationToken.None);
+                    if (set is null) return;
+
+                    db.SheetMusicSets.Remove(set);
+                    await db.SaveChangesAsync(CancellationToken.None);
+                });
+            }
+            catch (Exception ex)
+            {
+                // The set row may remain, so its blobs must too.
+                logger.LogWarning(ex, "Could not remove set {SetId} after a failed PDF import", setId);
+                return;
+            }
+
+            try
+            {
+                await blobClient.DeleteSetContentAsync(setId, organizationId);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not delete blob content for removed set {SetId}", setId);
+            }
         }
     }
 }
