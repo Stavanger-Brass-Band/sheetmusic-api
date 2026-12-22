@@ -373,7 +373,9 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         {
             "archive number in use" => existingSet.ArchiveNumber.ToString(),
             "unused number" => int.MaxValue.ToString(),
-            _ => Guid.NewGuid().ToString()
+            // Leading digit keeps this title from affecting the title-ordering test on the shared database:
+            // the database sorts case-insensitively, while the assertion compares ordinally.
+            _ => "0" + Guid.NewGuid().ToString()[1..]
         };
 
         var response = await adminClient.PostAsJsonAsync("sheetmusic/sets", new { Title = title });
