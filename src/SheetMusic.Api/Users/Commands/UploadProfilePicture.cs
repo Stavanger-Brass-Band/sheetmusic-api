@@ -24,14 +24,14 @@ public sealed class UploadProfilePicture(Guid userId, ClaimsPrincipal authentica
     public Stream Content { get; } = content;
     public ProfilePictureCropRequest Crop { get; } = crop;
 
-    public sealed class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access, IBlobClient blobClient, ProfilePictureProcessor     processor, ILogger<Handler> logger, UserAccountAudit audit) : IRequestHandler<UploadProfilePicture, Guid>
+    public sealed class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access, IBlobClient blobClient,     ProfilePictureProcessor processor, ILogger<Handler> logger, UserAccountAudit audit) : IRequestHandler<UploadProfilePicture, Guid>
     {
         public async Task<Guid> Handle(UploadProfilePicture request, CancellationToken cancellationToken)
         {
                 try
                 {
                     return await UploadAsync(request, cancellationToken);
-                }
+            }
                 catch (ProfilePictureForbiddenError)
                 {
                     await audit.RecordRefusedAsync(request.AuthenticatedUser, request.UserId, UserAccountAudit.ForbiddenReason, UserAccountAudit.PictureUploaded);

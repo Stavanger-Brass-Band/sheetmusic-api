@@ -18,14 +18,14 @@ public sealed class RemoveProfilePicture(Guid userId, ClaimsPrincipal authentica
     public Guid UserId { get; } = userId;
     public ClaimsPrincipal AuthenticatedUser { get; } = authenticatedUser;
 
-    public sealed class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access, IBlobClient     blobClient, ILogger<Handler> logger, UserAccountAudit audit) : IRequestHandler<RemoveProfilePicture>
+    public sealed class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access,     IBlobClient blobClient, ILogger<Handler> logger, UserAccountAudit audit) : IRequestHandler<RemoveProfilePicture>
     {
         public async Task Handle(RemoveProfilePicture request, CancellationToken cancellationToken)
         {
                 try
                 {
                     await RemoveAsync(request, cancellationToken);
-                }
+            }
                 catch (ProfilePictureForbiddenError)
                 {
                     await audit.RecordRefusedAsync(request.AuthenticatedUser, request.UserId, UserAccountAudit.ForbiddenReason, UserAccountAudit.PictureRemoved);
