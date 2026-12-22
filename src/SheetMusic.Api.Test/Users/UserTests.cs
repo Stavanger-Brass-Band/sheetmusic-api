@@ -1,6 +1,8 @@
 using FluentAssertions;
+using MediatR;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SheetMusic.Api.Database;
@@ -617,6 +619,64 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
         (await client.DeleteAsync($"users/{orphan.Identifier}?hardDelete=true")).IsSuccessStatusCode.Should().BeTrue();
         (await client.GetAsync($"users/{orphan.Identifier}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("PUT", "deactivate", false)]
+    [InlineData("PUT", "activate", true)]
+    [InlineData("DELETE", "", false)]
+    [InlineData("DELETE", "?hardDelete=true", false)]
+    public async Task V2_AccountAction_ShouldBeForbidden_WhenTargetJoinsAnotherOrganizationAfterTheControllerCheck(string method, string action, bool inactive)
+    {
+        Func<Task> beforeHandler = () => Task.CompletedTask;
+        using var hookedFactory = new SheetMusicWebAppFactory();
+        using var host = hookedFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.AddSingleton<Func<Task>>(() => beforeHandler());
+            services.AddTransient(typeof(IPipelineBehavior<,>), typeof(BeforeHandlerBehavior<,>));
+        }));
+        var client = host.CreateClient();
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+        client.DefaultRequestHeaders.Add("Authorization", AuthTokenUtilities.WrapAuthToken(TestUser.Administrator));
+
+        var userId = Guid.NewGuid();
+        var otherOrganization = new Organization { Id = Guid.NewGuid(), Name = "Other", ShortName = "O", Slug = "other" };
+        using (var scope = hookedFactory.TestServices.CreateScope())
+        {
+            var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+            var email = $"joins-{userId:N}@example.com";
+            (await userManager.CreateAsync(new ApplicationUser { Id = userId, UserName = email, Email = email, DisplayName = "Joins", Inactive = inactive })).Succeeded.Should().BeTrue();
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Add(otherOrganization);
+            db.Add(new Membership { Id = Guid.NewGuid(), UserId = userId, OrganizationId = TenantSeed.StavangerBrassBandOrganizationId, BandId = TenantSeed.SbbBandId, Role = Roles.Musikant });
+            await db.SaveChangesAsync();
+        }
+
+        beforeHandler = async () =>
+        {
+            using var scope = hookedFactory.TestServices.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Add(new Membership { Id = Guid.NewGuid(), UserId = userId, OrganizationId = otherOrganization.Id, Role = Roles.Musikant });
+            await db.SaveChangesAsync();
+        };
+
+        var response = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), $"users/{userId}/{action}".Replace("/?", "?").TrimEnd('/')));
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        using var assertScope = hookedFactory.TestServices.CreateScope();
+        var user = await assertScope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(userId.ToString());
+        user.Should().NotBeNull();
+        user!.Inactive.Should().Be(inactive);
+    }
+
+    private sealed class BeforeHandlerBehavior<TRequest, TResponse>(Func<Task> beforeHandler) : IPipelineBehavior<TRequest, TResponse>
+        where TRequest : notnull
+    {
+        public async Task<TResponse> Handle(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
+        {
+            await beforeHandler();
+            return await next();
+        }
     }
 
     private static IEnumerable<string?> RolesOf(JsonElement membership) =>
