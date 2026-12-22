@@ -110,6 +110,11 @@ validation for non-nullable types are off. Check required input with a FluentVal
 `ModelState.AddModelError` + `ValidationProblem` for simple and file parameters.
 **Why:** Turning DataAnnotations on globally would change the contract of every endpoint.
 
+### 2026-12-22: Registering with a taken user id returns 409 (#628)
+**By:** Gillespie
+**What:** `POST users/register` returns `409 UserIdAlreadyExistsError` when the supplied `id` belongs to any user (active or soft-deleted, any organization). The message reveals nothing about that user. The check runs before anything is tracked. An all-zero `id` returns 400 (as for the optional `UserId` on add-member and appoint-first-admin); only an omitted `id` is generated.
+**Why:** Silently ignoring `id` would change the contract for callers that rely on getting back the id they sent.
+
 ## Governance
 
 - All meaningful changes require team consensus

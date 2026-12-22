@@ -1479,6 +1479,60 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         (await GetMembershipsAsync(id)).Should().ContainSingle().Which.BandId.Should().Be(TenantSeed.SbbBandId);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task V2_Register_ShouldReturnConflict_AndKeepExistingUser_WhenIdAlreadyExists(bool deactivated, bool sameEmail)
+    {
+        var (id, email) = await RegisterInactiveUserAsync(CreateV2Client(), "existing-id");
+        if (deactivated)
+            (await CreateV2ClientWithTestToken(TestUser.Administrator).DeleteAsync($"users/{id}")).EnsureSuccessStatusCode();
+
+        var newEmail = sameEmail ? email : $"taken-id-{Guid.NewGuid():N}@user.com";
+        var response = await CreateV2Client().PostAsJsonAsync("users/register", new
+        {
+            BandId = TenantSeed.SbbUngBandId,
+            Id = id,
+            Name = "Intruder",
+            Email = newEmail,
+            Password = "OtherPassword123!"
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var body = await response.Content.ReadAsStringAsync();
+        body.Should().Contain("UserIdAlreadyExistsError").And.NotContain(email).And.NotContain("existing-id");
+
+        (await GetMembershipsAsync(id)).Should().ContainSingle().Which.BandId.Should().Be(TenantSeed.SbbBandId);
+        using var scope = factory.Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var user = await userManager.FindByIdAsync(id.ToString());
+        user.Should().BeEquivalentTo(new { Email = email, UserName = email, DisplayName = "existing-id", Inactive = true });
+        (await userManager.CheckPasswordAsync(user!, "SecurePassword123!")).Should().BeTrue();
+        if (!sameEmail)
+            (await userManager.FindByEmailAsync(newEmail)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task V2_Register_ShouldReturnBadRequest_AndCreateNoUser_WhenIdIsEmpty()
+    {
+        var email = $"empty-id-{Guid.NewGuid():N}@user.com";
+
+        var response = await CreateV2Client().PostAsJsonAsync("users/register", new
+        {
+            BandId = TenantSeed.SbbBandId,
+            Id = Guid.Empty,
+            Name = "Empty id",
+            Email = email,
+            Password = "SecurePassword123!"
+        });
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        (await GetMembershipsAsync(Guid.Empty)).Should().BeEmpty();
+        using var scope = factory.Services.CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(email)).Should().BeNull();
+    }
+
     private async Task<List<Membership>> GetMembershipsAsync(Guid userId)
     {
         using var scope = factory.Services.CreateScope();
