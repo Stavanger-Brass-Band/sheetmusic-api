@@ -66,7 +66,14 @@ public static class MultipartRequestHelper
         // Buffer the whole body before parsing it, so a truncated upload is rejected before any handler has
         // started storing the file. Transport errors surface here and are not mistaken for a malformed body.
         request.EnableBuffering();
-        await request.Body.DrainAsync(cancellationToken);
+        try
+        {
+            await request.Body.DrainAsync(cancellationToken);
+        }
+        catch (BadHttpRequestException exception) when (exception.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            throw new RequestBodyTooLargeError(exception);
+        }
         request.Body.Position = 0;
 
         MultipartSection? section;
@@ -81,7 +88,8 @@ public static class MultipartRequestHelper
             if (section != null)
                 while (await reader.ReadNextSectionAsync(cancellationToken) != null) { }
         }
-        catch (IOException exception)
+        // MultipartReader reports part headers that are malformed or over its limits as InvalidDataException.
+        catch (Exception exception) when (exception is IOException or InvalidDataException)
         {
             throw new InvalidMultipartBodyError(exception);
         }
