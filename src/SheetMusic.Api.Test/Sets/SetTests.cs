@@ -365,6 +365,45 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
     }
 
     [Fact]
+    public async Task AddNewSet_ShouldReturnTheNewSet_WhenTitleIsAlreadyInUse()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var existingSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+
+        var response = await adminClient.PostAsJsonAsync("sheetmusic/sets", new { existingSet.Title });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+        apiSet!.Id.Should().NotBe(existingSet.Id);
+        apiSet.ArchiveNumber.Should().NotBe(existingSet.ArchiveNumber);
+    }
+
+    [Theory]
+    [InlineData("archive number in use")]
+    [InlineData("unused number")]
+    [InlineData("guid")]
+    public async Task AddNewSet_ShouldReturnTheNewSet_WhenTitleLooksLikeAnotherIdentifier(string titleKind)
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var existingSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var title = titleKind switch
+        {
+            "archive number in use" => existingSet.ArchiveNumber.ToString(),
+            "unused number" => int.MaxValue.ToString(),
+            // Leading digit keeps this title from affecting the title-ordering test on the shared database:
+            // the database sorts case-insensitively, while the assertion compares ordinally.
+            _ => "0" + Guid.NewGuid().ToString()[1..]
+        };
+
+        var response = await adminClient.PostAsJsonAsync("sheetmusic/sets", new { Title = title });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+        apiSet!.Id.Should().NotBe(existingSet.Id);
+        apiSet.Title.Should().Be(title);
+    }
+
+    [Fact]
     public async Task AddNewSet_ShouldAssignSbbOrganization()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
