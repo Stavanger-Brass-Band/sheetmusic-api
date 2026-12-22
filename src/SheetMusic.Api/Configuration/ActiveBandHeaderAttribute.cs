@@ -17,6 +17,9 @@ public enum ActiveBandHeaderEffect
     /// <summary>Picks the organization new catalog items are created in.</summary>
     PicksOrganization,
 
+    /// <summary>Picks the organization whose part index is rebuilt.</summary>
+    PicksOrganizationToRebuild,
+
     /// <summary>Picks the band new band-level items are written to.</summary>
     PicksBand,
 

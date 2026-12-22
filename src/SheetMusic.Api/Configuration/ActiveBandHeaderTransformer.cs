@@ -54,6 +54,9 @@ public class ActiveBandHeaderTransformer : IOpenApiOperationTransformer
         ActiveBandHeaderEffect.PicksOrganization =>
             "Active band. The new item is created in the band's organization. Without the header, the user's only organization is used; " +
             $"a user in several organizations must send it (400), and a user in none gets 404. {UnknownBand}",
+        ActiveBandHeaderEffect.PicksOrganizationToRebuild =>
+            "Active band. The part index of the band's organization is rebuilt. Without the header, the user's only organization is used; " +
+            $"a user in several organizations must send it (400), and a user in none gets 404. {UnknownBand}",
         ActiveBandHeaderEffect.PicksBand =>
             $"Active band. Picks the band that is written to. {BandFallback} {UnknownBand}",
         ActiveBandHeaderEffect.PicksBandUnlessBandIdQuery =>

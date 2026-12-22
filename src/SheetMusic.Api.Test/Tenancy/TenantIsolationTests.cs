@@ -596,8 +596,9 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         var orgBClient = factory.CreateClientWithTestToken(orgBAdmin);
 
         (await orgAClient.PostAsync("parts/index", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await orgBClient.PostAsync("parts/index", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
 
-        // Every indexed part carries its organization, including other organizations' parts (rebuild reads all).
+        // Every indexed part carries its organization.
         var indexed = factory.FakeIndexAdmin.PartIndexItems.ToList();
         indexed.Should().Contain(p => p.Id == orgA.PartId.ToString() && p.OrganizationId == orgA.OrganizationId.ToString());
         indexed.Should().Contain(p => p.Id == orgB.PartId.ToString() && p.OrganizationId == orgB.OrganizationId.ToString());
@@ -617,6 +618,73 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
             .StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await orgBClient.GetAsync($"parts/index?searchTerm={Uri.EscapeDataString(orgA.AliasName)}"))
             .StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task RebuildPartIndex_ShouldRemoveOwnOutdatedDocuments_AndLeaveOtherOrganizationsUnchanged()
+    {
+        var nonIndexableId = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.MusicParts.Add(new MusicPart { Id = nonIndexableId, Name = $"Hidden {Guid.NewGuid():N}", Indexable = false, OrganizationId = orgB.OrganizationId });
+            db.MusicPartAliases.Add(new MusicPartAlias { Id = Guid.NewGuid(), Alias = "Disabled alias", Enabled = false, MusicPartId = orgB.PartId });
+            await db.SaveChangesAsync();
+        }
+
+        static PartIndex Stale(Guid id, Guid? organizationId) =>
+            new() { Id = id.ToString(), PartName = "Stale", Aliases = [], OrganizationId = organizationId?.ToString()! };
+
+        var deleted = Stale(Guid.NewGuid(), orgB.OrganizationId);
+        var otherDeleted = Stale(Guid.NewGuid(), orgA.OrganizationId);
+        var otherCurrent = Stale(orgA.PartId, orgA.OrganizationId);
+        // Documents from before #511 have no organizationId.
+        var legacyNonIndexable = Stale(nonIndexableId, null);
+        var legacyIndexable = Stale(orgB.PartId, null);
+        var index = factory.FakeIndexAdmin;
+        index.PartIndexItems.AddRange([deleted, otherDeleted, otherCurrent, legacyNonIndexable, legacyIndexable]);
+
+        (await factory.CreateClientWithTestToken(orgBAdmin).PostAsync("parts/index", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        index.PartIndexItems.Should().Contain(otherDeleted).And.Contain(otherCurrent)
+            .And.NotContain(deleted).And.NotContain(legacyNonIndexable);
+        var rebuilt = index.PartIndexItems.Single(p => p.Id == orgB.PartId.ToString());
+        rebuilt.OrganizationId.Should().Be(orgB.OrganizationId.ToString());
+        rebuilt.PartName.Should().Be(orgB.PartName);
+        rebuilt.Aliases.Should().Equal(orgB.AliasName);
+        index.RemovedKeys.Should().NotContain([otherDeleted.Id, otherCurrent.Id, orgB.PartId.ToString()]);
+    }
+
+    [Fact]
+    public async Task RebuildPartIndex_ShouldRequireAdminInTheSelectedOrganization()
+    {
+        var user = new TestUser
+        {
+            Identifier = Guid.NewGuid(),
+            Name = "Noteansvarlig A, Admin B",
+            Email = $"mixed-{Guid.NewGuid():N}@user.com",
+            Password = "IntgTest123!"
+        };
+        await CreateUserAsync(user,
+            new Membership { OrganizationId = orgA.OrganizationId, Role = Roles.Noteansvarlig },
+            new Membership { OrganizationId = orgB.OrganizationId, Role = Roles.Admin });
+        var client = factory.CreateClientWithTestToken(user);
+
+        async Task<HttpStatusCode> RebuildAsync(Guid? bandId)
+        {
+            var request = new HttpRequestMessage(HttpMethod.Post, "parts/index");
+            if (bandId is { } id)
+                request.Headers.Add(ActiveBandScope.HeaderName, id.ToString());
+            return (await client.SendAsync(request)).StatusCode;
+        }
+
+        (await RebuildAsync(null)).Should().Be(HttpStatusCode.BadRequest);
+        (await RebuildAsync(orgA.BandId)).Should().Be(HttpStatusCode.Forbidden);
+        factory.FakeIndexAdmin.UploadedDocuments.Should().NotContain(p => p.Id == orgA.PartId.ToString() || p.Id == orgB.PartId.ToString());
+
+        (await RebuildAsync(orgB.BandId)).Should().Be(HttpStatusCode.NoContent);
+        factory.FakeIndexAdmin.UploadedDocuments.Should().Contain(p => p.Id == orgB.PartId.ToString())
+            .And.NotContain(p => p.Id == orgA.PartId.ToString());
     }
 
     [Fact]

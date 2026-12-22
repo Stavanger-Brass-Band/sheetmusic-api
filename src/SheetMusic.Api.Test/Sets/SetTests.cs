@@ -1315,6 +1315,56 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         (await GetAliasesAsync(aiName)).Should().ContainSingle(alias => alias.MusicPartId == part.Id && alias.Enabled);
     }
 
+    [Fact]
+    public async Task UploadPartsForSet_ShouldIndexAliasedPartsInOneUpload()
+    {
+        var (adminClient, testSet, parts, aiNames) = await ArrangeAiMatchedUploadAsync();
+        var index = factory.FakeIndexAdmin;
+        var uploadsBefore = index.UploadCallCount;
+        var documentsBefore = index.UploadedDocuments.Count;
+        using var zipStream = CreateZip(($"{aiNames[0]}.pdf", TestPdf.Create()), ($"{aiNames[1]}.pdf", TestPdf.Create()),
+            ($"{parts[2].Name}.pdf", TestPdf.Create()));
+
+        var response = await FileUploader.UploadOneFileAndGetResponseFromStream(zipStream, adminClient, $"sheetmusic/sets/{testSet.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        index.UploadCallCount.Should().Be(uploadsBefore + 1);
+        var uploaded = index.UploadedDocuments.Skip(documentsBefore).ToList();
+        uploaded.Select(p => p.Id).Should().BeEquivalentTo(parts[0].Id.ToString(), parts[1].Id.ToString());
+        uploaded.Single(p => p.Id == parts[0].Id.ToString()).Aliases.Should().Contain(aiNames[0]);
+        uploaded.Single(p => p.Id == parts[1].Id.ToString()).Aliases.Should().Contain(aiNames[1]);
+    }
+
+    [Fact]
+    public async Task UploadPartsForSet_ShouldIndexSavedAliases_WhenALaterEntryFails()
+    {
+        var (adminClient, testSet, parts, aiNames) = await ArrangeAiMatchedUploadAsync();
+        factory.BlobMock.Setup(blob => blob.AddMusicPartContentAsync(
+                It.Is<PartRelatedToSet>(relation => relation.SetId == testSet.Id && relation.PartId == parts[2].Id),
+                It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .ThrowsAsync(new IOException("Storage is down"));
+        using var zipStream = CreateZip(($"{aiNames[0]}.pdf", TestPdf.Create()), ($"{parts[2].Name}.pdf", TestPdf.Create()));
+
+        var response = await FileUploader.UploadOneFileAndGetResponseFromStream(zipStream, adminClient, $"sheetmusic/sets/{testSet.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
+        factory.FakeIndexAdmin.PartIndexItems.Should().ContainSingle(p => p.Id == parts[0].Id.ToString())
+            .Which.Aliases.Should().Contain(aiNames[0]);
+    }
+
+    private async Task<(HttpClient Client, ApiSet Set, List<ApiPart> Parts, string[] AiNames)> ArrangeAiMatchedUploadAsync()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var builder = new PartDataBuilder(adminClient).WithParts(3);
+        builder.PartRequests.ForEach(part => part.Indexable = true);
+        var parts = await builder.ProvisionAsync();
+        var aiNames = new[] { $"ai-{Guid.NewGuid():N}", $"ai-{Guid.NewGuid():N}" };
+        SetupAiPartMatch(aiNames[0], parts[0].Name!);
+        SetupAiPartMatch(aiNames[1], parts[1].Name!);
+        return (adminClient, testSet, parts, aiNames);
+    }
+
     private void SetupAiPartMatch(string fileName, string partName)
     {
         var chatClient = Mock.Get(factory.Services.GetRequiredService<IChatClient>());

@@ -25,6 +25,7 @@ public class ActiveBandHeaderOpenApiTests(SheetMusicWebAppFactory factory) : ICl
         "POST /sheetmusic/sets",
         "GET /parts",
         "POST /parts",
+        "POST /parts/index",
         "GET /categories",
         "POST /categories",
         "GET /projects",

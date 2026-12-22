@@ -27,7 +27,7 @@ namespace SheetMusic.Api.Parts;
 /// Not to be confused with parts that belongs to a set, that is a different resource.
 /// 
 /// PS! Noteansvarlig or Admin in the resource's organization can invoke endpoints in this controller,
-/// except rebuilding the part index which requires Admin in Stavanger Brass Band.
+/// except rebuilding the organization's part index which requires Admin.
 /// </summary>
 [ApiController]
 [Authorize(AuthPolicy.ManageMusic)]
@@ -40,26 +40,33 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     private static readonly string SupportedPartExpand = string.Join(", ", GetPartCollection.ODataCapabilities.Expand);
 
     /// <summary>
-    /// Rebuild the part index manually. 
-    /// Whenever a change is done that requires rebuild, a rebuild is triggered. 
-    /// This needn't be invoked unless you did some manual changes in the database.
-    /// Requires Admin in the Stavanger Brass Band organization.
+    /// Rebuild one organization's parts in the part index: the organization of the active band (<c>X-Band-Id</c>
+    /// header), or the caller's only organization. Other organizations' parts are not touched and the index is never
+    /// deleted. Changes to parts and aliases update the index themselves, so this is only needed after manual database
+    /// changes or a failed index update. It can take a moment before the result shows up in searches.
+    /// Requires Admin in that organization.
     /// </summary>
     /// <response code="204">Index was rebuilt successfully</response>
+    /// <response code="400">The <c>X-Band-Id</c> header is missing and the caller is in several organizations</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User is not Admin in the Stavanger Brass Band organization</response>
-    /// <response code="404">The caller's organization was not found, or the caller is not a member of it</response>
+    /// <response code="403">Forbidden. User is not Admin in the organization</response>
+    /// <response code="404">The band is unknown or unreachable, or the caller has no organization</response>
+    /// <response code="500">The search service is unavailable or rejected the rebuild</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPost("parts/index")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.PicksOrganizationToRebuild)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    public async Task<ActionResult> BuildPartIndex()
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
+    public async Task<ActionResult> BuildPartIndex(CancellationToken cancellationToken)
     {
-        // The part index is global across organizations (#511), so rebuilding it is a platform (SBB) operation.
-        if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(TenantSeed.StavangerBrassBandOrganizationId), TenantRoleRequirement.Admin, "parts/index") is { } denied)
+        var organizationId = bandScope.GetWriteOrganizationId();
+
+        if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(organizationId), TenantRoleRequirement.Admin, "parts/index") is { } denied)
             return denied;
 
-        await mediator.Send(new BuildPartIndex());
+        await mediator.Send(new BuildPartIndex(organizationId), cancellationToken);
 
         return NoContent();
     }

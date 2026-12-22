@@ -147,7 +147,7 @@ var computeEnvironment = builder.AddAzureContainerAppEnvironment("sheetmusic-aca
     .WithAzureContainerRegistry(acr)
     .WithAzureLogAnalyticsWorkspace(logAnalytics);
 
-// Builds one API container app (issue #246). `searchIndexPrefix` keeps test and prod's index rebuilds
+// Builds one API container app (issue #246). `searchIndexPrefix` keeps test and prod's search indexes
 // from clobbering each other (issue #236) on the one shared Search service above. `minReplicas`/
 // `maxReplicas` are this app's real steady-state scale (see "Scale rules" above). `frontendBaseUrl` is
 // this app's own frontend deployment (test and prod are different URLs - see the parameters above).

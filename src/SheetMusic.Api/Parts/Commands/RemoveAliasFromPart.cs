@@ -14,7 +14,7 @@ public class RemoveAliasFromPart(Guid partId, string aliasToRemove) : IRequest
     public Guid PartId { get; } = partId;
     public string AliasToRemove { get; } = aliasToRemove;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<RemoveAliasFromPart>
+    public class Handler(SheetMusicContext db, PartIndexUpdater indexUpdater) : IRequestHandler<RemoveAliasFromPart>
     {
         public async Task Handle(RemoveAliasFromPart request, CancellationToken cancellationToken)
         {
@@ -31,6 +31,7 @@ public class RemoveAliasFromPart(Guid partId, string aliasToRemove) : IRequest
             db.MusicPartAliases.Remove(alias);
 
             await db.SaveChangesAsync(cancellationToken);
+            await indexUpdater.UpdateAsync([part.Id]);
         }
     }
 }
