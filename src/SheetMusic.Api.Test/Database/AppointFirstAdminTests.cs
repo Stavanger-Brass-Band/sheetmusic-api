@@ -1,9 +1,10 @@
 using FluentAssertions;
 using MediatR;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging.Abstractions;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Organizations.Commands;
@@ -35,6 +36,8 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
 
         var collection = new ServiceCollection();
         collection.AddLogging();
+        collection.AddSingleton<IHttpContextAccessor>(new HttpContextAccessor());
+        collection.AddScoped<AuditLog>();
         collection.AddDbContext<SheetMusicContext>(options => options.UseSqlServer(db.Database.GetConnectionString(),
             sql => sql.EnableRetryOnFailure(maxRetryCount: 5, maxRetryDelay: TimeSpan.FromSeconds(1), errorNumbersToAdd: null)));
         collection.AddDataProtection();
@@ -65,6 +68,9 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
             results.Count(error => error is null).Should().Be(1, string.Join(Environment.NewLine, results.Select(error => error?.ToString())));
             results.Where(error => error is not null).Should().AllBeOfType<OrganizationAlreadyHasAdminError>();
             (await db.Memberships.CountAsync(m => m.OrganizationId == organization.Id)).Should().Be(1);
+            (await db.AuditEvents.IgnoreQueryFilters()
+                    .Where(e => e.OrganizationId == organization.Id && e.Outcome == AuditOutcome.Succeeded).ToListAsync())
+                .Should().ContainSingle("the rolled back appointments leave no succeeded event");
         }
     }
 
@@ -178,9 +184,8 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         IRequestHandler<AppointFirstAdmin> handler = new AppointFirstAdmin.Handler(
             scope.ServiceProvider.GetRequiredService<SheetMusicContext>(),
             scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(),
-            new TenantContext(),
             new FakeEmailSender(),
-            NullLogger<AppointFirstAdmin.Handler>.Instance);
+            scope.ServiceProvider.GetRequiredService<AuditLog>());
 
         await handler.Handle(new AppointFirstAdmin(organizationId, email, userId, name), CancellationToken.None);
     }
@@ -191,8 +196,7 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         IRequestHandler<ActivateOrganizationAdmin> handler = new ActivateOrganizationAdmin.Handler(
             scope.ServiceProvider.GetRequiredService<SheetMusicContext>(),
             scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(),
-            new TenantContext(),
-            NullLogger<ActivateOrganizationAdmin.Handler>.Instance);
+            scope.ServiceProvider.GetRequiredService<AuditLog>());
 
         await handler.Handle(new ActivateOrganizationAdmin(organizationId, userId), CancellationToken.None);
     }

@@ -1,7 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
@@ -29,29 +29,41 @@ public sealed class ActivateOrganizationAdmin(Guid organizationId, Guid userId) 
     public Guid OrganizationId { get; } = organizationId;
     public Guid UserId { get; } = userId;
 
-    public sealed class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager, ITenantContext tenantContext,
-        ILogger<Handler> logger) : IRequestHandler<ActivateOrganizationAdmin>
+    public sealed class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager, AuditLog auditLog)
+        : IRequestHandler<ActivateOrganizationAdmin>
     {
         public async Task Handle(ActivateOrganizationAdmin request, CancellationToken cancellationToken)
         {
-            IReadOnlyList<Guid> removedUserIds = [];
+            var organizationFound = false;
 
-            // Serializable so it cannot race another reactivation or appointment into two active Admins.
-            await db.ExecuteSerializableAsync(
-                async () => removedUserIds = await ActivateAsync(request, cancellationToken), cancellationToken);
+            try
+            {
+                // Serializable so it cannot race another reactivation or appointment into two active Admins.
+                await db.ExecuteSerializableAsync(
+                    () => ActivateAsync(request, () => organizationFound = true, cancellationToken), cancellationToken);
+            }
+            catch (ExceptionBase error)
+            {
+                var reason = error is NotFoundError
+                    ? organizationFound ? OrganizationAudit.AdminNotFound : OrganizationAudit.OrganizationNotFound
+                    : OrganizationAudit.ReasonFor(error);
 
-            // Logged outside the transaction, which may be retried or rolled back.
-            logger.LogInformation("Platform admin {ActingUserId} reactivated Admin {TargetUserId} of organization {OrganizationId}",
-                tenantContext.UserId, request.UserId, request.OrganizationId);
-            foreach (var removedUserId in removedUserIds)
-                logger.LogInformation("Platform admin {ActingUserId} removed never-activated Admin {RemovedUserId} of organization {OrganizationId}",
-                    tenantContext.UserId, removedUserId, request.OrganizationId);
+                await auditLog.RecordRefusedAsync(new AuditEntry(OrganizationAudit.AdminActivated, OrganizationAudit.UserTarget)
+                {
+                    TargetId = request.UserId,
+                    OrganizationId = organizationFound ? request.OrganizationId : null,
+                    ReasonCode = reason
+                });
+                throw;
+            }
         }
 
-        private async Task<IReadOnlyList<Guid>> ActivateAsync(ActivateOrganizationAdmin request, CancellationToken cancellationToken)
+        private async Task ActivateAsync(ActivateOrganizationAdmin request, Action organizationFound,
+            CancellationToken cancellationToken)
         {
             if (!await db.Organizations.AnyAsync(o => o.Id == request.OrganizationId, cancellationToken))
                 throw new NotFoundError($"organizations/{request.OrganizationId}");
+            organizationFound();
 
             var admins = await db.AdminsOf(request.OrganizationId).ToListAsync(cancellationToken);
             if (admins.Any(a => !a.Inactive && !a.NeverActivated))
@@ -69,13 +81,28 @@ public sealed class ActivateOrganizationAdmin(Guid organizationId, Guid userId) 
 
             user.Inactive = false;
 
+            // Saved by the update below.
+            auditLog.Add(new AuditEntry(OrganizationAudit.AdminActivated, OrganizationAudit.UserTarget)
+            {
+                TargetId = user.Id,
+                OrganizationId = request.OrganizationId
+            });
+            foreach (var removedUserId in removedUserIds)
+            {
+                auditLog.Add(new AuditEntry(OrganizationAudit.AdminReplaced, OrganizationAudit.UserTarget)
+                {
+                    TargetId = removedUserId,
+                    OrganizationId = request.OrganizationId,
+                    RoleName = Roles.Admin
+                });
+            }
+
             var result = await userManager.UpdateAsync(user);
             if (!result.Succeeded)
                 throw new IdentityOperationError(result.Errors.Select(e => e.Description));
 
             // The Admin was inactive (none are active here) and may hold tokens from before #672.
             await db.RevokeRefreshTokensAsync(user.Id, cancellationToken);
-            return removedUserIds;
         }
     }
 }
