@@ -8,11 +8,13 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.TestCollections;
+using SheetMusic.Api.Users;
 using SheetMusic.Api.Users.Authorization;
 using SheetMusic.Api.Users.Commands;
 using SheetMusic.Api.Users.Errors;
@@ -79,6 +81,23 @@ public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncL
         await change.Should().ThrowAsync<Exception>();
         (await ActiveTokensAsync()).Should().Be(1);
         await LoginAsync(OriginalPassword);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PasswordReset_ShouldCommitItsAuditEventWithTheNewPassword(bool rollBack)
+    {
+        await LoginAsync(OriginalPassword);
+        var reset = () => ChangePasswordAsync(forgotPasswordFlow: true, rollBack ? new FailRevocation() : null);
+
+        if (rollBack)
+            await reset.Should().ThrowAsync<Exception>();
+        else
+            await reset();
+
+        (await db.AuditEvents.IgnoreQueryFilters().CountAsync(e => e.Action == AuthenticationAudit.PasswordReset))
+            .Should().Be(rollBack ? 0 : 1);
     }
 
     [Theory]
@@ -227,7 +246,8 @@ public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncL
         if (forgotPasswordFlow)
         {
             var token = await userManager.GeneratePasswordResetTokenAsync((await userManager.FindByIdAsync(user.Id.ToString()))!);
-            IRequestHandler<ResetPassword> reset = new ResetPassword.Handler(userManager, context, options);
+            IRequestHandler<ResetPassword> reset = new ResetPassword.Handler(userManager, context, options,
+                services.GetRequiredService<AuditLog>());
             await reset.Handle(new ResetPassword(user.Email!, token, NewPassword), CancellationToken.None);
         }
         else
@@ -246,14 +266,15 @@ public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncL
     {
         IRequestHandler<Login, ApiAccessTokens> login = new Login.Handler(services.GetRequiredService<UserManager<ApplicationUser>>(),
             services.GetRequiredService<SignInManager<ApplicationUser>>(), services.GetRequiredService<SheetMusicContext>(),
-            services.GetRequiredService<IConfiguration>());
+            services.GetRequiredService<IConfiguration>(), services.GetRequiredService<AuditLog>());
         return login.Handle(new Login(user.Email!, password), CancellationToken.None);
     });
 
     private Task<ApiAccessTokens> RefreshAsync(ApiAccessTokens session, IInterceptor? interceptor = null) => InScopeAsync(interceptor, services =>
     {
         IRequestHandler<RefreshAccessToken, ApiAccessTokens> refresh = new RefreshAccessToken.Handler(services.GetRequiredService<SheetMusicContext>(),
-            services.GetRequiredService<UserManager<ApplicationUser>>(), services.GetRequiredService<IConfiguration>());
+            services.GetRequiredService<UserManager<ApplicationUser>>(), services.GetRequiredService<IConfiguration>(),
+            services.GetRequiredService<AuditLog>());
         return refresh.Handle(new RefreshAccessToken(session.refresh_token), CancellationToken.None);
     });
 
@@ -264,6 +285,7 @@ public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncL
         collection.AddDataProtection();
         collection.AddAuthorizationCore();
         collection.AddHttpContextAccessor();
+        collection.AddScoped<AuditLog>();
         collection.AddAuthentication();
         collection.AddSingleton<IConfiguration>(new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { [ConfigKeys.JwtSigningKey] = new string('k', 64) })

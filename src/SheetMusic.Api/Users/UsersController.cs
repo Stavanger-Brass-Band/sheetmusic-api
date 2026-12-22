@@ -593,11 +593,13 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
 
     /// <summary>
     /// Reset a user's password using a token received via email.
+    /// Rate limited per client IP.
     /// </summary>
     /// <param name="request">The email, reset token and new password</param>
     /// <response code="200">Password was reset successfully</response>
     /// <response code="400">The reset token is invalid or expired</response>
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.ResetPassword)]
     [HttpPost("users/reset-password")]
     [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
