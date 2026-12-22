@@ -127,6 +127,16 @@ validation for non-nullable types are off. Check required input with a FluentVal
 
 **Why:** Parts stored before #638 block re-upload. The platform admin has no tenant, so `StoredPartFiles.AllParts` is an allowlisted `IgnoreQueryFilters` use.
 
+### 2026-12-22: Blob cleanup around serializable writes (#667)
+
+**What:** Upload blobs before `ExecuteSerializableAsync` and delete superseded ones after it returns. When the write
+throws, delete the new blob only after confirming no row refers to it (the commit may have succeeded), using
+`CancellationToken.None` and never masking the original error. Capture the row's `ConcurrencyStamp` before slow work
+and compare it inside the delegate to keep 409 behaviour.
+
+**Why:** The delegate re-reads the row, which would otherwise silently overwrite concurrent changes, and an ambiguous
+commit must not leave a row pointing at a deleted blob.
+
 ## Governance
 
 - All meaningful changes require team consensus
