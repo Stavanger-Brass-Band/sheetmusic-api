@@ -16,6 +16,7 @@ internal static class CategoryAudit
     public const string SetTarget = "set";
 
     public const string CategoryInUse = "category-in-use";
+    public const string CategoryOtherOrganization = "category-other-organization";
 
     public static AuditEntry Entry(string action, Category category) =>
         new(action, CategoryTarget) { TargetId = category.Id, OrganizationId = category.OrganizationId };

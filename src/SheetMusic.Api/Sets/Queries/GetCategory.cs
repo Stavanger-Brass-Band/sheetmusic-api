@@ -10,9 +10,12 @@ using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Sets.Queries;
 
-public class GetCategory(string categoryIdentifier) : IRequest<Category?>
+/// <param name="categoryIdentifier">Id or name.</param>
+/// <param name="preferredOrganizationId">Which category wins when the caller's organizations share the name.</param>
+public class GetCategory(string categoryIdentifier, Guid? preferredOrganizationId = null) : IRequest<Category?>
 {
     public string CategoryIdentifier { get; } = categoryIdentifier;
+    public Guid? PreferredOrganizationId { get; } = preferredOrganizationId;
 
     public class Handler(SheetMusicContext db, ITenantContext tenantContext) : IRequestHandler<GetCategory, Category?>
     {
@@ -31,7 +34,8 @@ public class GetCategory(string categoryIdentifier) : IRequest<Category?>
             var organizationIds = tenantContext.OrganizationIds.ToArray();
 
             return await db.Categories
-                .OrderBy(c => c.Id)
+                .OrderByDescending(c => c.OrganizationId == request.PreferredOrganizationId)
+                .ThenBy(c => c.Id)
                 .FirstOrDefaultAsync(c => (!restrictToOrganizations || organizationIds.Contains(c.OrganizationId)) && c.Name != null && c.Name.ToLower() == nameLower, cancellationToken: cancellationToken);
         }
     }

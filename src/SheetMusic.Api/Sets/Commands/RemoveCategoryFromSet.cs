@@ -21,7 +21,7 @@ public class RemoveCategoryFromSet(string setIdentifier, string categoryIdentifi
             var set = await mediator.Send(new GetSet(request.SetIdentifier), cancellationToken);
             if (set is null) throw new NotFoundError(request.SetIdentifier, "Set was not found");
 
-            var category = await mediator.Send(new GetCategory(request.CategoryIdentifier), cancellationToken);
+            var category = await mediator.Send(new GetCategory(request.CategoryIdentifier, set.OrganizationId), cancellationToken);
             if (category is null) throw new NotFoundError(request.CategoryIdentifier, "Category was not found");
 
             var link = await db.SheetMusicCategories

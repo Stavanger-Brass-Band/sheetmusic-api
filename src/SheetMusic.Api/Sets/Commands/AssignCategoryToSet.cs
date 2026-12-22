@@ -24,8 +24,19 @@ public class AssignCategoryToSet(string setIdentifier, string categoryIdentifier
             var set = await mediator.Send(new GetSet(request.SetIdentifier), cancellationToken);
             if (set is null) throw new NotFoundError(request.SetIdentifier, "Set was not found");
 
-            var category = await mediator.Send(new GetCategory(request.CategoryIdentifier), cancellationToken);
+            var category = await mediator.Send(new GetCategory(request.CategoryIdentifier, set.OrganizationId), cancellationToken);
             if (category is null) throw new NotFoundError(request.CategoryIdentifier, "Category was not found");
+
+            // The query filters span all the caller's organizations, so they don't keep a set and a category together.
+            if (category.OrganizationId != set.OrganizationId)
+            {
+                await auditLog.RecordRefusedAsync(CategoryAudit.Entry(CategoryAudit.AssignedToSet, set) with
+                {
+                    ReasonCode = CategoryAudit.CategoryOtherOrganization,
+                    RouteIds = $"categoryId={category.Id}"
+                });
+                throw new NotFoundError(request.CategoryIdentifier, "Category was not found");
+            }
 
             var existing = await db.SheetMusicCategories
                 .FirstOrDefaultAsync(sc => sc.SheetMusicSetId == set.Id && sc.CategoryId == category.Id, cancellationToken: cancellationToken);
