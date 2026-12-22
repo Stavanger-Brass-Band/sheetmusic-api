@@ -173,7 +173,7 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
         var pdf = operations["GET /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}/pdf"];
 
         MediaTypes(zip[400]).Should().Equal("application/problem+json");
-        MediaTypes(zip[404]).Should().Equal("application/problem+json");
+        MediaTypes(zip[404]).Should().BeEquivalentTo(["application/problem+json", "application/json"]);
         MediaTypes(pdf[400]).Should().Equal("application/problem+json");
         MediaTypes(pdf[404]).Should().BeEquivalentTo(["application/problem+json", "application/json"]);
     }

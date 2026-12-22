@@ -454,13 +454,14 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <returns>Zipped collection of parts</returns>
     /// <response code="200">The zipped collection of parts</response>
     /// <response code="400">If the download token is missing or invalid. Anonymous callers with a missing or unknown token always get this, whether or not the set exists</response>
-    /// <response code="404">Set not found among those the caller, or the token's owner, can reach</response>
+    /// <response code="404">Set not found among those the caller, or the token's owner, can reach, or the set has parts but no part file was found for any of them</response>
     [AllowAnonymous]
     [Produces("application/zip")]
     [HttpGet("sets/{setIdentifier}/zip")]
     [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
-    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json")]
+    // Missing part files are thrown as NotFoundError, which the error middleware sends as application/json.
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json", "application/json")]
     public async Task<IActionResult> GetPartsForSetAzZip(string setIdentifier, string downloadToken, CancellationToken cancellationToken)
     {
         if (!await TryResolveDownloadCallerAsync(downloadToken))
