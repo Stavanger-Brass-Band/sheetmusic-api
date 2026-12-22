@@ -28,6 +28,9 @@ namespace SheetMusic.Api.Database;
 /// <item>Identity/auth (<see cref="AuthResolver"/>, token endpoints): reads only unfiltered entities, no bypass needed today.</item>
 /// <item>Platform admin (#505): <c>DeleteOrganization</c> (#589) counts the archive of an organization the admin is
 /// not a member of, to refuse deleting one that isn't empty.</item>
+/// <item>Last-Admin guard (#602, <c>OrganizationAdmins.EnsureNotLastAdminAsync</c>): checks whether the organization
+/// holds anything, possibly outside the caller's tenant (hard delete). No rows are returned; it only decides a
+/// generic 409.</item>
 /// <item>Anonymous organization profile by slug (#518, <c>GetPublicOrganizationProfile</c>): a dedicated read of
 /// <see cref="Organization"/>, which is not filtered, returning only the public profile of active organizations; no bypass needed.</item>
 /// <item>Seeding/migrations: <see cref="DatabaseSeeder"/>. Migrations run no entity queries.</item>

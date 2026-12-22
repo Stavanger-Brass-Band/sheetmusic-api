@@ -26,10 +26,16 @@ public class AssignRole(Guid userId, string roleName, Guid organizationId, Guid?
     /// </remarks>
     public class Handler(SheetMusicContext db) : IRequestHandler<AssignRole>
     {
-        public async Task Handle(AssignRole request, CancellationToken cancellationToken)
+        // Serializable so a concurrent RemoveRole cannot revoke a legacy role between materializing and saving it.
+        public Task Handle(AssignRole request, CancellationToken cancellationToken) =>
+            db.ExecuteSerializableAsync(() => AssignAsync(request, cancellationToken), cancellationToken);
+
+        private async Task AssignAsync(AssignRole request, CancellationToken cancellationToken)
         {
             if (!await db.IsMemberOfOrganizationAsync(request.UserId, request.OrganizationId, cancellationToken))
                 throw new NotFoundError($"users/{request.UserId}", "User not found");
+
+            await db.MaterializeLegacyMembershipsAsync(request.UserId, cancellationToken);
 
             var role = RoleScope.Canonical(request.RoleName);
             var exists = await db.Memberships.AnyAsync(m => m.UserId == request.UserId

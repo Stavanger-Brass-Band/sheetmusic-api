@@ -115,6 +115,8 @@ If all of an organization's Admins are inactive, a platform admin can recover it
 
 The `PlatformAdmin` role by itself gives no access to any organization's sheet music.
 
+An organization's last Admin can't have the role removed or be hard-deleted (409) while the organization has bands, sets, parts, categories or other members. Deactivating (or soft deleting) that Admin is allowed; the membership remains, and the organization can be recovered as described above.
+
 ## Note PDF blob layout and copy job (#510)
 
 Note PDFs are written to `{organizationId}/{setId}/{musicPartId}.pdf` in the `BlobStorage:ContainerName` container (default `sheet-music`). Files uploaded before #510 live at the legacy path `{setId}/{musicPartId}.pdf`. Until the legacy files are removed (#515):

@@ -59,6 +59,8 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
             if (user.Inactive)
                 throw new InactiveFirstAdminError();
 
+            await db.MaterializeLegacyMembershipsAsync(user.Id, cancellationToken);
+
             db.Memberships.Add(new()
             {
                 Id = Guid.NewGuid(),

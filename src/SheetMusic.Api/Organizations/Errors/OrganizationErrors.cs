@@ -14,6 +14,12 @@ public class OrganizationAlreadyHasAdminError() : ExceptionBase("The organizatio
     public override HttpStatusCode StatusCode => HttpStatusCode.Conflict;
 }
 
+public class LastOrganizationAdminError() : ExceptionBase(
+    "The user is the only Admin of an organization that still has content or members. Make another user Admin first")
+{
+    public override HttpStatusCode StatusCode => HttpStatusCode.Conflict;
+}
+
 public class InactiveFirstAdminError() : ExceptionBase("The user is inactive and cannot be appointed Admin")
 {
     public override HttpStatusCode StatusCode => HttpStatusCode.Conflict;

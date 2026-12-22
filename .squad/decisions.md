@@ -67,7 +67,7 @@
 - **Lead review follow-ups:**
   - No guard against removing or deactivating the last Admin; a platform admin could then appoint a new one and so reach existing data.
   - An organization whose only Admin is inactive is stuck.
-- **Update (2026-12-22, #599):** "no Admin" is superseded: it is now no *active* Admin, and the "inactive Admin is stuck" follow-up is resolved. A legacy Identity-only Admin loses fallback access when given any membership (track with #515).
+- **Update (2026-12-22, #599):** "no Admin" is superseded: it is now no *active* Admin, and the "inactive Admin is stuck" follow-up is resolved. A legacy Identity-only Admin keeps the derived roles when appointed or given a membership, because `MaterializeLegacyMembershipsAsync` saves them first (#602).
 
 ### 2026-12-22: Check-then-delete runs in a serializable transaction (#589)
 **By:** Gillespie
@@ -76,6 +76,18 @@ transaction) around the explicit content checks and the delete. Don't rely on FK
 cascades. The in-memory provider runs without a transaction, so concurrency can only be tested on SQL Server.
 **Why:** Range locks keep content from being added between check and delete; deadlocks are retried and re-checked.
 
+### 2026-12-22: The last organization Admin is protected (#602)
+**By:** Gillespie and Baadsvik; behavior decided by Leif Bjarte Johansson
+**What:**
+- Removing the `Admin` role or hard-deleting the user returns 409 for an organization's last Admin, unless it has no
+  bands, sets, parts, categories or other members.
+- Deactivation and soft delete stay allowed; an inactive Admin's membership still counts.
+- "Organization Admin" is defined in `OrganizationAdmins.AdminsOf` (membership, or the legacy
+  `AspNetUserRoles` fallback). New paths that remove Admin memberships must run `EnsureNotLastAdminAsync` inside
+  `ExecuteSerializableAsync`.
+- Code writing a membership for an existing account must first call `MaterializeLegacyMembershipsAsync` in the same
+  serializable transaction, or a legacy-only user loses the derived roles.
+**Why:** A platform admin could otherwise appoint a new first Admin (#590) and reach existing sheet music (#505).
 ### 2026-12-22: Recovering an organization without an active Admin (#599)
 
 - **By:** Gillespie (API Dev), requested by Leif Bjarte Johansson
