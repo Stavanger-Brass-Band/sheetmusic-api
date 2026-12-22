@@ -814,9 +814,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
         if (await AuthorizeCreateSetAsync() is { } denied)
             return denied;
 
-        await mediator.Send(new AddSet(request));
+        var setId = await mediator.Send(new AddSet(request));
 
-        var set = await mediator.Send(new GetSet(request.Title));
+        var set = await mediator.Send(new GetSet(setId.ToString()));
 
         if (set is null)
             throw new Exception("Newly added set was not found");

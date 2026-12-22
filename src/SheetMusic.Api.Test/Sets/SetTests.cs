@@ -348,6 +348,43 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
     }
 
     [Fact]
+    public async Task AddNewSet_ShouldReturnTheNewSet_WhenTitleIsAlreadyInUse()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var existingSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+
+        var response = await adminClient.PostAsJsonAsync("sheetmusic/sets", new { existingSet.Title });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+        apiSet!.Id.Should().NotBe(existingSet.Id);
+        apiSet.ArchiveNumber.Should().NotBe(existingSet.ArchiveNumber);
+    }
+
+    [Theory]
+    [InlineData("archive number in use")]
+    [InlineData("unused number")]
+    [InlineData("guid")]
+    public async Task AddNewSet_ShouldReturnTheNewSet_WhenTitleLooksLikeAnotherIdentifier(string titleKind)
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var existingSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var title = titleKind switch
+        {
+            "archive number in use" => existingSet.ArchiveNumber.ToString(),
+            "unused number" => int.MaxValue.ToString(),
+            _ => Guid.NewGuid().ToString()
+        };
+
+        var response = await adminClient.PostAsJsonAsync("sheetmusic/sets", new { Title = title });
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var apiSet = await response.Content.ReadFromJsonAsync<ApiSet>();
+        apiSet!.Id.Should().NotBe(existingSet.Id);
+        apiSet.Title.Should().Be(title);
+    }
+
+    [Fact]
     public async Task AddNewSet_ShouldAssignSbbOrganization()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
