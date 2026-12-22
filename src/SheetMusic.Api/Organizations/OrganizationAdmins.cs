@@ -1,9 +1,12 @@
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Organizations.Errors;
 using SheetMusic.Api.Users.Authorization;
+using SheetMusic.Api.Users.Errors;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,6 +32,32 @@ internal static class OrganizationAdmins
                 && db.UserRoles.Any(userRole => userRole.UserId == user.Id
                     && db.Roles.Any(role => role.Id == userRole.RoleId && role.Name == Roles.Admin))
                 && !db.Memberships.Any(m => m.UserId == user.Id)));
+    }
+
+    /// <summary>
+    /// Takes the Admin role in the organization from those of <paramref name="admins"/>, other than
+    /// <paramref name="keepUserId"/>, who never set a password, and stops the links already e-mailed to them from
+    /// working (#600). Call inside the serializable transaction that gives the organization its Admin.
+    /// </summary>
+    /// <returns>The ids of the removed Admins.</returns>
+    public static async Task<IReadOnlyList<Guid>> RemoveNeverActivatedAdminsAsync(this SheetMusicContext db,
+        UserManager<ApplicationUser> userManager, IEnumerable<ApplicationUser> admins, Guid keepUserId, Guid organizationId,
+        CancellationToken cancellationToken)
+    {
+        var removed = admins.Where(a => a.NeverActivated && a.Id != keepUserId).ToList();
+        var userIds = removed.Select(a => a.Id).ToList();
+        db.Memberships.RemoveRange(await db.Memberships
+            .Where(m => userIds.Contains(m.UserId) && m.OrganizationId == organizationId && m.Role == Roles.Admin)
+            .ToListAsync(cancellationToken));
+
+        foreach (var user in removed)
+        {
+            var result = await userManager.UpdateSecurityStampAsync(user);
+            if (!result.Succeeded)
+                throw new IdentityOperationError(result.Errors.Select(e => e.Description));
+        }
+
+        return userIds;
     }
 
     /// <summary>

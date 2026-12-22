@@ -446,6 +446,28 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
         AdminIds(organization.Id).Contains(userId).Should().Be(!replaced);
     }
 
+    [Fact]
+    public async Task ActivateAdmin_ShouldReplaceAPendingInvitee()
+    {
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var admin = await CreateUserAsync(organization, Roles.Admin);
+        SetUserInactive(admin.Identifier);
+        var email = $"pending-{Guid.NewGuid():N}@user.com";
+        (await platformAdmin.PostAsJsonAsync($"organizations/{organization.Id}/admins", new { Email = email, Name = "Pending admin" }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var inviteeId = Query(db => db.Users.Single(u => u.Email == email).Id);
+        Task<HttpResponseMessage> ActivateAsync(Guid userId) =>
+            platformAdmin.PutAsync($"organizations/{organization.Id}/admins/{userId}/activate", null);
+
+        (await ActivateAsync(inviteeId)).StatusCode.Should().Be(HttpStatusCode.Conflict, "a pending invitee is not inactive");
+        (await ActivateAsync(admin.Identifier)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        IsInactive(admin.Identifier).Should().BeFalse();
+        AdminIds(organization.Id).Should().Equal(admin.Identifier);
+        (await SetPasswordAsync(email, InvitationsTo(email).Single().ResetToken))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "the invitation is withdrawn");
+    }
+
     private SentEmail[] InvitationsTo(string email) => factory.FakeEmail.SentEmails.Where(e => e.ToEmail == email).ToArray();
 
     private Task<HttpResponseMessage> SetPasswordAsync(string email, string token) =>

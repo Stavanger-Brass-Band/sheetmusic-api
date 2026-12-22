@@ -82,8 +82,7 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
             if (user.Inactive)
                 throw new InactiveFirstAdminError();
 
-            var replaced = admins.Where(a => a.NeverActivated && a.Id != user.Id).ToList();
-            await RemoveAdminsAsync(replaced, request.OrganizationId, cancellationToken);
+            var replacedUserIds = await db.RemoveNeverActivatedAdminsAsync(userManager, admins, user.Id, request.OrganizationId, cancellationToken);
 
             await db.MaterializeLegacyMembershipsAsync(user.Id, cancellationToken);
 
@@ -102,7 +101,7 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
             }
 
             await db.SaveChangesAsync(cancellationToken);
-            return new(user, organizationName, replaced.Select(a => a.Id).ToList());
+            return new(user, organizationName, replacedUserIds);
         }
 
         private async Task<ApplicationUser> CreateInvitedUserAsync(AppointFirstAdmin request)
@@ -118,26 +117,11 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
                 DisplayName = request.Name,
                 Inactive = false
             };
-            EnsureSucceeded(await userManager.CreateAsync(user));
-            return user;
-        }
-
-        private async Task RemoveAdminsAsync(IReadOnlyList<ApplicationUser> users, Guid organizationId, CancellationToken cancellationToken)
-        {
-            var userIds = users.Select(u => u.Id).ToList();
-            db.Memberships.RemoveRange(await db.Memberships
-                .Where(m => userIds.Contains(m.UserId) && m.OrganizationId == organizationId && m.Role == Roles.Admin)
-                .ToListAsync(cancellationToken));
-
-            // Stops an invitation already sent to the wrong address from working.
-            foreach (var user in users)
-                EnsureSucceeded(await userManager.UpdateSecurityStampAsync(user));
-        }
-
-        private static void EnsureSucceeded(IdentityResult result)
-        {
+            var result = await userManager.CreateAsync(user);
             if (!result.Succeeded)
                 throw new IdentityOperationError(result.Errors.Select(e => e.Description));
+
+            return user;
         }
     }
 }

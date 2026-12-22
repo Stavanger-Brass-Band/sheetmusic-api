@@ -115,7 +115,7 @@ All calls use API version 2.0.
    - The request succeeds even if the e-mail can't be sent (see the API log), so resend if the invitation doesn't arrive.
 3. That Admin creates bands (`POST /organizations/{id}/bands`), adds existing accounts (`POST /users/memberships`) and assigns roles (`PUT /users/{userId}/roles`). New users can register into a band that has self-registration enabled and are then activated by the Admin.
 
-If all of an organization's Admins are inactive, a platform admin can recover it by appointing another Admin (step 2) or by reactivating one of them with `PUT /organizations/{id}/admins/{userId}/activate`. Reactivation is account-wide: the user also regains access in other organizations. Both actions are logged.
+If all of an organization's Admins are inactive, a platform admin can recover it by appointing another Admin (step 2) or by reactivating one of them with `PUT /organizations/{id}/admins/{userId}/activate`. Reactivation is account-wide: the user also regains access in other organizations. An invited Admin who hasn't set a password doesn't block either way; they lose the Admin membership, and links already sent to them stop working. Both actions are logged.
 
 The `PlatformAdmin` role by itself gives no access to any organization's sheet music.
 

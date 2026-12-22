@@ -85,7 +85,8 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <summary>
     /// Reactivate an inactive Admin of an organization that has no active Admin. Platform admin only. No membership is
     /// added. The inactive flag belongs to the account, so this also restores the user's access in any other
-    /// organization they are a member of.
+    /// organization they are a member of. An invited Admin who has not set a password yet does not count as active:
+    /// they lose the Admin role, and links already e-mailed to them stop working.
     /// </summary>
     /// <param name="organizationId">The organization id</param>
     /// <param name="userId">The id of an existing Admin of the organization</param>
@@ -95,7 +96,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="401">Authorization header is invalid or missing</response>
     /// <response code="403">The caller is not a platform admin</response>
     /// <response code="404">Organization not found, or the user is not an Admin of it</response>
-    /// <response code="409">The organization already has an active Admin</response>
+    /// <response code="409">The organization already has an active Admin who has set a password, or the user's account is already active</response>
     [Authorize(Roles = Roles.PlatformAdmin)]
     [HttpPut("organizations/{organizationId:guid}/admins/{userId:guid}/activate")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
