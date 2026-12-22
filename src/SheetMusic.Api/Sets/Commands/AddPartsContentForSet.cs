@@ -53,6 +53,9 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
             using var zipArchive = await OpenReadableArchiveAsync(request.ZipFileStream, cancellationToken);
             var entries = zipArchive.Entries.Where(entry => !IsNotAPartFile(entry)).ToList();
 
+            if (entries.Count == 0)
+                throw new EmptyPartsZipError();
+
             // Validate everything up front, so a rejected zip leaves no parts, blobs or aliases behind.
             foreach (var entry in entries)
             {
