@@ -71,7 +71,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// </summary>
     /// <param name="request">Details about the new user, including the band they join</param>
     /// <response code="201">Details about the newly created user</response>
-    /// <response code="400">If provided input is invalid: <c>id</c> is all zeros, the band is missing, unknown, inactive or not open for self-registration, or the e-mail is
+    /// <response code="400">If provided input is invalid: <c>id</c> is all zeros, the name or e-mail is missing or blank, the band is missing, unknown, inactive or not open for self-registration, or the e-mail is
     /// already registered (in any organization). A password that does not meet the requirements
     /// returned by <c>GET users/password-requirements</c> produces a <see cref="PasswordRequirementsNotMetError"/></response>
     /// <response code="409">The supplied <c>id</c> is already in use. Omit <c>id</c> to have one generated.</response>
