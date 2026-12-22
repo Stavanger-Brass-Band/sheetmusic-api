@@ -28,6 +28,8 @@ public partial class IgnoreQueryFiltersGuardTests
         @"Users\Commands\DeleteUser.cs",
         // Platform admin, who is not a member: listing and removing invalid part files (#637).
         @"Sets\Services\StoredPartFiles.cs",
+        // Part deletion: usage check that sees links the caller can't, and only decides a generic 409 (#679).
+        @"Parts\Commands\DeletePart.cs",
     ];
 
     [GeneratedRegex(@"\.\s*IgnoreQueryFilters\s*\(")]

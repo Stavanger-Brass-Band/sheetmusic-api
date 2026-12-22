@@ -173,6 +173,43 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         (await db.Projects.IgnoreQueryFilters().AnyAsync(p => p.Id == orgA.ProjectId)).Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("set")]
+    [InlineData("musician")]
+    public async Task DeletePart_ShouldBeConflict_WhenOnlyLinkIsHiddenByTheTenantFilter(string linkedTo)
+    {
+        var part = new MusicPart { Id = Guid.NewGuid(), Name = $"Linked-{Guid.NewGuid():N}", OrganizationId = orgB.OrganizationId };
+        var linkId = Guid.NewGuid();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.MusicParts.Add(part);
+            // A cross-organization link, as could be created before #677, to a row org B's admin can't see.
+            if (linkedTo == "set")
+            {
+                db.SheetMusicParts.Add(new SheetMusicPart { Id = linkId, SetId = orgA.SetId, MusicPartId = part.Id });
+            }
+            else
+            {
+                var musicianId = (await db.Musicians.IgnoreQueryFilters()
+                    .SingleAsync(m => m.BandId == orgA.BandId && m.ApplicationUserId == TestUser.Musikant.Identifier)).Id;
+                db.Add(new MusicianMusicPart { Id = linkId, MusicianId = musicianId, MusicPartId = part.Id });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        var response = await factory.CreateClientWithTestToken(orgBAdmin).DeleteAsync($"parts/{part.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        orgA.AssertNotListed(await response.Content.ReadAsStringAsync(), linkedTo);
+        using var verifyScope = factory.Services.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var linkRemains = linkedTo == "set"
+            ? await verifyDb.SheetMusicParts.IgnoreQueryFilters().AnyAsync(l => l.Id == linkId)
+            : await verifyDb.Set<MusicianMusicPart>().IgnoreQueryFilters().AnyAsync(l => l.Id == linkId);
+        linkRemains.Should().BeTrue();
+    }
+
     [Fact]
     public async Task OrganizationEndpoints_ShouldBeNotFound_ForOtherOrganization_AndChangeNothing()
     {

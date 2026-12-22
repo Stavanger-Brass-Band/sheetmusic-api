@@ -164,6 +164,16 @@ still be viewed, replaced and removed. Repair: `docs/runbooks/677-cross-organiza
 **What:** Deactivation, soft delete and inactive->active reactivation call `db.RevokeRefreshTokensAsync` after the user write, inside the same `db.ExecuteSerializableAsync` operation. New paths that change `ApplicationUser.Inactive` must do the same.
 **Why:** `Inactive` alone only blocks tokens until reactivation; revoking on reactivation covers accounts deactivated before #672.
 
+### 2026-12-22: Part deletion checks usage across organizations (#679)
+**By:** Gillespie (requested by Leif Bjarte Johansson)
+**What:**
+- `DeletePart` resolves the part through the tenant filter (not visible => 404), then checks both `SheetMusicPart` and
+  `MusicianMusicPart` links with `IgnoreQueryFilters`. Any link gives the existing "part in use" 409.
+- `Parts/Commands/DeletePart.cs` is an approved `IgnoreQueryFilters` path (`SheetMusicContext`, guard test).
+
+**Why:** Both foreign keys cascade on delete, so a filtered check let cross-organization links be removed silently.
+An in-use check that guards a cascading delete must see every row the cascade would remove.
+
 ## Governance
 
 - All meaningful changes require team consensus
