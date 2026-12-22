@@ -117,6 +117,19 @@ The `PlatformAdmin` role by itself gives no access to any organization's sheet m
 
 An organization's last Admin can't have the role removed or be hard-deleted (409) while the organization has bands, sets, parts, categories or other members. Deactivating (or soft deleting) that Admin is allowed; the membership remains, and the organization can be recovered as described above.
 
+## Removing broken part files (#637)
+
+Part files stored before uploads were validated can be empty or not a PDF, and block uploading the real file. A platform admin cleans them up, across all organizations (API version 2.0):
+
+1. `GET /sheetmusic/invalid-part-files?limit=50` (1–200, otherwise 400) reads one page of part files. Repeat with `after={nextCursor}` until `nextCursor` is null. It returns `checked`, `nextCursor` and four lists:
+   - `invalid`: empty, or no `%PDF-` in the first 1024 bytes. Only these can be removed.
+   - `unreadable`: has a PDF header but can't be parsed (for example password-protected or junk before the header). Reported only.
+   - `missing`: no stored file. Reported only.
+   - `failed`: storage couldn't read the file, so nothing is known about it. Call again later.
+2. `DELETE /sheetmusic/invalid-part-files/{id}` (the item's `id`) checks the file again and removes the part and its file. Both the organization path and the legacy path are checked. It returns 409 if either holds a valid or unreadable PDF, or there is no file, and 424 if storage can't be read. Nothing is removed in those cases. After a removal the real file can be uploaded.
+
+The responses include set titles and part names, but never file content.
+
 ## Note PDF blob layout and copy job (#510)
 
 Note PDFs are written to `{organizationId}/{setId}/{musicPartId}.pdf` in the `BlobStorage:ContainerName` container (default `sheet-music`). Files uploaded before #510 live at the legacy path `{setId}/{musicPartId}.pdf`. Until the legacy files are removed (#515):
