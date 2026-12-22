@@ -51,6 +51,13 @@
 - Migration `MakeTenantColumnsRequired` starts with a guard that `THROW 50495` listing NULL owners, duplicate groups and over-long names; it never modifies data (EF's `defaultValue: Guid.Empty` was removed). Down refuses (50495) while any user is a musician in more than one band.
 - Follow-up for app code: unique violations currently surface as 500 (not 409) — tracked in #534; `AssignPartsToUser`/`DeleteUser` look up a single Musician by user and must become band-scoped — tracked in #533. Related: test factory seeds Musician without BandId — #532.
 
+### 2026-12-22: Check-then-delete runs in a serializable transaction (#589)
+**By:** Gillespie
+**What:** "Delete only when empty" uses `db.ExecuteSerializableAsync` (retrying execution strategy + serializable
+transaction) around the explicit content checks and the delete. Don't rely on FKs: Organization -> Band/Membership
+cascades. The in-memory provider runs without a transaction, so concurrency can only be tested on SQL Server.
+**Why:** Range locks keep content from being added between check and delete; deadlocks are retried and re-checked.
+
 ## Governance
 
 - All meaningful changes require team consensus

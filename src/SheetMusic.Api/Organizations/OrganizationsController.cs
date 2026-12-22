@@ -18,8 +18,8 @@ namespace SheetMusic.Api.Organizations;
 
 /// <summary>
 /// Organization profile (name, short name, logo). Members of an organization can read it; Admins in the organization
-/// can change it. Organizations the caller is not a member of are reported as 404. Creating organizations is
-/// reserved for platform admins, which by itself gives no access to any organization's data. The by-slug endpoints
+/// can change it. Organizations the caller is not a member of are reported as 404. Creating, deactivating, activating
+/// and deleting organizations is reserved for platform admins, which by itself gives no access to any organization's data. The by-slug endpoints
 /// are the only anonymous ones: they expose the public profile and logo for the login page (#518).
 /// </summary>
 [ApiVersion("2.0")]
@@ -70,6 +70,65 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
             return denied;
 
         return new ApiOrganization(await mediator.Send(new UpdateOrganization(organizationId, request)));
+    }
+
+    /// <summary>
+    /// Permanently delete an empty organization, including its logo and other stored files. Platform admin only.
+    /// The organization must have no bands, sets, parts, categories or members; there is no force option.
+    /// </summary>
+    /// <response code="204">The organization was deleted</response>
+    /// <response code="401">Authorization header is invalid or missing</response>
+    /// <response code="403">The caller is not a platform admin</response>
+    /// <response code="404">Organization not found</response>
+    /// <response code="409">The organization is not empty; the problem detail lists what is still there</response>
+    [Authorize(Roles = Roles.PlatformAdmin)]
+    [HttpDelete("organizations/{organizationId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DeleteOrganization(Guid organizationId, CancellationToken cancellationToken)
+    {
+        await mediator.Send(new DeleteOrganization(organizationId), cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Deactivate an organization. Platform admin only. Its members lose access and its public profile is hidden;
+    /// data, memberships and user accounts are kept.
+    /// </summary>
+    /// <response code="204">The organization is inactive (also when it already was)</response>
+    /// <response code="401">Authorization header is invalid or missing</response>
+    /// <response code="403">The caller is not a platform admin</response>
+    /// <response code="404">Organization not found</response>
+    [Authorize(Roles = Roles.PlatformAdmin)]
+    [HttpPut("organizations/{organizationId:guid}/deactivate")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DeactivateOrganization(Guid organizationId, CancellationToken cancellationToken)
+    {
+        await mediator.Send(new SetOrganizationInactive(organizationId, Inactive: true), cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>Reactivate a deactivated organization, restoring its members' access. Platform admin only.</summary>
+    /// <response code="204">The organization is active (also when it already was)</response>
+    /// <response code="401">Authorization header is invalid or missing</response>
+    /// <response code="403">The caller is not a platform admin</response>
+    /// <response code="404">Organization not found</response>
+    [Authorize(Roles = Roles.PlatformAdmin)]
+    [HttpPut("organizations/{organizationId:guid}/activate")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> ActivateOrganization(Guid organizationId, CancellationToken cancellationToken)
+    {
+        await mediator.Send(new SetOrganizationInactive(organizationId, Inactive: false), cancellationToken);
+        return NoContent();
     }
 
     /// <summary>Upload or replace an organization's logo (PNG, JPEG or WebP, at most 1 MB). Requires Admin in the organization.</summary>
