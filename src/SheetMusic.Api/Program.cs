@@ -121,7 +121,13 @@ if (MigrationRunner.ShouldRunOnStartup(builder.Configuration))
 
 app.UseMiddleware<ErrorHandlerMiddleware>();
 
-app.UseForwardedHeaders();
+// With ASPNETCORE_FORWARDEDHEADERS_ENABLED=true (set by Aspire on publish) ASP.NET Core already adds this
+// middleware itself. A second pass would take the client IP from a value the client sent.
+if (!string.Equals(app.Configuration["ForwardedHeaders_Enabled"], "true", StringComparison.OrdinalIgnoreCase))
+{
+    app.UseForwardedHeaders();
+}
+
 app.UseRouting();
 // Before auth (documented ASP.NET Core ordering): otherwise a 401/403 short-circuits before reaching
 // UseCors, so the response has no CORS headers and the browser reports a CORS error instead of the

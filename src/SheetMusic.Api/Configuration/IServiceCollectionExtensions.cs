@@ -258,11 +258,14 @@ public static class IServiceCollectionExtensions
 
     public static IServiceCollection AddSheetMusicRateLimiting(this IServiceCollection services, IConfiguration configuration)
     {
-        // Azure App Service terminates client connections at its own front-end proxy, so the real client
-        // IP is only available via the X-Forwarded-For header rather than Connection.RemoteIpAddress.
+        // The Azure Container Apps ingress terminates client connections and appends the address it saw as
+        // the rightmost X-Forwarded-For value. Anything to the left of it was sent by the client and must not
+        // be trusted: read exactly one value, and run the middleware only once (see Program.cs). The ingress
+        // has no fixed address to list as a known proxy.
         services.Configure<ForwardedHeadersOptions>(options =>
         {
             options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+            options.ForwardLimit = 1;
             options.KnownIPNetworks.Clear();
             options.KnownProxies.Clear();
         });
