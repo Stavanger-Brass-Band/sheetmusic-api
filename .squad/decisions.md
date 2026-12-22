@@ -56,6 +56,18 @@
 **What:** `GetUserCollection` uses `ActiveBandScope.GetListScope()`. With an active band it lists users with a role in that band or any organization-wide role in its organization, only if the caller administers that organization. A reachable band outside the caller's admin organizations gives 200 with an empty list, not 404. Returned roles are not narrowed (#517).
 **Why:** #502: the header only narrows, and 404 is for unknown or unreachable bands.
 
+### 2026-12-22: First Admin of a new organization (#590)
+
+#### First Admin of a new organization (#590)
+
+- **By:** Gillespie (API Dev), requested by Leif Bjarte Johansson
+- **What:** `POST organizations/{organizationId}/admins` (v2, `PlatformAdmin` only) gives an existing, active user an organization-wide Admin membership, only while the organization has no Admin (otherwise 409). No EF model change; concurrent calls are serialized by a serializable transaction run through the execution strategy.
+- **Why:** `PlatformAdmin` must not give access to sheet music (#505) or a way into an established organization such as SBB.
+- **Note:** Endpoints gated by a class-level policy (e.g. parts) return 403, not 404, to a user with no role anywhere, including a role-less platform admin. The response is the same for unknown ids, so nothing is revealed; the gate was left unchanged.
+- **Lead review follow-ups:**
+  - No guard against removing or deactivating the last Admin; a platform admin could then appoint a new one and so reach existing data.
+  - An organization whose only Admin is inactive is stuck.
+
 ### 2026-12-22: Check-then-delete runs in a serializable transaction (#589)
 **By:** Gillespie
 **What:** "Delete only when empty" uses `db.ExecuteSerializableAsync` (retrying execution strategy + serializable

@@ -103,6 +103,16 @@ dotnet ef migrations add <Name>
 
 Migrations are applied automatically at startup (unless the `SkipMigrations` configuration flag is set, as it is for the test host).
 
+## Setting up a new organization
+
+All calls use API version 2.0.
+
+1. A platform admin (`PlatformAdmin` role) creates the organization with `POST /organizations`.
+2. The platform admin appoints an existing, active account as its first Admin with `POST /organizations/{id}/admins` (`{"email": "…"}` or `{"userId": "…"}`). This only works while the organization has no Admin (otherwise 409).
+3. That Admin creates bands (`POST /organizations/{id}/bands`), adds existing accounts (`POST /users/memberships`) and assigns roles (`PUT /users/{userId}/roles`). New users can register into a band that has self-registration enabled and are then activated by the Admin.
+
+The `PlatformAdmin` role by itself gives no access to any organization's sheet music.
+
 ## Note PDF blob layout and copy job (#510)
 
 Note PDFs are written to `{organizationId}/{setId}/{musicPartId}.pdf` in the `BlobStorage:ContainerName` container (default `sheet-music`). Files uploaded before #510 live at the legacy path `{setId}/{musicPartId}.pdf`. Until the legacy files are removed (#515):
