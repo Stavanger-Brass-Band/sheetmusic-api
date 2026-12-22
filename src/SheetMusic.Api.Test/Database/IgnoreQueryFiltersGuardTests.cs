@@ -28,6 +28,8 @@ public partial class IgnoreQueryFiltersGuardTests
         @"Organizations\OrganizationAdmins.cs",
         // Hard delete: detaches the deleted user's musicians in every organization (#634).
         @"Users\Commands\DeleteUser.cs",
+        // Platform admin, who is not a member: listing and removing invalid part files (#637).
+        @"Sets\Services\StoredPartFiles.cs",
     ];
 
     [GeneratedRegex(@"\.\s*IgnoreQueryFilters\s*\(")]

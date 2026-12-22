@@ -115,6 +115,18 @@ validation for non-nullable types are off. Check required input with a FluentVal
 **What:** `POST users/register` returns `409 UserIdAlreadyExistsError` when the supplied `id` belongs to any user (active or soft-deleted, any organization). The message reveals nothing about that user. The check runs before anything is tracked. An all-zero `id` returns 400 (as for the optional `UserId` on add-member and appoint-first-admin); only an omitted `id` is generated.
 **Why:** Silently ignoring `id` would change the contract for callers that rely on getting back the id they sent.
 
+### 2026-12-22: Cleanup of stored empty and non-PDF part files (#637)
+**By:** Gillespie (requested by Leif Bjarte Johansson)
+**What:**
+- PlatformAdmin-only, API 2.0: `GET sheetmusic/invalid-part-files?after=&limit=` (default 50, max 200) and `DELETE sheetmusic/invalid-part-files/{id}` (one part per call).
+- Removable ("invalid") only if empty or without `%PDF-` in the first 1024 bytes. Other files failing the upload check (`PdfContent`) are `unreadable`: listed, never deleted (409). Revised by Hardenberger after Marsalis' review.
+- Removal checks both the organization and the legacy blob (#510), since both are deleted.
+- Storage failures never classify a file: the list reports them per item in `failed` and continues; DELETE returns 424.
+- Missing blobs are listed separately and never deleted (409).
+- The list shows set titles and part names across organizations to PlatformAdmin. This is metadata only; PlatformAdmin still has no access to file content (#505).
+
+**Why:** Parts stored before #638 block re-upload. The platform admin has no tenant, so `StoredPartFiles.AllParts` is an allowlisted `IgnoreQueryFilters` use.
+
 ## Governance
 
 - All meaningful changes require team consensus
