@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.Organizations;
 using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Threading;
@@ -24,7 +25,7 @@ public class AssignRole(Guid userId, string roleName, Guid organizationId, Guid?
     /// <remarks>
     /// <c>Memberships</c> is the source of truth (#507); <c>AspNetUserRoles</c> is no longer written.
     /// </remarks>
-    public class Handler(SheetMusicContext db) : IRequestHandler<AssignRole>
+    public class Handler(SheetMusicContext db, ITenantContext tenant) : IRequestHandler<AssignRole>
     {
         // Serializable so a concurrent RemoveRole cannot revoke a legacy role between materializing and saving it.
         public Task Handle(AssignRole request, CancellationToken cancellationToken) =>
@@ -32,6 +33,8 @@ public class AssignRole(Guid userId, string roleName, Guid organizationId, Guid?
 
         private async Task AssignAsync(AssignRole request, CancellationToken cancellationToken)
         {
+            await db.EnsureCallerStillAdminAsync(tenant.UserId, request.OrganizationId, cancellationToken);
+
             if (!await db.IsMemberOfOrganizationAsync(request.UserId, request.OrganizationId, cancellationToken))
                 throw new NotFoundError($"users/{request.UserId}", "User not found");
 
