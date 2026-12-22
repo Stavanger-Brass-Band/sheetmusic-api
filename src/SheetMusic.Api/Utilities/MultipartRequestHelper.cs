@@ -1,4 +1,5 @@
 ﻿using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;
 using SheetMusic.Api.Errors;
@@ -18,12 +19,12 @@ public static class MultipartRequestHelper
 
         if (string.IsNullOrWhiteSpace(boundary))
         {
-            throw new InvalidDataException("Missing content-type boundary.");
+            throw new MultipartFileError("Missing content-type boundary.");
         }
 
         if (boundary.Length > lengthLimit)
         {
-            throw new InvalidDataException(
+            throw new MultipartFileError(
                 $"Multipart boundary length limit {lengthLimit} exceeded.");
         }
 
@@ -59,7 +60,7 @@ public static class MultipartRequestHelper
         if (!IsMultipartContentType(request.ContentType ?? ""))
             throw new MultipartFileError("Not a multipart request");
 
-        var boundary = MultipartRequestHelper.GetBoundary(MediaTypeHeaderValue.Parse(request.ContentType), 10000000);
+        var boundary = GetBoundary(MediaTypeHeaderValue.Parse(request.ContentType), FormOptions.DefaultMultipartBoundaryLengthLimit);
         var reader = new MultipartReader(boundary, request.Body);
 
         // note: this is for a single file, you could also process multiple files
