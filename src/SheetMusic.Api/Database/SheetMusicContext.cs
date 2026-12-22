@@ -35,6 +35,8 @@ namespace SheetMusic.Api.Database;
 /// generic 409.</item>
 /// <item>Hard delete of a user (#634, <c>DeleteUser</c>): detaches that user's musicians in every organization,
 /// since each references the user. No rows are returned.</item>
+/// <item>Part deletion (#679, <c>DeletePart</c>): after resolving the part within the tenant, checks for set and
+/// musician links anywhere, since deleting cascades to them. No rows are returned; it only decides a generic 409.</item>
 /// <item>Anonymous organization profile by slug (#518, <c>GetPublicOrganizationProfile</c>): a dedicated read of
 /// <see cref="Organization"/>, which is not filtered, returning only the public profile of active organizations; no bypass needed.</item>
 /// <item>Seeding/migrations: <see cref="DatabaseSeeder"/>. Migrations run no entity queries.</item>
