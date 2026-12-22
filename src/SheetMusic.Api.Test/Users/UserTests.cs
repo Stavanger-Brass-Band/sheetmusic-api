@@ -235,6 +235,22 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     [Fact]
+    public async Task V2_RegisterUser_ShouldReturnBadRequest_WhenPasswordMissing()
+    {
+        var client = CreateV2Client();
+
+        var response = await client.PostAsJsonAsync("users/register", new
+        {
+            BandId = TenantSeed.SbbBandId,
+            Id = Guid.NewGuid(),
+            Name = "No Password User",
+            Email = $"no-password-{Guid.NewGuid():N}@user.com"
+        });
+
+        await response.ShouldBeValidationProblemForAsync("Password");
+    }
+
+    [Fact]
     public async Task V2_RegisterUser_ShouldReturnBadRequest_WhenDuplicateEmail()
     {
         var client = CreateV2Client();

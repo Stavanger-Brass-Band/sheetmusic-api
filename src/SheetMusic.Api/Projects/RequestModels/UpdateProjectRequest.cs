@@ -1,3 +1,4 @@
+using FluentValidation;
 using SheetMusic.Api.Configuration;
 using System;
 
@@ -13,4 +14,13 @@ public class UpdateProjectRequest
     public DateTime StartDate { get; set; }
 
     public DateTime EndDate { get; set; }
+
+    public class Validator : AbstractValidator<UpdateProjectRequest>
+    {
+        public Validator()
+        {
+            RuleFor(p => p.Name)
+                .NotEmpty().WithMessage("Project name is required");
+        }
+    }
 }

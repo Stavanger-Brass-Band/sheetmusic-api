@@ -136,6 +136,21 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
     }
 
     [Theory]
+    [InlineData("sheetmusic/sets/{0}")]
+    [InlineData("sheetmusic/sets/{0}/parts/{1}/content?api-version=1.0")]
+    public async Task Upload_ShouldReturnBadRequest_WhenFileFieldMissing(string endpoint)
+    {
+        var client = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var set = await new SetDataBuilder(client).ProvisionSingleSetAsync();
+        var part = await new PartDataBuilder(client).ProvisionSinglePartAsync();
+        using var content = new MultipartFormDataContent { { new StringContent("value"), "notTheFile" } };
+
+        var response = await client.PostAsync(string.Format(endpoint, set.Id, part.Name), content);
+
+        await response.ShouldBeValidationProblemForAsync("file");
+    }
+
+    [Theory]
     [InlineData(null)]
     [InlineData(129)]
     [InlineData(5000)]

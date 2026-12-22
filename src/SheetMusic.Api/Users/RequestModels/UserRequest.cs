@@ -25,6 +25,9 @@ public class UserRequest
     {
         public Validator()
         {
+            // NotNull, not NotEmpty: an empty password is left to Identity, which reports the failed requirements.
+            RuleFor(r => r.Password)
+                .NotNull().WithMessage("Password is required.");
             RuleFor(r => r.BandId)
                 .NotEmpty().WithMessage("The band the user joins (bandId) is required.");
         }

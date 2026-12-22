@@ -255,6 +255,7 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <param name="partIdentifier">Identifier (name, alias or Guid) of the part</param>
     /// <param name="alias">An alias the part is also known as</param>
     /// <response code="200">Updated part information including list of aliases</response>
+    /// <response code="400">The alias is missing or blank</response>
     /// <response code="404">Part not found, make sure part name is correct</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
@@ -265,6 +266,12 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ApiPart>> AddAlias(string partIdentifier, [DocumentedAsRequired] string alias)
     {
+        if (string.IsNullOrWhiteSpace(alias))
+        {
+            ModelState.AddModelError(nameof(alias), "Alias is required");
+            return ValidationProblem(ModelState);
+        }
+
         var part = await mediator.Send(new GetMusicPart(partIdentifier));
 
         if (part is null)
