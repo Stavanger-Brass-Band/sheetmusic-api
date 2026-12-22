@@ -70,21 +70,57 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
     [Fact]
     public async Task Appoint_ShouldBeRefused_WhenTheOnlyAdminIsALegacyIdentityAdmin()
     {
-        var legacyAdmin = NewUser();
+        await AddLegacyAdminAsync();
         var user = NewUser();
-        db.Users.AddRange(legacyAdmin, user);
-        var roleId = await db.Roles.Where(r => r.Name == Roles.Admin).Select(r => (Guid?)r.Id).SingleOrDefaultAsync();
-        if (roleId is null)
-        {
-            roleId = Guid.NewGuid();
-            db.Roles.Add(new IdentityRole<Guid> { Id = roleId.Value, Name = Roles.Admin, NormalizedName = Roles.Admin.ToUpperInvariant() });
-        }
-        db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = legacyAdmin.Id, RoleId = roleId.Value });
+        db.Users.Add(user);
         await db.SaveChangesAsync();
 
         var appoint = () => AppointAsync(TenantSeed.StavangerBrassBandOrganizationId, user.Id);
 
         await appoint.Should().ThrowAsync<OrganizationAlreadyHasAdminError>();
+    }
+
+    [Fact]
+    public async Task Appoint_ShouldSucceed_WhenTheOnlyAdminIsAnInactiveLegacyIdentityAdmin()
+    {
+        await AddLegacyAdminAsync(inactive: true);
+        var user = NewUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        await AppointAsync(TenantSeed.StavangerBrassBandOrganizationId, user.Id);
+
+        (await db.Memberships.AnyAsync(m => m.UserId == user.Id
+            && m.OrganizationId == TenantSeed.StavangerBrassBandOrganizationId
+            && m.BandId == null
+            && m.Role == Roles.Admin)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Activate_ShouldBeRefused_WhenALegacyIdentityAdminIsActive()
+    {
+        await AddLegacyAdminAsync();
+        var inactiveAdmin = NewUser();
+        inactiveAdmin.Inactive = true;
+        db.Users.Add(inactiveAdmin);
+        db.Memberships.Add(new Membership { Id = Guid.NewGuid(), UserId = inactiveAdmin.Id, OrganizationId = TenantSeed.StavangerBrassBandOrganizationId, Role = Roles.Admin });
+        await db.SaveChangesAsync();
+
+        var activate = () => ActivateAsync(TenantSeed.StavangerBrassBandOrganizationId, inactiveAdmin.Id);
+
+        await activate.Should().ThrowAsync<OrganizationAlreadyHasAdminError>();
+        (await IsInactiveAsync(inactiveAdmin.Id)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Activate_ShouldReactivateAnInactiveLegacyIdentityAdmin_WithoutAddingAMembership()
+    {
+        var legacyAdmin = await AddLegacyAdminAsync(inactive: true);
+
+        await ActivateAsync(TenantSeed.StavangerBrassBandOrganizationId, legacyAdmin.Id);
+
+        (await IsInactiveAsync(legacyAdmin.Id)).Should().BeFalse();
+        (await db.Memberships.AnyAsync(m => m.UserId == legacyAdmin.Id)).Should().BeFalse();
     }
 
     [Fact]
@@ -139,6 +175,25 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
 
         await handler.Handle(new ActivateOrganizationAdmin(organizationId, userId), CancellationToken.None);
     }
+
+    /// <summary>An Identity Admin without any membership.</summary>
+    private async Task<ApplicationUser> AddLegacyAdminAsync(bool inactive = false)
+    {
+        var legacyAdmin = NewUser();
+        legacyAdmin.Inactive = inactive;
+        db.Users.Add(legacyAdmin);
+        var roleId = await db.Roles.Where(r => r.Name == Roles.Admin).Select(r => (Guid?)r.Id).SingleOrDefaultAsync();
+        if (roleId is null)
+        {
+            roleId = Guid.NewGuid();
+            db.Roles.Add(new IdentityRole<Guid> { Id = roleId.Value, Name = Roles.Admin, NormalizedName = Roles.Admin.ToUpperInvariant() });
+        }
+        db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = legacyAdmin.Id, RoleId = roleId.Value });
+        await db.SaveChangesAsync();
+        return legacyAdmin;
+    }
+
+    private Task<bool> IsInactiveAsync(Guid userId) => db.Users.Where(u => u.Id == userId).Select(u => u.Inactive).SingleAsync();
 
     private static ApplicationUser NewUser()
     {
