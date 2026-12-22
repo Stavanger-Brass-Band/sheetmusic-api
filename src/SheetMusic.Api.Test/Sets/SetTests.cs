@@ -1,9 +1,11 @@
 using FluentAssertions;
 using MediatR;
-using Microsoft.Extensions.AI;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -237,6 +239,109 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         (await db.SheetMusicSets.IgnoreQueryFilters().CountAsync()).Should().Be(setCount);
         (await db.SheetMusicParts.IgnoreQueryFilters().AnyAsync(item => item.SetId == set.Id)).Should().BeFalse();
     }
+
+    [Theory]
+    [InlineData("header too long")]
+    [InlineData("too many headers")]
+    [InlineData("header too long after the file")]
+    public async Task Upload_ShouldReturnBadRequestAndStoreNothing_WhenMultipartPartHeadersAreOverTheLimits(string scenario)
+    {
+        var client = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var set = await new SetDataBuilder(client).ProvisionSingleSetAsync();
+        var part = await new PartDataBuilder(client).ProvisionSinglePartAsync();
+        factory.PageHeaderRecognizerMock.Setup(recognizer => recognizer.RecognizeAsync(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PdfPageHeader(1, part.Name, 0.98)]);
+        await using var pdf = CreatePdf(pageCount: 1);
+        var longHeader = $"X-Long: {new string('a', 20_000)}\r\n";
+        var manyHeaders = string.Concat(Enumerable.Range(0, 20).Select(i => $"X-{i}: a\r\n"));
+        var fileHeaders = "Content-Disposition: form-data; name=\"file\"; filename=\"part.pdf\"\r\n" + scenario switch
+        {
+            "header too long" => longHeader,
+            "too many headers" => manyHeaders,
+            _ => "",
+        };
+        var trailingPart = scenario == "header too long after the file"
+            ? $"\r\n--b\r\nContent-Disposition: form-data; name=\"extra\"\r\n{longHeader}\r\nvalue"
+            : "";
+        byte[] payload =
+        [
+            .. Encoding.ASCII.GetBytes($"--b\r\n{fileHeaders}\r\n"),
+            .. pdf.ToArray(),
+            .. Encoding.ASCII.GetBytes($"{trailingPart}\r\n--b--\r\n"),
+        ];
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var setCount = await db.SheetMusicSets.IgnoreQueryFilters().CountAsync();
+        factory.BlobMock.Invocations.Clear();
+
+        foreach (var endpoint in V2PdfUploadEndpoints(set.Id, part.Name))
+        {
+            using var content = new ByteArrayContent(payload);
+            content.Headers.TryAddWithoutValidation("Content-Type", "multipart/form-data; boundary=b");
+
+            var response = await client.PostAsync(endpoint, content);
+
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "{0} returned: {1}", endpoint, body);
+            var problem = JsonSerializer.Deserialize<ProblemDetails>(body, JsonDefaults.Options);
+            problem!.Status.Should().Be(StatusCodes.Status400BadRequest);
+            problem.Type.Should().Be(nameof(InvalidMultipartBodyError));
+        }
+
+        factory.BlobMock.Invocations.Should().BeEmpty();
+        (await db.SheetMusicSets.IgnoreQueryFilters().CountAsync()).Should().Be(setCount);
+        (await db.SheetMusicParts.IgnoreQueryFilters().AnyAsync(item => item.SetId == set.Id)).Should().BeFalse();
+    }
+
+    // Only a real server enforces the request size limit; the in-memory test host ignores it.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Upload_ShouldReturnPayloadTooLargeAndStoreNothing_WhenBodyIsOverTheRequestSizeLimit(bool chunked)
+    {
+        const int limit = 4096;
+        using var baseFactory = new SheetMusicWebAppFactory();
+        using var kestrelFactory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddSingleton<IStartupFilter>(new RequestBodyLimitStartupFilter(limit))));
+        kestrelFactory.UseKestrel(0);
+        using var client = kestrelFactory.CreateClient();
+        client.DefaultRequestHeaders.Add("Authorization", AuthTokenUtilities.WrapAuthToken(TestUser.Administrator));
+        var set = await new SetDataBuilder(client).ProvisionSingleSetAsync();
+        var part = await new PartDataBuilder(client).ProvisionSinglePartAsync();
+        using var scope = kestrelFactory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var setCount = await db.SheetMusicSets.IgnoreQueryFilters().CountAsync();
+        baseFactory.BlobMock.Invocations.Clear();
+
+        foreach (var endpoint in V2PdfUploadEndpoints(set.Id, part.Name))
+        {
+            using var file = new ByteArrayContent(new byte[limit * 2]);
+            using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
+            {
+                Content = new MultipartFormDataContent { { file, "file", "part.pdf" } },
+            };
+            request.Headers.TransferEncodingChunked = chunked;
+
+            var response = await client.SendAsync(request);
+
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge, "{0} returned: {1}", endpoint, body);
+            var problem = JsonSerializer.Deserialize<ProblemDetails>(body, JsonDefaults.Options);
+            problem!.Status.Should().Be(StatusCodes.Status413PayloadTooLarge);
+            problem.Type.Should().Be("RequestBodyTooLargeError");
+        }
+
+        baseFactory.BlobMock.Invocations.Should().BeEmpty();
+        (await db.SheetMusicSets.IgnoreQueryFilters().CountAsync()).Should().Be(setCount);
+        (await db.SheetMusicParts.IgnoreQueryFilters().AnyAsync(item => item.SetId == set.Id)).Should().BeFalse();
+    }
+
+    private static string[] V2PdfUploadEndpoints(Guid setId, string partName) =>
+    [
+        $"sheetmusic/sets/{setId}/parts/{partName}/content?api-version=2.0",
+        "sheetmusic/sets/pdf?api-version=2.0",
+        $"sheetmusic/sets/{setId}/parts/pdf?api-version=2.0",
+    ];
 
     [Fact]
     public async Task AddPartContent_ShouldStoreWholeFile_WhenLargerThanTheInMemoryBuffer()
