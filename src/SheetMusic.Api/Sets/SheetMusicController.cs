@@ -540,7 +540,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="cancellationToken">Cancellation token for the upload operation.</param>
     /// <returns>200 if successfull, 404 if not found, 500 if something bad happens</returns>
     /// <response code="200">Parts were uploaded successfully</response>
-    /// <response code="400">The file is missing</response>
+    /// <response code="400">The file is missing, or a file in the zip is empty or not a PDF. Nothing is stored.</response>
     /// <response code="404">Set not found</response>
     /// <response code="409">A part in the zip file is already assigned to the set</response>
     /// <response code="424">A blob storage operation failed</response>
@@ -580,7 +580,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="file">The PDF file for the part</param>
     /// <returns>200 if successfull, 404 if not found, 500 if something bad happens</returns>
     /// <response code="200">Part content was added successfully</response>
-    /// <response code="400">The file is missing</response>
+    /// <response code="400">The file is missing, empty or not a PDF</response>
     /// <response code="404">Set or part not found</response>
     /// <response code="409">The part is already added to the set</response>
     /// <response code="424">A blob storage operation failed</response>
@@ -617,7 +617,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="partIdentifier">Name of the part to add</param>
     /// <returns>200 if successfull, 404 if not found, 500 if something bad happens</returns>
     /// <response code="200">Part content was added successfully</response>
-    /// <response code="400">If the uploaded file is missing or invalid</response>
+    /// <response code="400">The uploaded file is missing, empty or not a PDF</response>
     /// <response code="404">Set or part not found</response>
     /// <response code="409">The part is already added to the set</response>
     /// <response code="424">A blob storage operation failed</response>
