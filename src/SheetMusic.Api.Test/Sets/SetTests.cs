@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -137,6 +138,93 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var response = await FileUploader.UploadOneFileAndGetResponseFromStream(invalidPdf, client, "sheetmusic/sets/pdf?api-version=2.0");
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task CreateSetFromPdf_ShouldRemoveSetBlobsAndLearnedAliases_WhenASecondPartUploadFails()
+    {
+        using var ownFactory = new SheetMusicWebAppFactory();
+
+        var (response, parts) = await UploadPdfWithFailingSecondPartAsync(ownFactory);
+
+        await AssertUploadFailureAsync(response);
+        ownFactory.BlobMock.Verify(blob => blob.AddMusicPartContentAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        ownFactory.BlobMock.Verify(blob => blob.DeleteSetContentAsync(It.IsAny<Guid>(), TenantSeed.StavangerBrassBandOrganizationId), Times.Once);
+        using var scope = ownFactory.TestServices.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await db.SheetMusicSets.AnyAsync()).Should().BeFalse();
+        var partIds = parts.Select(part => part.Id).ToList();
+        (await db.MusicPartAliases.AnyAsync(alias => partIds.Contains(alias.MusicPartId))).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task CreateSetFromPdf_ShouldRemoveSetAndReturnUploadError_WhenBlobCleanupFails()
+    {
+        using var ownFactory = new SheetMusicWebAppFactory();
+
+        var (response, _) = await UploadPdfWithFailingSecondPartAsync(ownFactory, blob =>
+            blob.Setup(b => b.DeleteSetContentAsync(It.IsAny<Guid>(), It.IsAny<Guid?>()))
+                .ThrowsAsync(new InvalidOperationException("Blob storage is unavailable")));
+
+        await AssertUploadFailureAsync(response);
+        using var scope = ownFactory.TestServices.CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<SheetMusicContext>().SheetMusicSets.AnyAsync()).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task CreateSetFromPdf_ShouldKeepBlobsAndReturnUploadError_WhenRemovingTheSetFails()
+    {
+        using var ownFactory = new SheetMusicWebAppFactory();
+        ownFactory.DbInterceptors.Add(new FailSetRemoval());
+
+        var (response, _) = await UploadPdfWithFailingSecondPartAsync(ownFactory);
+
+        await AssertUploadFailureAsync(response);
+        ownFactory.BlobMock.Verify(blob => blob.DeleteSetContentAsync(It.IsAny<Guid>(), It.IsAny<Guid?>()), Times.Never);
+        using var scope = ownFactory.TestServices.CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<SheetMusicContext>().SheetMusicSets.CountAsync()).Should().Be(1);
+    }
+
+    /// <summary>Imports a two-part score whose parts are matched by AI (so aliases are pending) and fails the second upload.</summary>
+    private static async Task<(HttpResponseMessage Response, List<ApiPart> Parts)> UploadPdfWithFailingSecondPartAsync(
+        SheetMusicWebAppFactory ownFactory, Action<Mock<IBlobClient>>? arrangeBlob = null)
+    {
+        var client = ownFactory.CreateClientWithTestToken(TestUser.Administrator);
+        var parts = await new PartDataBuilder(client).WithParts(2).ProvisionAsync();
+        var headers = new[] { "FIRST OCR NAME", "SECOND OCR NAME" };
+        ownFactory.PageHeaderRecognizerMock.Setup(recognizer => recognizer.RecognizeAsync(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync([new PdfPageHeader(1, headers[0], 0.98), new PdfPageHeader(2, headers[1], 0.97)]);
+        ownFactory.ChatClientMock.Setup(chat => chat.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync((IEnumerable<ChatMessage> messages, ChatOptions? _, CancellationToken _) =>
+            {
+                var match = parts[messages.Any(message => message.Text.Contains(headers[0])) ? 0 : 1].Name;
+                return new ChatResponse(new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(new { match })));
+            });
+        ownFactory.BlobMock.SetupSequence(blob => blob.AddMusicPartContentAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
+            .Returns(Task.CompletedTask)
+            .ThrowsAsync(new BlobInteractionError("Upload failed", new IOException()));
+        arrangeBlob?.Invoke(ownFactory.BlobMock);
+        await using var pdf = CreatePdf(pageCount: 2);
+
+        var response = await FileUploader.UploadOneFileAndGetResponseFromStream(pdf, client, "sheetmusic/sets/pdf?api-version=2.0");
+
+        return (response, parts.ToList());
+    }
+
+    private static async Task AssertUploadFailureAsync(HttpResponseMessage response)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.FailedDependency, "the response was: {0}", body);
+        body.Should().Contain(nameof(BlobInteractionError)).And.Contain("Upload failed");
+    }
+
+    private sealed class FailSetRemoval : SaveChangesInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default) =>
+            eventData.Context!.ChangeTracker.Entries<SheetMusicSet>().Any(entry => entry.State == EntityState.Deleted)
+                ? throw new InvalidOperationException("Database is unavailable")
+                : ValueTask.FromResult(result);
     }
 
     [Theory]

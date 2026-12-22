@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
@@ -36,6 +37,9 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
     public Mock<IPdfSetMetadataExtractor> SetMetadataExtractorMock = null!;
     public FakeIndexAdminService FakeIndexAdmin = null!;
     public FakeEmailSender FakeEmail = null!;
+    public Mock<IChatClient> ChatClientMock = null!;
+    /// <summary>Extra EF interceptors for the test host's context; add them before creating the first client.</summary>
+    public List<IInterceptor> DbInterceptors { get; } = [];
     private readonly Guid sessionId;
 
     public SheetMusicWebAppFactory()
@@ -92,10 +96,10 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
             services.AddSingleton<IEmailSender>(FakeEmail);
 
             services.TryRemoveService<IChatClient>();
-            var chatClient = new Mock<IChatClient>();
-            chatClient.Setup(client => client.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
+            ChatClientMock = new Mock<IChatClient>();
+            ChatClientMock.Setup(client => client.GetResponseAsync(It.IsAny<IEnumerable<ChatMessage>>(), It.IsAny<ChatOptions?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant, "Test agent answer")));
-            services.AddSingleton(chatClient.Object);
+            services.AddSingleton(ChatClientMock.Object);
 
             PageHeaderRecognizerMock = new Mock<IPdfPageHeaderRecognizer>();
             PageHeaderRecognizerMock.Setup(recognizer => recognizer.RecognizeAsync(It.IsAny<ReadOnlyMemory<byte>>(), It.IsAny<CancellationToken>()))
@@ -142,7 +146,7 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
             // Add InMemory DbContext with fresh services
             services.AddDbContext<SheetMusicContext>(options => options
                 .UseInMemoryDatabase($"SheetMusicIntegrationTest_{sessionId}")
-                .AddInterceptors(new LegacyTenantDefaultsInterceptor()));
+                .AddInterceptors([new LegacyTenantDefaultsInterceptor(), .. DbInterceptors]));
 
             // Requests use the tenant AuthResolver loads for the caller. Tests that read or seed through
             // Services.CreateScope() have no request and no tenant, so the tenant query filters (#498) would hide
