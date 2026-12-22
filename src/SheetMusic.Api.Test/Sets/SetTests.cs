@@ -891,6 +891,83 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         factory.BlobMock.Verify(b => b.DeleteSetContentAsync(testSet.Id, TenantSeed.StavangerBrassBandOrganizationId), Times.Once);
     }
 
+    [Theory]
+    [InlineData("1.0")]
+    [InlineData("2.0")]
+    public async Task DeleteSet_ShouldRemoveCategoryLinksOnly_WhenSetHasCategories(string apiVersion)
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var otherSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var categories = new[] { "shared", "own" }.Select(name => new Category
+        {
+            Id = Guid.NewGuid(),
+            Name = $"{name}-{Guid.NewGuid():N}",
+            OrganizationId = TenantSeed.StavangerBrassBandOrganizationId
+        }).ToArray();
+        var categoryIds = categories.Select(c => c.Id).ToArray();
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Categories.AddRange(categories);
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var (setId, categoryId) in new[] { (testSet.Id, categoryIds[0]), (testSet.Id, categoryIds[1]), (otherSet.Id, categoryIds[0]) })
+        {
+            var assigned = await adminClient.PostAsJsonAsync($"sheetmusic/sets/{setId}/categories", new { CategoryIdentifier = categoryId.ToString() });
+            assigned.StatusCode.Should().Be(HttpStatusCode.OK);
+        }
+
+        var response = await adminClient.DeleteAsync($"sheetmusic/sets/{testSet.Id}?api-version={apiVersion}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var verifyScope = factory.TestServices.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await verifyDb.SheetMusicSets.IgnoreQueryFilters().AnyAsync(s => s.Id == testSet.Id)).Should().BeFalse();
+        (await verifyDb.Categories.IgnoreQueryFilters().CountAsync(c => categoryIds.Contains(c.Id))).Should().Be(2);
+        var links = await verifyDb.SheetMusicCategories.IgnoreQueryFilters().Where(sc => categoryIds.Contains(sc.CategoryId)).ToListAsync();
+        links.Should().ContainSingle().Which.Should().Match<SheetMusicCategory>(sc => sc.SheetMusicSetId == otherSet.Id && sc.CategoryId == categoryIds[0]);
+    }
+
+    [Theory]
+    [InlineData("1.0")]
+    [InlineData("2.0")]
+    public async Task DeleteSet_ShouldRemoveProjectLinksOnly_WhenSetIsInProjects(string apiVersion)
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var otherSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        // Two bands, so links through every band of the set's organization are covered.
+        var projects = new[] { TenantSeed.SbbBandId, TenantSeed.SbbUngBandId }.Select(bandId => new Project
+        {
+            Id = Guid.NewGuid(),
+            Name = $"Delete set {Guid.NewGuid():N}",
+            StartDate = DateTime.UtcNow,
+            EndDate = DateTime.UtcNow.AddDays(1),
+            BandId = bandId
+        }).ToArray();
+        var projectIds = projects.Select(p => p.Id).ToArray();
+        using (var scope = factory.TestServices.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Projects.AddRange(projects);
+            db.ProjectSheetMusicSets.AddRange(
+                new[] { (projectIds[0], testSet.Id), (projectIds[1], testSet.Id), (projectIds[0], otherSet.Id) }
+                    .Select(link => new ProjectSheetMusicSet { Id = Guid.NewGuid(), ProjectId = link.Item1, SheetMusicSetId = link.Item2 }));
+            await db.SaveChangesAsync();
+        }
+
+        var response = await adminClient.DeleteAsync($"sheetmusic/sets/{testSet.Id}?api-version={apiVersion}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        using var verifyScope = factory.TestServices.CreateScope();
+        var verifyDb = verifyScope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await verifyDb.Projects.IgnoreQueryFilters().CountAsync(p => projectIds.Contains(p.Id))).Should().Be(2);
+        var links = await verifyDb.ProjectSheetMusicSets.IgnoreQueryFilters().Where(ps => projectIds.Contains(ps.ProjectId)).ToListAsync();
+        links.Should().ContainSingle().Which.Should().Match<ProjectSheetMusicSet>(ps => ps.SheetMusicSetId == otherSet.Id && ps.ProjectId == projectIds[0]);
+    }
+
     [Fact]
     public async Task DeleteSet_ShouldRemoveSet_WhenBlobCleanupFails()
     {
