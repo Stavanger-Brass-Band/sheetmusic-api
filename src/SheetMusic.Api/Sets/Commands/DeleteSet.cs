@@ -1,9 +1,11 @@
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Sets.Queries;
 using System;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -26,6 +28,12 @@ public class DeleteSet(string setIdentifier) : IRequest
 
             // The relationship is Restrict, so the links (not the categories) must be removed with the set.
             db.SheetMusicCategories.RemoveRange(set.Categories);
+            // Not loaded by GetSet. A project only takes sets from its own organization (#503), so the tenant
+            // filter hides none of the links of a set the caller can reach.
+            var projectLinks = await db.ProjectSheetMusicSets
+                .Where(link => link.SheetMusicSetId == setId)
+                .ToListAsync(cancellationToken);
+            db.ProjectSheetMusicSets.RemoveRange(projectLinks);
             db.SheetMusicSets.Remove(set);
             await db.SaveChangesAsync(cancellationToken);
 
