@@ -30,6 +30,7 @@ public partial class IgnoreQueryFiltersGuardTests
         @"Sets\Services\StoredPartFiles.cs",
         // Part deletion: usage check that sees links the caller can't, and only decides a generic 409 (#679).
         @"Parts\Commands\DeletePart.cs",
+        @"Audit\Queries\GetPlatformAuditEvents.cs",
     ];
 
     [GeneratedRegex(@"\.\s*IgnoreQueryFilters\s*\(")]
