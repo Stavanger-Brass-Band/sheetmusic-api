@@ -7,6 +7,7 @@ using Microsoft.Extensions.Caching.Memory;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.OData;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Sets.Commands;
 using SheetMusic.Api.Sets.Queries;
@@ -41,7 +42,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
 {
     private const long MaxFileSize = 300000000L; //300 MB
 
-    private const string SupportedSetExpand = "parts, projects";
+    private static readonly string SupportedSetExpand = string.Join(", ", GetSets.ODataCapabilities.Expand);
 
     private static readonly object DownloadTokenLock = new();
 
@@ -49,11 +50,11 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// Gets the archive list for every authenticated role, optionally expanding authorized parts or projects, or matching <paramref name="queryParams.Search"/> if provided.
     /// Content access remains restricted; ZipDownloadUrl and PartsUrl are empty for sets the caller cannot access.
     /// </summary>
-    /// <param name="queryParams">Optional. OData support for $filter and $expand=parts,projects</param>
+    /// <param name="queryParams">Optional. OData $search, $filter, $orderby, $top, $skip and $expand=parts,projects</param>
     /// <param name="category">Optional. Filter sets by category, identified by guid or name</param>
     /// <param name="cancellationToken">The request cancellation token</param>
     /// <returns>Sets matching criteria</returns>
-    /// <response code="200">A list of sets matching filter, or all sets. Empty list if no matching results</response>
+    /// <response code="200">A list of accessible sets matching the query. Empty list if no matching results</response>
     /// <response code="400">If an unsupported $expand value is provided</response>
     /// <response code="404">Category was not found</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
@@ -62,6 +63,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ActiveBandHeader(ActiveBandHeaderEffect.NarrowsToOrganization)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ODataCapabilities<GetSets>]
     public Task<IActionResult> GetSetList(ODataQueryParams queryParams, string? category, CancellationToken cancellationToken) =>
         GetSetListInternal(queryParams, category, cancellationToken);
 
@@ -199,6 +201,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="404">Set, part, or the relationship between them was not found</response>
     [AllowAnonymous]
     [Produces("application/pdf")]
+    [ProducesFile("application/pdf")]
     [HttpGet("sets/{setIdentifier}/parts/{partIdentifier}/pdf")]
     [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -419,7 +422,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">The caller cannot access the requested set</response>
     [HttpGet("sets/{setIdentifier}/zip/token")]
-    [ProducesResponseType<string>(StatusCodes.Status200OK)]
+    [ProducesResponseType<string>(StatusCodes.Status200OK, "text/plain")]
     [ProducesResponseType(typeof(void), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetDownloadToken(string setIdentifier, CancellationToken cancellationToken)
@@ -456,6 +459,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="404">Set not found, or an anonymous caller's download token is unknown</response>
     [AllowAnonymous]
     [Produces("application/zip")]
+    [ProducesFile("application/zip")]
     [HttpGet("sets/{setIdentifier}/zip")]
     [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(void), StatusCodes.Status406NotAcceptable)]
@@ -538,6 +542,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
+    [RequiredFormFields("file")]
     [HttpPost("sets/{identifier}")]
     [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -573,6 +578,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
+    [RequiredFormFields("file")]
     [HttpPost("sets/{setIdentifier}/parts/{partIdentifier}/content")]
     [MapToApiVersion("1.0")]
     [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
@@ -610,6 +616,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [RequestSizeLimit(MaxFileSize)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxFileSize)]
     [Consumes("multipart/form-data")]
+    [RequiredFormFields("file")]
     [HttpPost("sets/{setIdentifier}/parts/{partIdentifier}/content")]
     [MapToApiVersion("2.0")]
     [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
@@ -686,6 +693,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [RequestSizeLimit(MaxFileSize)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxFileSize)]
     [Consumes("multipart/form-data")]
+    [RequiredFormFields("file")]
     [HttpPost("sets/pdf")]
     [ActiveBandHeader(ActiveBandHeaderEffect.PicksOrganization)]
     [MapToApiVersion("2.0")]
@@ -730,6 +738,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [RequestSizeLimit(MaxFileSize)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxFileSize)]
     [Consumes("multipart/form-data")]
+    [RequiredFormFields("file")]
     [HttpPost("sets/{setId:guid}/parts/pdf")]
     [MapToApiVersion("2.0")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]

@@ -18,6 +18,7 @@ using SheetMusic.Api.Users.Queries;
 using SheetMusic.Api.Users.RequestModels;
 using SheetMusic.Api.Users.Services;
 using SheetMusic.Api.Users.ViewModels;
+using SheetMusic.Api.Versioning;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -36,6 +37,7 @@ namespace SheetMusic.Api.Users;
 [Authorize]
 [ApiController]
 [Produces("application/json")]
+[IncludeOwnerIdsInV2]
 public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db, IAuthorizationService authorizationService, UserAdministrationAccess access, ActiveBandScope bandScope) : ControllerBase
 {
     /// <summary>
@@ -111,7 +113,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Update a user's name, email address, or password. Admins can update any user.
+    /// Update a user's name, email address, or password. Users may update their own account; updating another user
+    /// requires Admin in every organization that user belongs to.
     /// </summary>
     /// <param name="identifier">The guid of the user to update</param>
     /// <param name="request">The updated user details</param>
@@ -120,8 +123,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// or the new password does not meet the requirements returned by <c>GET users/password-requirements</c>
     /// (<see cref="PasswordRequirementsNotMetError"/>).</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. Only the user themselves or an Administrator can update the password</response>
-    /// <response code="404">User not found</response>
+    /// <response code="403">Forbidden. The caller is not the user, and not Admin in every organization the user belongs to</response>
+    /// <response code="404">User not found, or the user shares no organization with the caller</response>
     [HttpPut("users/{identifier}")]
     [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -134,7 +137,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Upload or replace a user's profile picture. Users may update their own picture; Administrators may update any user's picture.
+    /// Upload or replace a user's profile picture. Users may update their own picture; updating another user's picture
+    /// requires Admin in every organization that user belongs to.
     /// </summary>
     /// <param name="identifier">The guid of the user whose profile picture will be changed.</param>
     /// <param name="request">The source image and square crop in post-orientation source image pixels.</param>
@@ -143,12 +147,13 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="400">The file is malformed, unsupported, too large, animated, or has an invalid crop.</response>
     /// <response code="409">Another request changed this profile picture; retry the operation.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
-    /// <response code="403">The caller is neither the user nor an Administrator.</response>
-    /// <response code="404">User not found.</response>
+    /// <response code="403">The caller is not the user, and not Admin in every organization the user belongs to.</response>
+    /// <response code="404">User not found, or the user shares no organization with the caller.</response>
     /// <response code="424">The picture could not be stored in blob storage.</response>
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(ProfilePictureProcessor.MaxFileSize)]
     [RequestFormLimits(MultipartBodyLengthLimit = ProfilePictureProcessor.MaxFileSize)]
+    [RequiredFormFields("File", "Size")]
     [HttpPut("users/{identifier:guid}/profile-picture")]
     [ProducesResponseType<ApiProfilePicture>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -167,19 +172,22 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Retrieve a user's profile picture. Any authenticated user may retrieve a current profile picture.
+    /// Retrieve a user's profile picture. Users may retrieve their own picture and the pictures of users who share an
+    /// organization with them.
     /// </summary>
     /// <param name="identifier">The guid of the user whose profile picture will be returned.</param>
     /// <param name="cancellationToken">The cancellation token for the download operation.</param>
     /// <response code="200">The processed WebP profile picture.</response>
+    /// <response code="304">The cached profile picture is current.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
-    /// <response code="404">User or profile picture not found.</response>
+    /// <response code="404">User or profile picture not found, or the user shares no organization with the caller.</response>
     /// <response code="424">The picture could not be read from blob storage.</response>
     [HttpGet("users/{identifier:guid}/profile-picture")]
     [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(void), StatusCodes.Status304NotModified)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
+    [ProducesFile("image/webp")]
     public async Task<IActionResult> GetProfilePictureAsync(Guid identifier, CancellationToken cancellationToken)
     {
         if (await access.AuthorizeAsync(User, identifier, UserAccessLevel.SharedOrganization, allowSelf: true, cancellationToken) == UserAccessResult.NotFound)
@@ -199,14 +207,15 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Remove a user's profile picture. Users may remove their own picture; Administrators may remove any user's picture.
+    /// Remove a user's profile picture. Users may remove their own picture; removing another user's picture requires
+    /// Admin in every organization that user belongs to.
     /// </summary>
     /// <param name="identifier">The guid of the user whose profile picture will be removed.</param>
     /// <param name="cancellationToken">The cancellation token for the deletion operation.</param>
     /// <response code="204">The profile picture was removed.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
-    /// <response code="403">The caller is neither the user nor an Administrator.</response>
-    /// <response code="404">User or profile picture not found.</response>
+    /// <response code="403">The caller is not the user, and not Admin in every organization the user belongs to.</response>
+    /// <response code="404">User or profile picture not found, or the user shares no organization with the caller.</response>
     [HttpDelete("users/{identifier:guid}/profile-picture")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -251,13 +260,13 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Get the users in the organizations the caller administers. Admin only. The active band (<c>X-Band-Id</c> header,
-    /// or the caller's only band) narrows the list to users with a role in that band or an organization-wide role in
-    /// its organization.
+    /// Get the users of the organizations where the caller is Admin. Roles are limited to those organizations. The
+    /// active band (<c>X-Band-Id</c> header, or the caller's only band) narrows the list to users with a role in that
+    /// band or an organization-wide role in its organization.
     /// </summary>
     /// <response code="200">A list of users; empty when the active band is outside the organizations the caller administers</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
+    /// <response code="403">Forbidden. User is not Admin in any organization</response>
     /// <response code="404">The X-Band-Id band is malformed, unknown or unreachable</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpGet("users")]
@@ -268,7 +277,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     {
         var users = await mediator.Send(new GetUserCollection([.. access.AdminOrganizationIds]));
 
-        return Ok(users.Select(u => new ApiUserDetail(u.User, u.Roles, u.Parts)));
+        return Ok(users.Select(u => new ApiUserDetail(u.User, u.Roles, u.Parts)).ToList());
     }
 
     /// <summary>
@@ -285,24 +294,25 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     {
         var users = await mediator.Send(new GetUsersWithoutMemberships(), cancellationToken);
 
-        return Ok(users.Select(user => new ApiUserDetail(user, [], [])));
+        return Ok(users.Select(user => new ApiUserDetail(user, [], [])).ToList());
     }
 
     /// <summary>
-    /// Get a user by ID or "me" for the current user. Admins can view any user; other users may only view themselves.
+    /// Get a user by ID or "me" for the current user. Viewing another user requires Admin in one of that user's
+    /// organizations.
     /// </summary>
     /// <remarks>
     /// <c>roles</c> lists the user's roles as before. <c>memberships</c> lists the roles per organization, and per
     /// band for band roles (<c>band</c> is <c>null</c> for organization-wide roles). Inactive organizations and bands
-    /// are omitted. When viewing another user, only memberships in organizations the caller is a member of are returned.
+    /// are omitted. When viewing another user, only roles and memberships in organizations where the caller is Admin are returned.
     /// </remarks>
     /// <param name="identifier">The guid of the user, or "me" for the current user</param>
     /// <param name="tenantContext">The caller's resolved organizations and bands</param>
     /// <response code="200">The user details, including assigned roles and memberships</response>
     /// <response code="400">Identifier could not be parsed, or the authenticated user could not be identified</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. Only the user themselves or an Administrator can view this user</response>
-    /// <response code="404">User not found</response>
+    /// <response code="403">Forbidden. The caller shares an organization with the user but is not Admin there</response>
+    /// <response code="404">User not found, or the user shares no organization with the caller</response>
     [ProducesResponseType(typeof(ApiUserDetail), (int)HttpStatusCode.OK)]
     [HttpGet("users/{identifier}")]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -345,7 +355,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="200">Parts were assigned successfully</response>
     /// <response code="400">The supplied part identifiers are invalid, or X-Band-Id is required to pick the band</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
+    /// <response code="403">Forbidden. User is not Admin in the band's organization, or shares an organization with the target user without being Admin there</response>
     /// <response code="404">The band, user or one or more parts were not found in the band's organization</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPut("users/{id}/parts")]
@@ -383,14 +393,14 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Activate a user, allowing them to log in. Admin only.
+    /// Activate a user, allowing them to log in. Requires Admin in every organization the user belongs to.
     /// </summary>
     /// <param name="id">The guid of the user to activate</param>
     /// <response code="200">User was activated successfully</response>
     /// <response code="400">The identity operation failed</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
-    /// <response code="404">User not found</response>
+    /// <response code="403">Forbidden. User is not Admin in every organization the target user belongs to</response>
+    /// <response code="404">User not found, or the user shares no organization with the caller</response>
     [Authorize(AuthPolicy.ManageUserAccounts)]
     [HttpPut("users/{id}/activate")]
     [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
@@ -406,14 +416,14 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Deactivate a user, preventing them from logging in. Admin only.
+    /// Deactivate a user, preventing them from logging in. Requires Admin in every organization the user belongs to.
     /// </summary>
     /// <param name="id">The guid of the user to deactivate</param>
     /// <response code="200">User was deactivated successfully</response>
     /// <response code="400">The identity operation failed</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
-    /// <response code="404">User not found</response>
+    /// <response code="403">Forbidden. User is not Admin in every organization the target user belongs to</response>
+    /// <response code="404">User not found, or the user shares no organization with the caller</response>
     [Authorize(AuthPolicy.ManageUserAccounts)]
     [HttpPut("users/{id}/deactivate")]
     [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
@@ -517,15 +527,16 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Delete a user. Defaults to a soft delete (deactivation). Pass <paramref name="hardDelete"/>=true to permanently remove the user. Admin only.
+    /// Delete a user. Defaults to a soft delete (deactivation). Pass <paramref name="hardDelete"/>=true to permanently
+    /// remove the user. Requires Admin in every organization the user belongs to.
     /// </summary>
     /// <param name="id">The guid of the user to delete</param>
     /// <param name="hardDelete">If true, permanently removes the user instead of deactivating it</param>
     /// <response code="204">User was deleted successfully</response>
     /// <response code="400">The identity operation failed</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
-    /// <response code="404">User not found</response>
+    /// <response code="403">Forbidden. User is not Admin in every organization the target user belongs to</response>
+    /// <response code="404">User not found, or the user shares no organization with the caller</response>
     /// <response code="409">Hard delete only: the user is the only Admin of an organization that still has bands,
     /// sets, parts, categories or other members. Nothing is changed</response>
     [Authorize(AuthPolicy.ManageUserAccounts)]

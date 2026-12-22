@@ -6,6 +6,7 @@ using SheetMusic.Api.Versioning;
 using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.OData;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Parts.Commands;
 using SheetMusic.Api.Parts.Errors;
@@ -25,8 +26,8 @@ namespace SheetMusic.Api.Parts;
 /// This controller contains endpoints for manipulating Parts resources. 
 /// Not to be confused with parts that belongs to a set, that is a different resource.
 /// 
-/// PS! Only Noteansvarlig and Administrators can invoke endpoints in this controller,
-/// except rebuilding the part index which is Administrator only.
+/// PS! Noteansvarlig or Admin in the resource's organization can invoke endpoints in this controller,
+/// except rebuilding the part index which requires Admin in Stavanger Brass Band.
 /// </summary>
 [ApiController]
 [Authorize(AuthPolicy.ManageMusic)]
@@ -36,17 +37,17 @@ namespace SheetMusic.Api.Parts;
 [IncludeOwnerIdsInV2]
 public class PartsController(IMediator mediator, IAuthorizationService authorizationService, ActiveBandScope bandScope) : ControllerBase
 {
-    private const string SupportedPartExpand = "aliases";
+    private static readonly string SupportedPartExpand = string.Join(", ", GetPartCollection.ODataCapabilities.Expand);
 
     /// <summary>
     /// Rebuild the part index manually. 
     /// Whenever a change is done that requires rebuild, a rebuild is triggered. 
     /// This needn't be invoked unless you did some manual changes in the database.
-    /// Requires Administrator privileges.
+    /// Requires Admin in the Stavanger Brass Band organization.
     /// </summary>
     /// <response code="204">Index was rebuilt successfully</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
-    /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
+    /// <response code="403">Forbidden. User is not Admin in the Stavanger Brass Band organization</response>
     /// <response code="404">The caller's organization was not found, or the caller is not a member of it</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPost("parts/index")]
@@ -64,12 +65,13 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     }
 
     /// <summary>
-    /// Gets a list of all Parts. OData filtering is supported, e.g. $filter=name eq 'partitur'.
+    /// Gets the parts of the active organization (<c>X-Band-Id</c> header, or the caller's only band), or of all the
+    /// caller's organizations when there is none. OData filtering is supported, e.g. $filter=name eq 'partitur'.
     /// Use $expand=aliases to include the enabled aliases of each part.
     /// Requires Noteansvarlig or Administrator in the resource's organization.
     /// </summary>
     /// <param name="queryParams">The OData query paramateres specified</param>
-    /// <response code="200">A list of parts matching filter, or all parts. Empty list if no matching results</response>
+    /// <response code="200">A list of accessible parts matching the query. Empty list if no matching results</response>
     /// <response code="400">If an unsupported $expand value is provided</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
@@ -78,10 +80,11 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     [ProducesResponseType<List<ApiPart>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ODataCapabilities<GetPartCollection>]
     public async Task<ActionResult<List<ApiPart>>> GetPartList([FromQuery] ODataQueryParams queryParams)
     {
         var unsupportedExpands = queryParams.Expand
-            .Where(e => !string.Equals(e, SupportedPartExpand, StringComparison.OrdinalIgnoreCase))
+            .Where(e => !GetPartCollection.ODataCapabilities.Expand.Contains(e, StringComparer.OrdinalIgnoreCase))
             .ToList();
 
         if (unsupportedExpands.Count > 0)
@@ -255,7 +258,7 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
-    public async Task<ActionResult<ApiPart>> AddAlias(string partIdentifier, string alias)
+    public async Task<ActionResult<ApiPart>> AddAlias(string partIdentifier, [DocumentedAsRequired] string alias)
     {
         var part = await mediator.Send(new GetMusicPart(partIdentifier));
 

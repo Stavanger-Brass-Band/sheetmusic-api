@@ -1,14 +1,18 @@
 ﻿using FluentValidation;
+using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Database.Entities;
 
 namespace SheetMusic.Api.Parts.RequestModels;
 
 public class PartRequest
 {
+    [DocumentedAsRequired]
     public string Name { get; set; } = null!;
 
+    [DocumentedAsRequired]
     public int SortOrder { get; set; }
 
+    [DocumentedAsRequired]
     public bool? Indexable { get; set; }
 
     public bool? AlwaysDisplay { get; set; }

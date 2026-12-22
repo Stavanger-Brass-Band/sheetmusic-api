@@ -1,4 +1,5 @@
 using FluentValidation;
+using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Users.Authorization;
 using System;
 
@@ -9,6 +10,7 @@ public class AssignRoleRequest
     /// <summary>
     /// The name of the role to assign. Must be one of <c>Admin</c>, <c>Noteansvarlig</c>, <c>Musikant</c>, <c>Arkivleser</c> or <c>Prosjektleder</c>.
     /// </summary>
+    [DocumentedAsRequired]
     public string RoleName { get; set; } = null!;
 
     /// <summary>

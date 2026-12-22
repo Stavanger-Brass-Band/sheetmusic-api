@@ -20,7 +20,7 @@ public class ApiUserDetail : ApiUser
 
     /// <summary>
     /// The user's roles grouped per organization, and per band for band roles (<c>band</c> is <c>null</c> for
-    /// organization-wide roles). When viewing another user, only organizations the caller is a member of are included.
+    /// organization-wide roles). When viewing another user, only organizations where the caller is Admin are included.
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ApiUserMembership>? Memberships { get; }

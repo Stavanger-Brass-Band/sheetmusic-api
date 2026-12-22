@@ -1,11 +1,17 @@
 using FluentValidation;
+using SheetMusic.Api.Configuration;
 
 namespace SheetMusic.Api.Users.RequestModels;
 
 public class ResetPasswordRequest
 {
+    [DocumentedAsRequired]
     public string Email { get; set; } = null!;
+
+    [DocumentedAsRequired]
     public string Token { get; set; } = null!;
+
+    [DocumentedAsRequired]
     public string NewPassword { get; set; } = null!;
 
     public class Validator : AbstractValidator<ResetPasswordRequest>

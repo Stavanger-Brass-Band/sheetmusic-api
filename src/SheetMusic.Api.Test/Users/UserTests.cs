@@ -325,6 +325,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         var roles = testesen.GetProperty("roles").EnumerateArray().Select(role => role.GetString());
         roles.Should().BeEquivalentTo([Roles.Musikant, Roles.Arkivleser]);
         testesen.GetProperty("parts").EnumerateArray().Select(part => part.GetProperty("id").GetGuid()).Should().Equal(part.Id);
+        testesen.GetProperty("parts")[0].GetProperty("organizationId").GetGuid().Should().Be(TenantSeed.StavangerBrassBandOrganizationId);
     }
 
     [Fact]
@@ -393,6 +394,7 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         activeRosterEntry.GetProperty("name").GetString().Should().Be("Active roster musician");
         activeRosterEntry.GetProperty("profilePicture").GetProperty("version").ValueKind.Should().Be(JsonValueKind.String);
         activeRosterEntry.GetProperty("parts").EnumerateArray().Select(part => part.GetProperty("id").GetGuid()).Should().Equal(firstPart.Id, secondPart.Id);
+        activeRosterEntry.GetProperty("parts")[0].GetProperty("organizationId").GetGuid().Should().Be(TenantSeed.StavangerBrassBandOrganizationId);
         activeRosterEntry.GetProperty("roles").EnumerateArray().Select(role => role.GetString()).Should().BeEquivalentTo([Roles.Musikant, Roles.Arkivleser]);
         var legacyRosterEntry = roster.Single(musician => musician.GetProperty("id").GetGuid() == legacyUserId);
         legacyRosterEntry.GetProperty("name").GetString().Should().Be("Legacy roster musician");

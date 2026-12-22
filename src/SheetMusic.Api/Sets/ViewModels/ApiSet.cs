@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Versioning;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -80,6 +81,7 @@ public class ApiSet
     /// <summary>
     /// Id of the owning organization. Only included in API v2 responses.
     /// </summary>
+    [AddedInApiVersion(2)]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? OrganizationId { get; set; }
 

@@ -234,6 +234,10 @@ public static class IServiceCollectionExtensions
             {
                 options.AddDocumentTransformer(new ApiVersionDocumentInfoTransformer(description));
                 options.AddDocumentTransformer<OAuthSecuritySchemeTransformer>();
+                options.AddSchemaTransformer(new ModelPropertiesSchemaTransformer(description.ApiVersion.MajorVersion ?? 1));
+                options.AddOperationTransformer<SecurityRequirementTransformer>();
+                options.AddOperationTransformer<FileResponseTransformer>();
+                options.AddOperationTransformer<RequiredFormFieldsTransformer>();
                 options.AddOperationTransformer<OpenApiDefaultValuesTransformer>();
                 options.AddOperationTransformer<HideApiVersionHeaderTransformer>();
                 options.AddOperationTransformer<ODataQueryParamsTransformer>();

@@ -197,6 +197,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(OrganizationLogoFormat.MaxFileSize + 64 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = OrganizationLogoFormat.MaxFileSize + 64 * 1024)]
+    [RequiredFormFields("File")]
     [HttpPut("organizations/{organizationId:guid}/logo")]
     [ProducesResponseType<ApiOrganization>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -230,6 +231,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [ProducesResponseType(typeof(void), StatusCodes.Status304NotModified)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
+    [ProducesFile(OrganizationLogoFormat.Png, OrganizationLogoFormat.Jpeg, OrganizationLogoFormat.WebP)]
     public async Task<IActionResult> GetLogo(Guid organizationId, CancellationToken cancellationToken)
     {
         if (await AuthorizeAsync(organizationId, TenantRoleRequirement.Member) is { } denied)
@@ -270,6 +272,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [ProducesResponseType(typeof(void), StatusCodes.Status304NotModified)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
+    [ProducesFile(OrganizationLogoFormat.Png, OrganizationLogoFormat.Jpeg, OrganizationLogoFormat.WebP)]
     public async Task<IActionResult> GetPublicLogo(string slug, [FromQuery] string? v, CancellationToken cancellationToken)
     {
         var logo = await mediator.Send(new GetPublicOrganizationLogo(slug), cancellationToken);

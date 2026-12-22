@@ -15,19 +15,29 @@ using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Projects.Queries;
 
-public class GetProjectCollection(ODataQueryParams? queryParams) : IRequest<List<Project>>
+public class GetProjectCollection(ODataQueryParams? queryParams) : IRequest<List<Project>>, IODataDocumentedQuery
 {
+    private static readonly Action<ODataFieldMapping<Project>> FieldMapping = m =>
+    {
+        m.MapField("startDate", p => p.StartDate);
+        m.MapField("endDate", p => p.EndDate);
+        m.MapField("name", p => p.Name);
+    };
+
+    public static ODataCapabilities ODataCapabilities => new()
+    {
+        SearchFields = ["name"],
+        FilterFields = ODataCapabilities.FieldsOf(FieldMapping),
+        FilterExample = "name eq 'Christmas concert'",
+        OrderByFields = ODataCapabilities.FieldsOf(FieldMapping),
+        OrderByExample = "startDate desc",
+        Paging = true
+    };
+
     public ODataQueryParams? QueryParams { get; } = queryParams;
 
     public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<GetProjectCollection, List<Project>>
     {
-        private static readonly Action<ODataFieldMapping<Project>> FieldMapping = m =>
-        {
-            m.MapField("startDate", p => p.StartDate);
-            m.MapField("endDate", p => p.EndDate);
-            m.MapField("name", p => p.Name);
-        };
-
         public async Task<List<Project>> Handle(GetProjectCollection request, CancellationToken cancellationToken)
         {
             var query = db.Projects.AsQueryable();

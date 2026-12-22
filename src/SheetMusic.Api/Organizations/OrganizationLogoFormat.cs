@@ -7,11 +7,15 @@ public static class OrganizationLogoFormat
 {
     public const int MaxFileSize = 1024 * 1024;
 
+    public const string Png = "image/png";
+    public const string Jpeg = "image/jpeg";
+    public const string WebP = "image/webp";
+
     private static readonly Dictionary<string, string> ContentTypes = new(StringComparer.OrdinalIgnoreCase)
     {
-        [".png"] = "image/png",
-        [".jpg"] = "image/jpeg",
-        [".webp"] = "image/webp"
+        [".png"] = Png,
+        [".jpg"] = Jpeg,
+        [".webp"] = WebP
     };
 
     /// <summary>Reads <paramref name="source"/> into memory and returns it together with the file extension for its format.</summary>
