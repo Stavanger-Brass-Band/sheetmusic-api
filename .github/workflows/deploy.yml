@@ -7,9 +7,12 @@ on:
   release:
     types: [published]
 
+# Never cancel a running deployment: it may be halfway through provisioning or a database migration.
+# Newer runs wait, and only the latest waiting one is kept. The ref keeps push and release runs in
+# separate groups, so a push can't replace a waiting production deploy.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   id-token: write
