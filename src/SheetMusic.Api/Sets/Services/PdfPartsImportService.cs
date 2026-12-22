@@ -18,7 +18,10 @@ public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blob
     /// </summary>
     public async Task ImportAsync(SheetMusicSet set, PdfPartSplitResult split, CancellationToken cancellationToken)
     {
-        var parts = await db.MusicParts.Include(part => part.Aliases).ToListAsync(cancellationToken);
+        var parts = await db.MusicParts
+            .Include(part => part.Aliases)
+            .Where(part => part.OrganizationId == set.OrganizationId)
+            .ToListAsync(cancellationToken);
         var candidates = parts.Select(part => part.Name).ToList();
         var unresolved = new List<string>();
         var pendingParts = new Dictionary<Guid, PendingPart>();

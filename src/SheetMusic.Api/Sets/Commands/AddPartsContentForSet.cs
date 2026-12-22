@@ -50,6 +50,7 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
             var unresolvedPartsChanged = false;
             var candidateNames = await db.MusicParts
                 .AsNoTracking()
+                .Where(part => part.OrganizationId == set.OrganizationId)
                 .Select(part => part.Name)
                 .ToListAsync(cancellationToken);
 
@@ -75,7 +76,7 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
             {
                 var partName = Path.GetFileNameWithoutExtension(entry.Name);
                 // An earlier AI match for the same name is not saved as an alias yet, so reuse it here.
-                var part = await mediator.Send(new GetMusicPart(partName), cancellationToken)
+                var part = await mediator.Send(new GetMusicPart(partName, set.OrganizationId), cancellationToken)
                     ?? aiMatches.GetValueOrDefault(partName);
                 var matchedByAi = false;
 
@@ -83,7 +84,7 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
                 {
                     var modelMatch = await agent.ClassifyPartAsync(partName, candidateNames, cancellationToken);
                     if (!string.IsNullOrWhiteSpace(modelMatch))
-                        part = await mediator.Send(new GetMusicPart(modelMatch), cancellationToken);
+                        part = await mediator.Send(new GetMusicPart(modelMatch, set.OrganizationId), cancellationToken);
 
                     if (part is not null)
                     {

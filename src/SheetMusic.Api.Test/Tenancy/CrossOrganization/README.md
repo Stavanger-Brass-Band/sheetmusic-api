@@ -7,6 +7,9 @@ Checks every endpoint of the API against data in another organization. It runs a
 dotnet test src/SheetMusic.Api.Test --filter FullyQualifiedName~CrossOrganization
 ```
 
+The catalog's callers each belong to one organization. A user in both sees both catalogs, so anything that links two
+resources must also check that they share an organization; `DualOrganizationSetPartTests` covers that for set parts (#677).
+
 ## The world (`CrossOrganizationFixture`)
 
 | | Org A | Org B | Ghost |
