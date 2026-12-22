@@ -40,8 +40,7 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
 
             await using var currentContent = await blobClient.GetMusicPartContentStreamAsync(currentBlob, cancellationToken);
 
-            // Last point where the caller can cancel. Cancelling a write could orphan the replacement, and cancelling a
-            // save that the database has already committed would make the cleanup below delete the assigned file.
+            // Last point where the caller can cancel. Cancelling the upload or the save could orphan the replacement.
             cancellationToken.ThrowIfCancellationRequested();
             await blobClient.AddMusicPartContentAsync(replacementBlob, currentContent, CancellationToken.None);
 
@@ -52,7 +51,7 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
             }
             catch
             {
-                await blobClient.DeletePartContentAsync(replacementBlob);
+                await DeleteUnreferencedAsync(replacementBlob);
                 throw;
             }
 
@@ -66,6 +65,30 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
             catch (Exception ex)
             {
                 logger.LogWarning(ex, "Could not delete old blob content for part {PartId} on set {SetId} after changing it to part {ReplacementPartId}", currentBlob.PartId, currentBlob.SetId, replacementPart.Id);
+            }
+        }
+
+        /// <summary>
+        /// Removes the replacement blob after a failed save. The commit may have succeeded even though it was reported
+        /// as failed, so the blob is kept when the set refers to it or that cannot be determined (#667). Never throws,
+        /// to preserve the original error.
+        /// </summary>
+        private async Task DeleteUnreferencedAsync(PartRelatedToSet blob)
+        {
+            try
+            {
+                // Matches any assignment of the part to the set, since they all share the blob path.
+                if (await db.SheetMusicParts.AsNoTracking().AnyAsync(part => part.SetId == blob.SetId && part.MusicPartId == blob.PartId, CancellationToken.None))
+                {
+                    logger.LogWarning("Keeping blob content for part {PartId} on set {SetId}: saving the part change failed, but the set refers to the part", blob.PartId, blob.SetId);
+                    return;
+                }
+
+                await blobClient.DeletePartContentAsync(blob);
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Could not clean up blob content for part {PartId} on set {SetId} after a failed part change", blob.PartId, blob.SetId);
             }
         }
     }

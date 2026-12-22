@@ -1642,12 +1642,112 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
 
         await action.Should().ThrowAsync<InvalidOperationException>();
         blobClient.Verify(instance => instance.DeletePartContentAsync(
-            It.Is<PartRelatedToSet>(relation => relation.SetId == set.Id && relation.PartId == replacementPart.Id)), Times.Once);
+            It.Is<PartRelatedToSet>(relation => relation.SetId == set.Id && relation.PartId == replacementPart.Id && relation.OrganizationId == organizationId)), Times.Once);
+        blobClient.Verify(instance => instance.DeletePartContentAsync(
+            It.Is<PartRelatedToSet>(relation => relation.PartId == currentPart.Id)), Times.Never);
         assignment.MusicPartId.Should().Be(replacementPart.Id);
 
         await using var verificationDb = new SheetMusicContext(options, TestTenant.For(organizationId));
         var persistedAssignment = await verificationDb.SheetMusicParts.SingleAsync();
         persistedAssignment.MusicPartId.Should().Be(currentPart.Id);
+    }
+
+    [Fact]
+    public async Task ChangePart_ShouldKeepBlobs_WhenSaveFailsAfterCommitting()
+    {
+        var blobClient = new Mock<IBlobClient>();
+        var failure = new FailSave(afterCommit: true);
+
+        var persistedPartId = await ChangePartWithFailingSaveAsync(failure, blobClient);
+
+        persistedPartId.Should().Be(failure.ReplacementPartId!.Value);
+        blobClient.Verify(instance => instance.DeletePartContentAsync(It.IsAny<PartRelatedToSet>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ChangePart_ShouldKeepBlobsAndSurfaceSaveError_WhenReferenceCheckFails()
+    {
+        var blobClient = new Mock<IBlobClient>();
+
+        // Disposing the context makes the reference check throw ObjectDisposedException.
+        await ChangePartWithFailingSaveAsync(new FailSave(disposeContext: true), blobClient);
+
+        blobClient.Verify(instance => instance.DeletePartContentAsync(It.IsAny<PartRelatedToSet>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task ChangePart_ShouldSurfaceSaveError_WhenDeletingReplacementBlobFails()
+    {
+        var blobClient = new Mock<IBlobClient>();
+        blobClient.Setup(instance => instance.DeletePartContentAsync(It.IsAny<PartRelatedToSet>()))
+            .ThrowsAsync(new IOException("Blob storage is unavailable"));
+        var failure = new FailSave();
+
+        await ChangePartWithFailingSaveAsync(failure, blobClient);
+
+        blobClient.Verify(instance => instance.DeletePartContentAsync(
+            It.Is<PartRelatedToSet>(relation => relation.PartId == failure.ReplacementPartId)), Times.Once);
+    }
+
+    /// <summary>Changes a part with a failing save, asserts that the save's error surfaces and returns the stored part ID.</summary>
+    private static async Task<Guid> ChangePartWithFailingSaveAsync(FailSave failure, Mock<IBlobClient> blobClient)
+    {
+        var databaseName = $"ChangePartFailedSave-{Guid.NewGuid()}";
+        var options = new DbContextOptionsBuilder<SheetMusicContext>().UseInMemoryDatabase(databaseName).Options;
+        var organizationId = Guid.NewGuid();
+        var set = new SheetMusicSet(1, "Test set") { OrganizationId = organizationId };
+        var currentPart = new MusicPart { Id = Guid.NewGuid(), Name = "Current", Indexable = true, OrganizationId = organizationId };
+        var replacementPart = new MusicPart { Id = Guid.NewGuid(), Name = "Replacement", Indexable = true, OrganizationId = organizationId };
+        var assignment = new SheetMusicPart { Id = Guid.NewGuid(), SetId = set.Id, MusicPartId = currentPart.Id };
+
+        await using var db = new SheetMusicContext(new DbContextOptionsBuilder<SheetMusicContext>(options).AddInterceptors(failure).Options,
+            TestTenant.For(organizationId));
+        await db.AddRangeAsync(set, currentPart, replacementPart, assignment);
+        await db.SaveChangesAsync();
+        failure.ReplacementPartId = replacementPart.Id;
+
+        var mediator = new Mock<IMediator>();
+        mediator.Setup(instance => instance.Send(It.IsAny<GetPartOnSet>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(assignment);
+        mediator.Setup(instance => instance.Send(It.IsAny<SheetMusic.Api.Parts.Queries.GetMusicPart>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(replacementPart);
+        blobClient.Setup(instance => instance.GetMusicPartContentStreamAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("original PDF content")));
+        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object, NullLogger<ChangePartOnSet.Handler>.Instance);
+
+        var action = () => handler.Handle(new ChangePartOnSet(set.Id.ToString(), currentPart.Id.ToString(), replacementPart.Id.ToString()), CancellationToken.None);
+
+        (await action.Should().ThrowAsync<TimeoutException>()).Which.Should().BeSameAs(failure.Error);
+
+        await using var verificationDb = new SheetMusicContext(options, TestTenant.For(organizationId));
+        return (await verificationDb.SheetMusicParts.SingleAsync()).MusicPartId;
+    }
+
+    /// <summary>Fails the save that assigns the replacement part, either before or after it is stored.</summary>
+    private sealed class FailSave(bool afterCommit = false, bool disposeContext = false) : SaveChangesInterceptor
+    {
+        public TimeoutException Error { get; } = new("Simulated save failure");
+
+        public Guid? ReplacementPartId { get; set; }
+
+        private bool failing;
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            failing = eventData.Context!.ChangeTracker.Entries<SheetMusicPart>().Any(entry => entry.Entity.MusicPartId == ReplacementPartId);
+            if (!failing || afterCommit)
+                return result;
+
+            if (disposeContext)
+                await eventData.Context.DisposeAsync();
+
+            throw Error;
+        }
+
+        public override ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result,
+            CancellationToken cancellationToken = default) =>
+            failing ? throw Error : ValueTask.FromResult(result);
     }
 
     [Fact]
