@@ -38,6 +38,8 @@ public class UserRequest
                 .NotEqual(Guid.Empty).WithMessage("id cannot be empty. Omit it to have one generated.");
             RuleFor(r => r.Name)
                 .MaximumLength(ApplicationUser.NameMaxLength).WithMessage($"User name cannot be longer than {ApplicationUser.NameMaxLength} characters");
+            // The Identity e-mail and user name columns are nvarchar(256), and Identity does not check the length.
+            RuleFor(r => r.Email).MaximumLength(256);
             // NotNull, not NotEmpty: an empty password is left to Identity, which reports the failed requirements.
             RuleFor(r => r.Password)
                 .NotNull().WithMessage("Password is required.");
