@@ -1307,6 +1307,57 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         loginResponse.StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    [Theory]
+    [InlineData("""{"name":"","email":""}""", "Name,Email")]
+    [InlineData("""{"name":"   ","email":"   "}""", "Name,Email")]
+    [InlineData("""{"name":""}""", "Name")]
+    [InlineData("""{"email":""}""", "Email")]
+    [InlineData("""{"name":"Mixed","email":"  ","password":"Changed123!"}""", "Email")]
+    [InlineData("""{"name":"  ","email":"mixed@example.com","password":"Changed123!"}""", "Name")]
+    public async Task V2_UpdateUser_ShouldReturnBadRequestAndSaveNothing_WhenNameOrEmailIsBlank(string body, string invalidFields)
+    {
+        var user = await CreateUserWithMembershipsAsync();
+        var before = await FindIdentityUserAsync(user.Identifier);
+
+        var response = await CreateV2ClientWithTestToken(user).PutAsync(
+            $"users/{user.Identifier}", new StringContent(body, Encoding.UTF8, "application/json"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        response.Content.Headers.ContentType!.MediaType.Should().Be("application/problem+json");
+        using var problem = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        problem.RootElement.GetProperty("errors").EnumerateObject().Select(e => e.Name)
+            .Should().BeEquivalentTo(invalidFields.Split(','));
+        (await FindIdentityUserAsync(user.Identifier)).Should().BeEquivalentTo(before);
+    }
+
+    [Theory]
+    [InlineData("{}", null, null)]
+    [InlineData("""{"name":null,"email":null}""", null, null)]
+    [InlineData("""{"name":"Only Name"}""", "Only Name", null)]
+    [InlineData("""{"name":"Only Name","email":null}""", "Only Name", null)]
+    [InlineData("""{"email":"only-{id}@example.com"}""", null, "only-{id}@example.com")]
+    [InlineData("""{"name":null,"email":"only-{id}@example.com"}""", null, "only-{id}@example.com")]
+    public async Task V2_UpdateUser_ShouldLeaveFieldUnchanged_WhenOmittedOrNull(string body, string? newName, string? newEmail)
+    {
+        var user = await CreateUserWithMembershipsAsync();
+        var id = user.Identifier.ToString("N");
+
+        var response = await CreateV2ClientWithTestToken(user).PutAsync(
+            $"users/{user.Identifier}", new StringContent(body.Replace("{id}", id), Encoding.UTF8, "application/json"));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var stored = await FindIdentityUserAsync(user.Identifier);
+        stored.DisplayName.Should().Be(newName ?? user.Name);
+        stored.Email.Should().Be(newEmail?.Replace("{id}", id) ?? user.Email);
+    }
+
+    private async Task<ApplicationUser> FindIdentityUserAsync(Guid userId)
+    {
+        using var scope = factory.TestServices.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        return (await userManager.FindByIdAsync(userId.ToString()))!;
+    }
+
     private record ApiUserDetailModel(IReadOnlyList<ApiPartModel> Parts);
 
     private Dictionary<string, byte[]> ConfigureProfilePictureBlobs()
