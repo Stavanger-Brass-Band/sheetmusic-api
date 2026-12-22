@@ -18,6 +18,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -69,18 +70,57 @@ public class RefusedRequestAuditTests(SheetMusicWebAppFactory factory) : IClassF
     }
 
     [Fact]
-    public async Task Denial_ShouldNeverBeRecordedInAnOrganizationTheCallerIsNotIn()
+    public async Task DenialOnAPlatformEndpoint_ShouldBeAPlatformEvent_WhicheverOrganizationItNames()
     {
         var otherOrganizationId = await CreateOrganizationAsync();
         var user = await CreateUserAsync((Roles.Admin, Sbb, null));
+        var client = OrganizationClient(user);
 
-        var response = await OrganizationClient(user)
-            .PostAsJsonAsync($"organizations/{otherOrganizationId}/admins", new { UserId = user.Identifier });
+        var responses = new[]
+        {
+            await client.GetAsync("platform/audit-events"),
+            await client.PutAsync($"organizations/{Sbb}/deactivate", null),
+            await client.DeleteAsync($"organizations/{otherOrganizationId}")
+        };
 
-        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
-        var audited = (await EventsByAsync(user)).Should().ContainSingle().Subject;
-        audited.OrganizationId.Should().Be(Sbb);
-        audited.TargetId.Should().Be(otherOrganizationId);
+        responses.Should().AllSatisfy(response => response.StatusCode.Should().Be(HttpStatusCode.Forbidden));
+        var audited = await EventsByAsync(user);
+        audited.Should().HaveCount(3).And.OnlyContain(e => e.OrganizationId == null && e.BandId == null);
+        audited.Select(e => e.RouteIds).Should().BeEquivalentTo(
+            null, $"organizationId={Sbb}", $"organizationId={otherOrganizationId}");
+
+        var platformAdmin = await CreateUserAsync();
+        await AddPlatformAdminRoleAsync(platformAdmin);
+        (await ReadIdsAsync(platformAdmin, $"platform/audit-events?actorUserId={user.Identifier}"))
+            .Should().BeEquivalentTo(audited.Select(e => e.Id));
+        (await ReadIdsAsync(user, $"organizations/{Sbb}/audit-events?actorUserId={user.Identifier}"))
+            .Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task DenialOfACallerInSeveralOrganizations_ShouldNotBeReadableByPlatformOrOrganizationAdmins()
+    {
+        var otherOrganizationId = await CreateOrganizationAsync();
+        var user = await CreateUserAsync((Roles.Musikant, Sbb, TenantSeed.SbbBandId), (Roles.Arkivleser, otherOrganizationId, null));
+
+        var organizationRequest = await factory.CreateClientWithTestToken(user).DeleteAsync($"parts/{Guid.NewGuid()}");
+        var platformRequest = await OrganizationClient(user).GetAsync("platform/audit-events");
+
+        organizationRequest.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        platformRequest.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var audited = await EventsByAsync(user);
+        audited.Should().HaveCount(2).And.OnlyContain(e => e.OrganizationId == null);
+        var platformRefusal = audited.Single(e => e.Action == "endpoint.auditevents.getplatformauditevents");
+
+        var platformAdmin = await CreateUserAsync();
+        await AddPlatformAdminRoleAsync(platformAdmin);
+        var organizationAdmin = await CreateUserAsync((Roles.Admin, Sbb, null), (Roles.Admin, otherOrganizationId, null));
+
+        (await ReadIdsAsync(platformAdmin, $"platform/audit-events?actorUserId={user.Identifier}"))
+            .Should().Equal(platformRefusal.Id);
+        foreach (var organizationId in new[] { Sbb, otherOrganizationId })
+            (await ReadIdsAsync(organizationAdmin, $"organizations/{organizationId}/audit-events?actorUserId={user.Identifier}"))
+                .Should().BeEmpty();
     }
 
     [Fact]
@@ -124,6 +164,22 @@ public class RefusedRequestAuditTests(SheetMusicWebAppFactory factory) : IClassF
         var client = factory.CreateClientWithTestToken(user);
         client.DefaultRequestHeaders.Add("x-api-version", "2.0");
         return client;
+    }
+
+    private async Task<List<Guid>> ReadIdsAsync(TestUser reader, string url)
+    {
+        var response = await OrganizationClient(reader).GetAsync(url);
+        response.StatusCode.Should().Be(HttpStatusCode.OK, url);
+        var page = await response.Content.ReadFromJsonAsync<JsonElement>();
+        return [.. page.GetProperty("items").EnumerateArray().Select(e => e.GetProperty("id").GetGuid())];
+    }
+
+    private async Task AddPlatformAdminRoleAsync(TestUser user)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var appUser = await userManager.FindByIdAsync(user.Identifier.ToString());
+        (await userManager.AddToRoleAsync(appUser!, Roles.PlatformAdmin)).Succeeded.Should().BeTrue();
     }
 
     private async Task<List<AuditEvent>> EventsByAsync(TestUser user) =>

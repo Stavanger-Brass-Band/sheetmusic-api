@@ -12,7 +12,7 @@ users and organizations they describe.
 | `ActorUserId`, `ActorKind` | The signed-in caller (`User`), or `Anonymous`, set by the writer |
 | `Action` | Stable action name |
 | `TargetType`, `TargetId` | What was acted on, e.g. `user` and the user id |
-| `OrganizationId`, `BandId` | Whose log it belongs to. No organization means platform or account level |
+| `OrganizationId`, `BandId` | Whose log it belongs to. No organization means platform or account level. All zeros means an organization that couldn't be [determined](#unknown-organization) |
 | `Outcome` | `Succeeded`, `Refused` or `Failed`, set by the writer method you call |
 | `ReasonCode` | Why it was refused or failed, e.g. `last-admin` |
 | `RoleName` | The role assigned or removed |
@@ -33,12 +33,30 @@ Both endpoints are API version 2.0, read-only and return ids, role names and cod
 | Endpoint | Who | Returns |
 | --- | --- | --- |
 | `GET organizations/{organizationId}/audit-events` | Admin of the organization (other members get 403, everyone else 404) | That organization's events |
-| `GET platform/audit-events` | `PlatformAdmin` | Events without an organization, and platform-admin actions |
+| `GET platform/audit-events` | `PlatformAdmin` | Platform and account events, platform-admin actions, and 403s from platform endpoints |
 
 Platform-admin actions are `organization.created`, `.deleted`, `.activated`, `.deactivated`,
 `organization.admin.appointed`, `.activated`, `.replaced` and `set.invalid-part-file.deleted`. A new action that
 only a platform admin can perform, on an organization, must be added to `GetPlatformAuditEvents`. Never add one that
 an organization's members can perform: that would show their activity to platform admins.
+
+A platform endpoint is one with `[Authorize(Roles = Roles.PlatformAdmin)]`; the list is derived from that attribute
+(`Audit/PlatformEndpoints.cs`). A 403 there is a platform event: it gets no organization or band, even when the URL
+names an organization or the caller belongs to one (the id stays in `RouteIds`). Events stored before this rule may have
+the caller's organization; they are not rewritten, but are read the same way: the platform endpoint returns them and the
+organization endpoint doesn't. Because the rule is applied when reading, renaming a platform endpoint's controller or
+action hides its older events, and restricting an existing endpoint to `PlatformAdmin` reclassifies them.
+
+Any other `endpoint.*` event without an organization can still concern one (the caller is in several, or in none, and
+the request names no organization they belong to), so neither endpoint returns it; only direct database access shows
+it.
+
+### Unknown organization
+
+A refused account action gets one event per organization the caller shares with the target user. If reading them fails,
+one event is written with the all-zero `OrganizationId` (`AuditEvent.UnknownOrganizationId`), which neither endpoint
+returns. A caller without an organization can't share one, so their events stay platform events. Events stored before
+this rule by a failed read have no organization and look like other account events; they are left as they are.
 
 Events come newest first. Query parameters, all optional: `from` (inclusive) and `to` (exclusive) with a time zone,
 e.g. `2026-01-31T12:00:00Z` (encode a `+` offset as `%2B`); `actorUserId`; `action`; `targetType`; `targetId`;
@@ -202,6 +220,10 @@ behaves like the two methods above.
 `RefusedRequestAuditMiddleware` records every authenticated request answered 403 as
 `endpoint.{controller}.{action}` with reason `forbidden` and the guid route values. If you call
 `RecordRefusedAsync` with a more specific action or reason, the generic event is skipped.
+
+On a platform endpoint the event has no organization. Elsewhere it gets the organization of the band or organization
+the request was about, if the caller belongs to it, otherwise the caller's only organization. With several or none it
+has no organization; see [Reading the log](#reading-the-log).
 
 Nothing is recorded for a 401, or for the 404 given for another organization's resources.
 

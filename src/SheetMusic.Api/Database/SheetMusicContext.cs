@@ -34,8 +34,8 @@ namespace SheetMusic.Api.Database;
 /// not a member of, to refuse deleting one that isn't empty.</item>
 /// <item>Platform admin (#637): <c>StoredPartFiles</c> lists every organization's parts to check their files, and
 /// removes those whose file is empty or not a PDF.</item>
-/// <item>Platform admin (#691, <c>GetPlatformAuditEvents</c>): reads the audit events without an organization and
-/// those of platform-admin actions, never other organization activity.</item>
+/// <item>Platform admin (#691, <c>GetPlatformAuditEvents</c>): reads the audit events without an organization,
+/// those of platform-admin actions and refusals on platform endpoints, never other organization activity.</item>
 /// <item>Last-Admin guard (#602, <c>OrganizationAdmins.EnsureNotLastAdminAsync</c>): checks whether the organization
 /// holds anything, possibly outside the caller's tenant (hard delete). No rows are returned; it only decides a
 /// generic 409.</item>

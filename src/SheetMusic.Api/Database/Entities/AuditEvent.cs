@@ -34,6 +34,12 @@ public class AuditEvent
     public const int RouteIdsMaxLength = 400;
     public const int TraceIdMaxLength = 64;
 
+    /// <summary>
+    /// <see cref="OrganizationId"/> of an event that concerns an organization that couldn't be determined. It is no
+    /// organization's id and isn't <c>null</c>, so neither the organization nor the platform log returns it.
+    /// </summary>
+    public static readonly Guid UnknownOrganizationId = Guid.Empty;
+
     public Guid Id { get; init; }
 
     /// <summary>UTC.</summary>

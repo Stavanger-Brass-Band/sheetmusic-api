@@ -111,6 +111,10 @@ public sealed class UserAdministrationAccess(SheetMusicContext db, ITenantContex
         if (Guid.TryParse(caller.FindFirstValue(ClaimTypes.Name), out var callerId) && callerId == targetUserId)
             return [];
 
+        // Nothing to share, so don't let a failing read turn a platform event into one of an unknown organization.
+        if (tenant.OrganizationIds.Count == 0)
+            return [];
+
         var targetOrganizationIds = await GetOrganizationIdsAsync(targetUserId, cancellationToken);
         return [.. targetOrganizationIds.Where(tenant.OrganizationIds.Contains)];
     }

@@ -47,10 +47,7 @@ public class RefusedRequestAuditMiddleware(RequestDelegate next, ILogger<Refused
     private static AuditEntry CreateEntry(HttpContext context)
     {
         var endpoint = context.GetEndpoint();
-        var descriptor = endpoint?.Metadata.GetMetadata<ControllerActionDescriptor>();
-        var action = descriptor is null
-            ? "endpoint.unknown"
-            : $"endpoint.{descriptor.ControllerName}.{descriptor.ActionName}".ToLowerInvariant();
+        var action = PlatformEndpoints.RefusalAction(endpoint?.Metadata.GetMetadata<ControllerActionDescriptor>());
 
         // Only guids: other route values can be titles, slugs or e-mail addresses.
         var routeIds = new List<(string Name, Guid Id)>();
@@ -60,10 +57,12 @@ public class RefusedRequestAuditMiddleware(RequestDelegate next, ILogger<Refused
                 routeIds.Add((parameter.Name, id));
         }
 
-        var (organizationId, bandId) = ResolveTenant(context, routeIds);
+        var (organizationId, bandId) = PlatformEndpoints.RequiresPlatformAdmin(endpoint?.Metadata)
+            ? (null, null)
+            : ResolveTenant(context, routeIds);
         var joinedIds = string.Join(';', routeIds.Select(route => $"{route.Name}={route.Id}"));
 
-        return new AuditEntry(Truncate(action, AuditEvent.ActionMaxLength), "endpoint")
+        return new AuditEntry(action, "endpoint")
         {
             TargetId = routeIds.Count > 0 ? routeIds[^1].Id : null,
             OrganizationId = organizationId,
@@ -73,8 +72,8 @@ public class RefusedRequestAuditMiddleware(RequestDelegate next, ILogger<Refused
         };
     }
 
-    // Only ever an organization the caller belongs to: ids in the URL are the caller's input, and must not put an
-    // event in another organization's log.
+    // Not for platform endpoints. Only ever an organization the caller belongs to: ids in the URL are the caller's
+    // input, and must not put an event in another organization's log.
     private static (Guid? OrganizationId, Guid? BandId) ResolveTenant(HttpContext context, List<(string Name, Guid Id)> routeIds)
     {
         var tenant = context.RequestServices.GetRequiredService<ITenantContext>();

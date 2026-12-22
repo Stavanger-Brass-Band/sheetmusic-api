@@ -1,11 +1,17 @@
 using FluentAssertions;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Moq;
+using SheetMusic.Api.Audit.Queries;
+using SheetMusic.Api.Audit.RequestModels;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.Authentication;
+using SheetMusic.Api.Users;
 using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Collections.Generic;
@@ -13,6 +19,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Xunit;
@@ -116,6 +123,33 @@ public class UserAccountAuditTests(SheetMusicWebAppFactory factory) : IClassFixt
         });
         // The specific event replaces the generic one for the 403.
         (await EventsAsync(e => e.ActorUserId == admin.Identifier)).Should().HaveCount(events.Count);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RefusedAction_WhenTheOrganizationLookupFails_ShouldOnlyReachThePlatformLogForACallerWithoutOrganizations(bool callerHasOrganization)
+    {
+        var callerId = Guid.NewGuid();
+        var targetId = Guid.NewGuid();
+        var tenant = new Mock<ITenantContext>();
+        tenant.Setup(t => t.OrganizationIds).Returns(callerHasOrganization ? new HashSet<Guid> { Sbb } : []);
+        var caller = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, callerId.ToString())], "test"));
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var broken = factory.Services.CreateScope().ServiceProvider.GetRequiredService<SheetMusicContext>();
+        await broken.DisposeAsync();
+        var access = new UserAdministrationAccess(broken, tenant.Object, scope.ServiceProvider.GetRequiredService<IAuthorizationService>());
+
+        await TestAudit.UserAccounts(scope.ServiceProvider, db, access)
+            .RecordRefusedAsync(caller, targetId, UserAccountAudit.ForbiddenReason, UserAccountAudit.Deactivated);
+
+        var audited = (await EventsAboutAsync(targetId)).Should().ContainSingle().Subject;
+        audited.OrganizationId.Should().Be(callerHasOrganization ? Guid.Empty : null);
+        var platformPage = await new GetPlatformAuditEvents.Handler(db, scope.ServiceProvider.GetRequiredService<IActionDescriptorCollectionProvider>())
+            .Handle(new GetPlatformAuditEvents(new AuditEventFilter { TargetId = targetId }), default);
+        platformPage.Items.Should().HaveCount(callerHasOrganization ? 0 : 1);
     }
 
     [Fact]
