@@ -19,8 +19,8 @@ namespace SheetMusic.Api.Organizations;
 /// <summary>
 /// Organization profile (name, short name, logo). Members of an organization can read it; Admins in the organization
 /// can change it. Organizations the caller is not a member of are reported as 404. Creating, deactivating, activating
-/// and deleting organizations and appointing their first Admin is reserved for platform admins, which by itself gives
-/// no access to any organization's data. The by-slug endpoints are the only anonymous ones: they expose the public
+/// and deleting organizations, and appointing or reactivating an Admin where there is no active one, is reserved for
+/// platform admins, which by itself gives no access to any organization's data. The by-slug endpoints are the only anonymous ones: they expose the public
 /// profile and logo for the login page (#518).
 /// </summary>
 [ApiVersion("2.0")]
@@ -46,8 +46,9 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     }
 
     /// <summary>
-    /// Appoint the first Admin of an organization, typically right after creating it. Platform admin only, and only
-    /// while the organization has no Admin; after that its Admins manage roles with <c>PUT users/{id}/roles</c>.
+    /// Appoint an Admin of an organization without an active Admin: typically the first one, right after creating it,
+    /// or a replacement when all its Admins are inactive. Platform admin only. While the organization has an active
+    /// Admin, its Admins manage roles with <c>PUT users/{id}/roles</c>. Inactive Admins keep their role.
     /// </summary>
     /// <param name="organizationId">The organization id</param>
     /// <param name="request">The existing, active account's e-mail or user id (exactly one)</param>
@@ -57,12 +58,38 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="401">Authorization header is invalid or missing</response>
     /// <response code="403">The caller is not a platform admin</response>
     /// <response code="404">Organization or user not found</response>
-    /// <response code="409">The organization already has an Admin, or the user is inactive</response>
+    /// <response code="409">The organization already has an active Admin, or the user is inactive</response>
     [Authorize(Roles = Roles.PlatformAdmin)]
     [HttpPost("organizations/{organizationId:guid}/admins")]
     public async Task<IActionResult> AppointFirstAdmin(Guid organizationId, [FromBody] AppointFirstAdminRequest request, CancellationToken cancellationToken)
     {
         await mediator.Send(new AppointFirstAdmin(organizationId, request.Email, request.UserId), cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>
+    /// Reactivate an inactive Admin of an organization that has no active Admin. Platform admin only. No membership is
+    /// added. The inactive flag belongs to the account, so this also restores the user's access in any other
+    /// organization they are a member of.
+    /// </summary>
+    /// <param name="organizationId">The organization id</param>
+    /// <param name="userId">The id of an existing Admin of the organization</param>
+    /// <param name="cancellationToken"></param>
+    /// <response code="204">The Admin's account is active again</response>
+    /// <response code="401">Authorization header is invalid or missing</response>
+    /// <response code="403">The caller is not a platform admin</response>
+    /// <response code="404">Organization not found, or the user is not an Admin of it</response>
+    /// <response code="409">The organization already has an active Admin</response>
+    [Authorize(Roles = Roles.PlatformAdmin)]
+    [HttpPut("organizations/{organizationId:guid}/admins/{userId:guid}/activate")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ActivateAdmin(Guid organizationId, Guid userId, CancellationToken cancellationToken)
+    {
+        await mediator.Send(new ActivateOrganizationAdmin(organizationId, userId), cancellationToken);
         return NoContent();
     }
 
