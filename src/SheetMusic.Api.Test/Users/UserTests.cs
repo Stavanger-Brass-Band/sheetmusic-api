@@ -2529,6 +2529,55 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         (await client.PostAsync("token", BuildRefreshForm(session.refresh_token))).StatusCode.Should().Be(HttpStatusCode.OK);
     }
 
+    [Theory]
+    [InlineData("deactivate")]
+    [InlineData("soft-delete")]
+    [InlineData("deactivated-without-revocation")]
+    public async Task Reactivation_ShouldNotReviveRefreshTokens_AndAllowLogin(string deactivation)
+    {
+        var client = CreateV2Client();
+        const string password = "SecurePassword123!";
+        var email = await RegisterAndActivateUserAsync(client, password);
+        var session = await LoginAsync(client, email, password);
+        var userId = await GetUserIdAsync(email);
+        var adminClient = CreateV2ClientWithTestToken(TestUser.Administrator);
+
+        if (deactivation == "deactivate")
+            (await adminClient.PutAsync($"users/{userId}/deactivate", null)).EnsureSuccessStatusCode();
+        else if (deactivation == "soft-delete")
+            (await adminClient.DeleteAsync($"users/{userId}")).EnsureSuccessStatusCode();
+        else
+            await SetInactiveDirectlyAsync(userId); // As left behind before #672.
+
+        (await adminClient.PutAsync($"users/{userId}/activate", null)).EnsureSuccessStatusCode();
+
+        (await client.PostAsync("token", BuildRefreshForm(session.refresh_token))).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var newSession = await LoginAsync(client, email, password);
+        (await client.PostAsync("token", BuildRefreshForm(newSession.refresh_token))).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Activation_ShouldKeepRefreshTokens_WhenTheUserIsAlreadyActive()
+    {
+        var client = CreateV2Client();
+        var email = await RegisterAndActivateUserAsync(client, "SecurePassword123!");
+        var session = await LoginAsync(client, email, "SecurePassword123!");
+
+        var response = await CreateV2ClientWithTestToken(TestUser.Administrator)
+            .PutAsync($"users/{await GetUserIdAsync(email)}/activate", null);
+
+        response.EnsureSuccessStatusCode();
+        (await client.PostAsync("token", BuildRefreshForm(session.refresh_token))).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private async Task SetInactiveDirectlyAsync(Guid userId)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await db.Users.FindAsync(userId))!.Inactive = true;
+        await db.SaveChangesAsync();
+    }
+
     private static async Task<ApiAccessTokens> LoginAsync(HttpClient client, string email, string password)
     {
         var response = await client.PostAsync("token", BuildLoginForm(email, password));
