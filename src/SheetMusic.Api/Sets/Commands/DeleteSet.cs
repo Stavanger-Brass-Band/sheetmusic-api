@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
@@ -15,7 +16,7 @@ public class DeleteSet(string setIdentifier) : IRequest
 {
     public string SetIdentifier { get; } = setIdentifier;
 
-    public class Handler(IBlobClient blobClient, SheetMusicContext db, IMediator mediator, ILogger<Handler> logger) : IRequestHandler<DeleteSet>
+    public class Handler(IBlobClient blobClient, SheetMusicContext db, IMediator mediator, AuditLog auditLog, ILogger<Handler> logger) : IRequestHandler<DeleteSet>
     {
         public async Task Handle(DeleteSet request, CancellationToken cancellationToken)
         {
@@ -35,6 +36,7 @@ public class DeleteSet(string setIdentifier) : IRequest
                 .ToListAsync(cancellationToken);
             db.ProjectSheetMusicSets.RemoveRange(projectLinks);
             db.SheetMusicSets.Remove(set);
+            auditLog.Add(SetAudit.Set(SetAudit.Deleted, setId, organizationId));
             await db.SaveChangesAsync(cancellationToken);
 
             // The set is already committed as deleted; leftover blobs are orphans, not data loss.

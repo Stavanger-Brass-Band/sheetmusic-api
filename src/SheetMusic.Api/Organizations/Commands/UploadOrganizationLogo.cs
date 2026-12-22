@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
@@ -16,7 +17,8 @@ public sealed class UploadOrganizationLogo(Guid organizationId, Stream content) 
     public Guid OrganizationId { get; } = organizationId;
     public Stream Content { get; } = content;
 
-    public sealed class Handler(SheetMusicContext db, IBlobClient blobClient, ILogger<Handler> logger) : IRequestHandler<UploadOrganizationLogo, string>
+    public sealed class Handler(SheetMusicContext db, IBlobClient blobClient, AuditLog auditLog, ILogger<Handler> logger)
+        : IRequestHandler<UploadOrganizationLogo, string>
     {
         public async Task<string> Handle(UploadOrganizationLogo request, CancellationToken cancellationToken)
         {
@@ -31,6 +33,11 @@ public sealed class UploadOrganizationLogo(Guid organizationId, Stream content) 
 
             var previousBlobName = organization.LogoBlobName;
             organization.LogoBlobName = newBlobName;
+            auditLog.Add(new AuditEntry(OrganizationAudit.LogoUploaded, OrganizationAudit.OrganizationTarget)
+            {
+                TargetId = organization.Id,
+                OrganizationId = organization.Id
+            });
             try
             {
                 await db.SaveChangesAsync(cancellationToken);

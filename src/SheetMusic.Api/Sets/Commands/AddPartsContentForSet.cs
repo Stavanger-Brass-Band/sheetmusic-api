@@ -96,7 +96,11 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
                 }
 
                 if (part is not null && !takenPartIds.Add(part.Id))
+                {
+                    await auditLog.RecordRefusedAsync(SetAudit.PartFile(SetAudit.PartFileAdded, set.Id, set.OrganizationId, part.Id)
+                        with { ReasonCode = SetAudit.PartAlreadyAdded });
                     throw new MusicSetPartAlreadyAddedError(set.Title, part.Name);
+                }
 
                 resolved.Add((entry, partName, part, matchedByAi));
             }
@@ -161,6 +165,7 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
                 if (unresolvedPartsChanged)
                 {
                     set.MissingParts = string.Join(", ", unresolvedParts);
+                    auditLog.Add(SetAudit.Set(SetAudit.Updated, set.Id, set.OrganizationId));
                     await db.SaveChangesAsync(cancellationToken);
                 }
             }

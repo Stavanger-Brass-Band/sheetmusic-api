@@ -6,6 +6,7 @@ namespace SheetMusic.Api.Configuration;
 public static class RateLimitPolicies
 {
     public const string ForgotPassword = "forgot-password";
+    public const string ResetPassword = "reset-password";
     public const string Token = "token";
     public const string PublicOrganization = "public-organization";
 }

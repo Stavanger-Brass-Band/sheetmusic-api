@@ -37,9 +37,7 @@ public record BuildPartIndex(Guid OrganizationId) : IRequest
                 throw;
             }
 
-            auditLog.Add(entry);
-            // The index is already rebuilt, so a caller that goes away must not lose the event.
-            await db.SaveChangesAsync(CancellationToken.None);
+            await auditLog.RecordSucceededAsync(entry);
         }
 
         private async Task RebuildAsync(BuildPartIndex request, CancellationToken cancellationToken)

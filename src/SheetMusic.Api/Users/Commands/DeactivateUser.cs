@@ -18,9 +18,22 @@ public class DeactivateUser(Guid userId, ClaimsPrincipal authenticatedUser) : IR
     public Guid UserId { get; } = userId;
     public ClaimsPrincipal AuthenticatedUser { get; } = authenticatedUser;
 
-    public class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access) : IRequestHandler<DeactivateUser>
+    public class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access, UserAccountAudit audit) : IRequestHandler<DeactivateUser>
     {
-        public Task Handle(DeactivateUser request, CancellationToken cancellationToken)
+        public async Task Handle(DeactivateUser request, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await DeactivateAsync(request, cancellationToken);
+            }
+            catch (AccountActionForbiddenError)
+            {
+                await audit.RecordRefusedAsync(request.AuthenticatedUser, request.UserId, UserAccountAudit.ForbiddenReason, UserAccountAudit.Deactivated);
+                throw;
+            }
+        }
+
+        private Task DeactivateAsync(DeactivateUser request, CancellationToken cancellationToken)
         {
             var written = false;
             var isSelf = Guid.TryParse(request.AuthenticatedUser.FindFirstValue(ClaimTypes.Name), out var callerId)
@@ -36,6 +49,9 @@ public class DeactivateUser(Guid userId, ClaimsPrincipal authenticatedUser) : IR
 
                 var user = await userManager.FindByIdAsync(request.UserId.ToString())
                     ?? throw new NotFoundError($"users/{request.UserId}", "User not found");
+
+                if (!user.Inactive)
+                    audit.Add(UserAccountAudit.Deactivated, user.Id, await audit.GetOrganizationIdsAsync(request.AuthenticatedUser, user.Id, cancellationToken));
 
                 user.Inactive = true;
 

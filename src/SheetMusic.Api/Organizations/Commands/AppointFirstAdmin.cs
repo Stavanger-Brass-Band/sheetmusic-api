@@ -1,7 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Email;
@@ -32,28 +32,40 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
     public Guid? UserId { get; } = userId;
     public string? Name { get; } = name;
 
-    public sealed class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager, ITenantContext tenantContext,
-        IEmailSender emailSender, ILogger<Handler> logger) : IRequestHandler<AppointFirstAdmin>
+    public sealed class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager, IEmailSender emailSender,
+        AuditLog auditLog) : IRequestHandler<AppointFirstAdmin>
     {
-        private sealed record Appointment(ApplicationUser User, string OrganizationName, IReadOnlyList<Guid> ReplacedUserIds);
+        private sealed record Appointment(ApplicationUser User, string OrganizationName);
 
         public async Task Handle(AppointFirstAdmin request, CancellationToken cancellationToken)
         {
             Appointment appointment = null!;
+            var organizationFound = false;
 
-            // Serializable so concurrent requests cannot both see an organization without an active Admin.
-            await db.ExecuteSerializableAsync(
-                async () => appointment = await AppointAsync(request, cancellationToken), cancellationToken);
+            try
+            {
+                // Serializable so concurrent requests cannot both see an organization without an active Admin.
+                await db.ExecuteSerializableAsync(
+                    async () => appointment = await AppointAsync(request, () => organizationFound = true, cancellationToken),
+                    cancellationToken);
+            }
+            catch (ExceptionBase error)
+            {
+                var reason = error is NotFoundError
+                    ? organizationFound ? OrganizationAudit.UserNotFound : OrganizationAudit.OrganizationNotFound
+                    : OrganizationAudit.ReasonFor(error);
+
+                // Never the e-mail the user was looked up by.
+                await auditLog.RecordRefusedAsync(new AuditEntry(OrganizationAudit.AdminAppointed, OrganizationAudit.UserTarget)
+                {
+                    TargetId = request.UserId,
+                    OrganizationId = organizationFound ? request.OrganizationId : null,
+                    ReasonCode = reason
+                });
+                throw;
+            }
 
             var user = appointment.User;
-
-            // Logged outside the transaction, which may be retried or rolled back.
-            logger.LogInformation("Platform admin {ActingUserId} appointed user {TargetUserId} as Admin of organization {OrganizationId}",
-                tenantContext.UserId, user.Id, request.OrganizationId);
-            foreach (var replacedUserId in appointment.ReplacedUserIds)
-                logger.LogInformation("Platform admin {ActingUserId} replaced never-activated Admin {ReplacedUserId} of organization {OrganizationId}",
-                    tenantContext.UserId, replacedUserId, request.OrganizationId);
-
             if (user.NeverActivated)
             {
                 var token = await userManager.GeneratePasswordResetTokenAsync(user);
@@ -62,11 +74,13 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
             }
         }
 
-        private async Task<Appointment> AppointAsync(AppointFirstAdmin request, CancellationToken cancellationToken)
+        private async Task<Appointment> AppointAsync(AppointFirstAdmin request, Action organizationFound,
+            CancellationToken cancellationToken)
         {
             var organizationName = await db.Organizations.Where(o => o.Id == request.OrganizationId)
                     .Select(o => o.Name).SingleOrDefaultAsync(cancellationToken)
                 ?? throw new NotFoundError($"organizations/{request.OrganizationId}");
+            organizationFound();
 
             var admins = await db.AdminsOf(request.OrganizationId).ToListAsync(cancellationToken);
             if (admins.Any(a => !a.Inactive && !a.NeverActivated))
@@ -100,8 +114,24 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
                 });
             }
 
+            auditLog.Add(new AuditEntry(OrganizationAudit.AdminAppointed, OrganizationAudit.UserTarget)
+            {
+                TargetId = user.Id,
+                OrganizationId = request.OrganizationId,
+                RoleName = Roles.Admin
+            });
+            foreach (var replacedUserId in replacedUserIds)
+            {
+                auditLog.Add(new AuditEntry(OrganizationAudit.AdminReplaced, OrganizationAudit.UserTarget)
+                {
+                    TargetId = replacedUserId,
+                    OrganizationId = request.OrganizationId,
+                    RoleName = Roles.Admin
+                });
+            }
+
             await db.SaveChangesAsync(cancellationToken);
-            return new(user, organizationName, replacedUserIds);
+            return new(user, organizationName);
         }
 
         private async Task<ApplicationUser> CreateInvitedUserAsync(AppointFirstAdmin request)

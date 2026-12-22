@@ -90,12 +90,19 @@ public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blob
             };
             db.SheetMusicParts.Add(setPart);
             set.Parts.Add(setPart);
+            auditLog.Add(SetAudit.PartFile(SetAudit.PartFileAdded, set.Id, set.OrganizationId, pendingPart.Part.Id));
         }
 
         var existingUnresolved = (set.MissingParts ?? string.Empty)
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var allUnresolved = existingUnresolved.Concat(unresolved).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        set.MissingParts = allUnresolved.Count == 0 ? null : string.Join(", ", allUnresolved);
+        var missingParts = allUnresolved.Count == 0 ? null : string.Join(", ", allUnresolved);
+        if (set.MissingParts != missingParts)
+        {
+            set.MissingParts = missingParts;
+            auditLog.Add(SetAudit.Set(SetAudit.Updated, set.Id, set.OrganizationId));
+        }
+
         await db.SaveChangesAsync(cancellationToken);
         await indexUpdater.UpdateAsync(aliasedPartIds);
     }

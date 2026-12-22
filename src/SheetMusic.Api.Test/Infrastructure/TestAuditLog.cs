@@ -7,9 +7,9 @@ using SheetMusic.Api.Database;
 
 namespace SheetMusic.Api.Test.Infrastructure;
 
-/// <summary>An <see cref="AuditLog"/> for handlers created by hand. It has no request, so events are anonymous.</summary>
 public static class TestAuditLog
 {
+    /// <summary>For handlers built without a host. Success events are saved on <paramref name="db"/>; refusals are dropped.</summary>
     public static AuditLog For(SheetMusicContext db) =>
         new(db, new HttpContextAccessor(), Mock.Of<IServiceScopeFactory>(), NullLogger<AuditLog>.Instance);
 }

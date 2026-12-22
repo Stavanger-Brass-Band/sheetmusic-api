@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Users.Errors;
@@ -22,7 +23,7 @@ public class RefreshAccessToken(string refreshToken) : IRequest<ApiAccessTokens>
 {
     public string RefreshToken { get; } = refreshToken;
 
-    public class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager, IConfiguration configuration) : IRequestHandler<RefreshAccessToken, ApiAccessTokens>
+    public class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager, IConfiguration configuration, AuditLog auditLog) : IRequestHandler<RefreshAccessToken, ApiAccessTokens>
     {
         public async Task<ApiAccessTokens> Handle(RefreshAccessToken request, CancellationToken cancellationToken)
         {
@@ -31,13 +32,28 @@ public class RefreshAccessToken(string refreshToken) : IRequest<ApiAccessTokens>
             var existingToken = await db.RefreshTokens
                 .FirstOrDefaultAsync(rt => rt.Token == hashedToken, cancellationToken);
 
-            if (existingToken == null || !existingToken.IsActive)
+            if (existingToken == null)
+            {
+                await auditLog.RecordFailedAsync(Rejected(null, AuthenticationAudit.Reasons.UnknownToken));
                 throw new InvalidRefreshTokenError();
+            }
+
+            if (!existingToken.IsActive)
+            {
+                // A revoked token presented again may have been stolen.
+                var reason = existingToken.IsRevoked ? AuthenticationAudit.Reasons.TokenRevoked : AuthenticationAudit.Reasons.TokenExpired;
+                await auditLog.RecordRefusedAsync(Rejected(existingToken.UserId, reason));
+                throw new InvalidRefreshTokenError();
+            }
 
             var user = await userManager.FindByIdAsync(existingToken.UserId.ToString());
 
             if (user == null || user.Inactive)
+            {
+                var reason = user == null ? AuthenticationAudit.Reasons.UnknownAccount : AuthenticationAudit.Reasons.Inactive;
+                await auditLog.RecordRefusedAsync(Rejected(existingToken.UserId, reason));
                 throw new InvalidRefreshTokenError();
+            }
 
             existingToken.RevokedAt = DateTime.UtcNow;
             user.LastLoginAt = DateTimeOffset.UtcNow;
@@ -57,6 +73,7 @@ public class RefreshAccessToken(string refreshToken) : IRequest<ApiAccessTokens>
             }
             catch (DbUpdateConcurrencyException)
             {
+                await auditLog.RecordRefusedAsync(Rejected(existingToken.UserId, AuthenticationAudit.Reasons.ConcurrentChange));
                 throw new InvalidRefreshTokenError();
             }
 
@@ -71,5 +88,8 @@ public class RefreshAccessToken(string refreshToken) : IRequest<ApiAccessTokens>
                 scope = "sheetmusic-api"
             };
         }
+
+        private static AuditEntry Rejected(Guid? userId, string reason) =>
+            AuthenticationAudit.Entry(AuthenticationAudit.SessionRefreshed, userId, reason);
     }
 }

@@ -16,7 +16,7 @@ users and organizations they describe.
 | `Outcome` | `Succeeded`, `Refused` or `Failed`, set by the writer method you call |
 | `ReasonCode` | Why it was refused or failed, e.g. `last-admin` |
 | `RoleName` | The role assigned or removed |
-| `RouteIds` | Id route values of a request refused with 403 |
+| `RouteIds` | Ids beside the target, as `name=id;…`: the route values of a 403, or the part (`partId`, `replacementPartId`) of a set's part file event |
 | `TraceId` | Ties the event to the request's logs and traces, set by the writer |
 
 **Only ids, role names and codes.** Never names, e-mail addresses, titles, file names, IP addresses, passwords
@@ -25,6 +25,21 @@ or tokens, in any field.
 Admins of an organization may read its events. The tenant query filter hides every event without an
 `OrganizationId`; platform-level reading has to bypass it on an approved path
 (see `SheetMusicContext`).
+
+## Authentication and password reset
+
+The names and reason codes are in `Users/AuthenticationAudit.cs`. These events have no organization, so
+organization Admins don't see them, and an unknown account has no `TargetId`.
+
+| Request | Action | Recorded |
+| --- | --- | --- |
+| `POST token`, password | `user.session.started` | Success, failure, inactive account and lockout |
+| `POST token`, refresh token | `user.session.refreshed` | Failures only, e.g. `token-revoked` for a reused or signed-out token |
+| `POST users/forgot-password` | `user.password-reset.requested` | Every request |
+| `POST users/reset-password` | `user.password.reset` | Success and failure |
+
+All four requests are anonymous, so each is rate limited per client IP (`RateLimiting:*`) to bound how fast the
+table can grow. Do the same for any other anonymous request that writes events.
 
 ## How to audit a new operation
 
@@ -101,7 +116,12 @@ failed write is logged as an error and the response is unchanged.
 Set `OrganizationId` only to an organization you know the request concerns and the caller may see into, never
 to an unchecked id from the URL or body: that would let a caller write into another organization's log.
 
-For a request that isn't authenticated, such as a password login, set `ActorUserId` if you know the account.
+For a request that isn't authenticated, such as a password login, set `ActorUserId` only once the caller has
+proved to be that user (a correct password or reset token). A failed guess is `Anonymous`, with the account as
+`TargetId`.
+
+A successful request that changes nothing in the database has no save to join: use `RecordSucceededAsync`, which
+behaves like the two methods above.
 
 ### 4. 403s need nothing
 

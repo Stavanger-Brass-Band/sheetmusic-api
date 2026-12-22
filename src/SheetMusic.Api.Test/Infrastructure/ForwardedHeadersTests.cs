@@ -25,6 +25,8 @@ public class ForwardedHeadersTests
     [InlineData("token", true)]
     [InlineData("users/forgot-password", false)]
     [InlineData("users/forgot-password", true)]
+    [InlineData("users/reset-password", false)]
+    [InlineData("users/reset-password", true)]
     [InlineData("organizations/by-slug/rate-limit-test", false)]
     [InlineData("organizations/by-slug/rate-limit-test", true)]
     public async Task RateLimit_ShouldPartitionOnIngressAppendedAddress(string endpoint, bool forwardedHeadersEnabled)
@@ -35,6 +37,7 @@ public class ForwardedHeadersTests
             builder.UseSetting("RateLimiting:Token:PermitLimit", "2");
             builder.UseSetting("RateLimiting:ForgotPassword:PermitLimit", "2");
             builder.UseSetting("RateLimiting:PublicOrganization:PermitLimit", "2");
+            builder.UseSetting("RateLimiting:ResetPassword:PermitLimit", "2");
         });
         var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("x-api-version", "2.0");
@@ -94,6 +97,10 @@ public class ForwardedHeadersTests
         "users/forgot-password" => new HttpRequestMessage(HttpMethod.Post, endpoint)
         {
             Content = JsonContent.Create(new { Email = "rate-limit-test@user.com" })
+        },
+        "users/reset-password" => new HttpRequestMessage(HttpMethod.Post, endpoint)
+        {
+            Content = JsonContent.Create(new { Email = "rate-limit-test@user.com", Token = "invalid", NewPassword = "Changed123!" })
         },
         _ => new HttpRequestMessage(HttpMethod.Get, endpoint)
     };
