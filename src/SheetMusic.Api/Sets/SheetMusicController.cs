@@ -626,7 +626,6 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="400">The uploaded file is missing, empty or not a PDF</response>
     /// <response code="404">Set or part not found</response>
     /// <response code="409">The part is already added to the set</response>
-    /// <response code="413">The request body is too large</response>
     /// <response code="424">A blob storage operation failed</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
