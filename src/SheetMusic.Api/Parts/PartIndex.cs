@@ -1,4 +1,6 @@
 ﻿using Azure.Search.Documents.Indexes;
+using SheetMusic.Api.Database.Entities;
+using System.Linq;
 using System.Text.Json.Serialization;
 
 namespace SheetMusic.Api.Parts;
@@ -21,4 +23,13 @@ public class PartIndex
     [SimpleField(IsFilterable = true)]
     [JsonPropertyName("organizationId")]
     public string OrganizationId { get; set; } = null!;
+
+    /// <summary>The document for <paramref name="part"/>, which must have its aliases loaded.</summary>
+    public static PartIndex From(MusicPart part) => new()
+    {
+        Id = part.Id.ToString(),
+        PartName = part.Name,
+        OrganizationId = part.OrganizationId.ToString(),
+        Aliases = part.Aliases.Where(a => a.Enabled).Select(a => a.Alias).ToArray()
+    };
 }

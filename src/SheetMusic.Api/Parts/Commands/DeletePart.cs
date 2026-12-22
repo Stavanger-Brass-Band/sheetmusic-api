@@ -14,7 +14,7 @@ public class DeletePart(Guid partId) : IRequest
 {
     public Guid PartId { get; } = partId;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<DeletePart>
+    public class Handler(SheetMusicContext db, PartIndexUpdater indexUpdater) : IRequestHandler<DeletePart>
     {
         public async Task Handle(DeletePart request, CancellationToken cancellationToken)
         {
@@ -30,6 +30,7 @@ public class DeletePart(Guid partId) : IRequest
 
             db.MusicParts.Remove(part);
             await db.SaveChangesAsync(cancellationToken);
+            await indexUpdater.UpdateAsync([part.Id]);
         }
     }
 }

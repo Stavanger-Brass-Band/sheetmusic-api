@@ -68,6 +68,7 @@ builder.AddAzureSearchClient("search");
 builder.Services.AddSingleton<IBlobClient, SheetMusic.Api.BlobStorage.BlobClient>();
 builder.Services.AddSingleton<ProfilePictureProcessor>();
 builder.Services.AddSingleton<IIndexAdminService, IndexAdminService>();
+builder.Services.AddScoped<SheetMusic.Api.Parts.PartIndexUpdater>();
 
 // See AddSheetMusicDataProtection for why the key ring is persisted to blob storage rather than the
 // local filesystem (issue #235). Must run after AddAzureBlobServiceClient above, since it resolves the

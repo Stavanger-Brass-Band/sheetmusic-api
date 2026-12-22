@@ -5,6 +5,7 @@ using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.Parts;
 using SheetMusic.Api.Parts.Queries;
 using SheetMusic.Api.Sets.Errors;
 using SheetMusic.Api.Sets.Queries;
@@ -28,7 +29,8 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
         ILogger<AddPartsContentForSet.Handler> logger,
         IMediator mediator,
         SheetMusicContext db,
-        SheetMusicAgent agent) : IRequestHandler<AddPartsContentForSet>
+        SheetMusicAgent agent,
+        PartIndexUpdater indexUpdater) : IRequestHandler<AddPartsContentForSet>
     {
         public async Task Handle(AddPartsContentForSet request, CancellationToken cancellationToken)
         {
@@ -96,60 +98,71 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
                 resolved.Add((entry, partName, part, matchedByAi));
             }
 
-            foreach (var (entry, partName, part, matchedByAi) in resolved)
+            var aliasedPartIds = new HashSet<Guid>();
+
+            // Aliases are saved one at a time, so index them even when a later entry fails.
+            try
             {
-                logger.LogInformation($"Processing entry {entry.Name}");
-
-                if (part is null)
+                foreach (var (entry, partName, part, matchedByAi) in resolved)
                 {
-                    if (!unresolvedParts.Any(p => string.Equals(p, partName, System.StringComparison.OrdinalIgnoreCase)))
-                    {
-                        unresolvedParts.Add(partName);
-                        unresolvedPartsChanged = true;
-                    }
+                    logger.LogInformation($"Processing entry {entry.Name}");
 
-                    logger.LogWarning("Could not match zip entry {EntryName} to a known part. Marking as unresolved.", entry.Name);
-                    continue;
-                }
-
-                if (matchedByAi)
-                {
-                    var aliasExists = await db.MusicPartAliases.AnyAsync(alias =>
-                        alias.MusicPartId == part.Id && alias.Alias.ToLower() == partName.ToLower(), cancellationToken);
-                    if (!aliasExists)
+                    if (part is null)
                     {
-                        db.MusicPartAliases.Add(new MusicPartAlias
+                        if (!unresolvedParts.Any(p => string.Equals(p, partName, System.StringComparison.OrdinalIgnoreCase)))
                         {
-                            Id = Guid.NewGuid(),
-                            Alias = partName,
-                            Enabled = true,
-                            MusicPartId = part.Id,
-                        });
-                        await db.SaveChangesAsync(cancellationToken);
+                            unresolvedParts.Add(partName);
+                            unresolvedPartsChanged = true;
+                        }
+
+                        logger.LogWarning("Could not match zip entry {EntryName} to a known part. Marking as unresolved.", entry.Name);
+                        continue;
                     }
+
+                    if (matchedByAi)
+                    {
+                        var aliasExists = await db.MusicPartAliases.AnyAsync(alias =>
+                            alias.MusicPartId == part.Id && alias.Alias.ToLower() == partName.ToLower(), cancellationToken);
+                        if (!aliasExists)
+                        {
+                            db.MusicPartAliases.Add(new MusicPartAlias
+                            {
+                                Id = Guid.NewGuid(),
+                                Alias = partName,
+                                Enabled = true,
+                                MusicPartId = part.Id,
+                            });
+                            await db.SaveChangesAsync(cancellationToken);
+                            aliasedPartIds.Add(part.Id);
+                        }
+                    }
+
+                    logger.LogInformation($"Part identified as {part.Name}. Uploading.");
+
+                    using var entryStream = entry.Open();
+                    await mediator.Send(new AddPartOnSet(
+                        set.Id.ToString(),
+                        part.Id.ToString(),
+                        entryStream,
+                        matchedByAi ? "Ai" : "Human",
+                        matchedByAi ? "gpt-5-mini" : null,
+                        matchedByAi ? "part-v1" : null), cancellationToken);
+
+                    if (unresolvedParts.RemoveAll(part => string.Equals(part, partName, StringComparison.OrdinalIgnoreCase)) > 0)
+                        unresolvedPartsChanged = true;
+
+                    logger.LogInformation($"Part '{part.Name}' successfully added to set '{set.Title}'");
                 }
 
-                logger.LogInformation($"Part identified as {part.Name}. Uploading.");
-
-                using var entryStream = entry.Open();
-                await mediator.Send(new AddPartOnSet(
-                    set.Id.ToString(),
-                    part.Id.ToString(),
-                    entryStream,
-                    matchedByAi ? "Ai" : "Human",
-                    matchedByAi ? "gpt-5-mini" : null,
-                    matchedByAi ? "part-v1" : null), cancellationToken);
-
-                if (unresolvedParts.RemoveAll(part => string.Equals(part, partName, StringComparison.OrdinalIgnoreCase)) > 0)
-                    unresolvedPartsChanged = true;
-
-                logger.LogInformation($"Part '{part.Name}' successfully added to set '{set.Title}'");
+                if (unresolvedPartsChanged)
+                {
+                    set.MissingParts = string.Join(", ", unresolvedParts);
+                    await db.SaveChangesAsync(cancellationToken);
+                }
             }
-
-            if (unresolvedPartsChanged)
+            finally
             {
-                set.MissingParts = string.Join(", ", unresolvedParts);
-                await db.SaveChangesAsync(cancellationToken);
+                await indexUpdater.UpdateAsync(aliasedPartIds);
             }
         }
 

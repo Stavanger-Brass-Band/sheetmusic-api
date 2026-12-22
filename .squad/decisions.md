@@ -127,6 +127,15 @@ validation for non-nullable types are off. Check required input with a FluentVal
 
 **Why:** Parts stored before #638 block re-upload. The platform admin has no tenant, so `StoredPartFiles.AllParts` is an allowlisted `IgnoreQueryFilters` use.
 
+### 2026-12-22: Part index is updated per part and rebuilt per organization (#653)
+
+- Any write that changes a part's name, `Indexable` or aliases calls `PartIndexUpdater.UpdateAsync(ids)` after the
+  database save (outside any transaction). It logs failures and never throws.
+- The shared index is never deleted. `POST /parts/index` needs Admin in the caller's organization only.
+  `IIndexAdminService.ClearIndexAsync` is gone, and `BuildPartIndex` is no longer an `IgnoreQueryFilters` path.
+- Documents without `organizationId` that match none of the organization's parts are left in place (never searchable).
+- Parts should not be changed while a rebuild runs; if they are, a further rebuild repairs the index.
+
 ## Governance
 
 - All meaningful changes require team consensus
