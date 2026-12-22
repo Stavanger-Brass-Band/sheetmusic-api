@@ -32,11 +32,18 @@ public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool har
         {
             ApplicationUser user = null!;
             var hardDeleteWritten = false;
+            var softDeleteWritten = false;
+            var isSelf = request.AuthenticatedUser.FindFirstValue(ClaimTypes.Name) is { } caller
+                && Guid.TryParse(caller, out var callerId) && callerId == request.UserId;
             await db.ExecuteSerializableAsync(async () =>
             {
                 // A retry after a commit that succeeded but was reported as failed (#670). `user` is still the one
                 // that attempt deleted, for the blob cleanup. If the user remains, it rolled back: check everything again.
                 if (hardDeleteWritten && await userManager.FindByIdAsync(request.UserId.ToString()) is null)
+                    return;
+
+                // Likewise for callers who soft-deleted themselves: now inactive, they would be refused (#662).
+                if (softDeleteWritten && isSelf && await userManager.FindByIdAsync(request.UserId.ToString()) is { Inactive: true })
                     return;
 
                 await access.EnsureAccountActionAllowedAsync(request.AuthenticatedUser, request.UserId, cancellationToken);
@@ -48,6 +55,7 @@ public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool har
                     user.Inactive = true;
                     EnsureSucceeded(await userManager.UpdateAsync(user));
                     await db.RevokeRefreshTokensAsync(user.Id, cancellationToken);
+                    softDeleteWritten = true;
                     return;
                 }
 

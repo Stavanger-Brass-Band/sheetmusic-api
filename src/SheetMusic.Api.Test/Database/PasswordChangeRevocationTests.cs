@@ -42,6 +42,7 @@ public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncL
     private const string NewPassword = "Changed123!";
 
     private readonly SheetMusicContext db = sqlServer.CreateContextForNewDatabase();
+    private Guid platformAdminId;
     private readonly ApplicationUser user = new()
     {
         Id = Guid.NewGuid(),
@@ -57,6 +58,7 @@ public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncL
     public async Task InitializeAsync()
     {
         await db.Database.MigrateAsync();
+        platformAdminId = TestCaller.AddAdmin(db).Id;
 
         user.PasswordHash = new PasswordHasher<ApplicationUser>().HashPassword(user, OriginalPassword);
         db.Add(user);
@@ -219,7 +221,7 @@ public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncL
         var userManager = services.GetRequiredService<UserManager<ApplicationUser>>();
         var context = services.GetRequiredService<SheetMusicContext>();
         var access = new UserAdministrationAccess(context, TestTenant.For(), services.GetRequiredService<IAuthorizationService>());
-        var caller = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Role, Roles.PlatformAdmin)], "Test"));
+        var caller = TestCaller.Principal(platformAdminId, Roles.PlatformAdmin);
 
         if (softDelete)
         {

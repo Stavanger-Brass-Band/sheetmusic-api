@@ -1,9 +1,12 @@
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Organizations.Errors;
 using SheetMusic.Api.Users.Authorization;
+using SheetMusic.Api.Users.Errors;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -29,6 +32,47 @@ internal static class OrganizationAdmins
                 && db.UserRoles.Any(userRole => userRole.UserId == user.Id
                     && db.Roles.Any(role => role.Id == userRole.RoleId && role.Name == Roles.Admin))
                 && !db.Memberships.Any(m => m.UserId == user.Id)));
+    }
+
+    /// <summary>Whether the account is active and, as stored now, organization-wide Admin of the organization.</summary>
+    public static Task<bool> IsActiveAdminAsync(this SheetMusicContext db, Guid userId, Guid organizationId, CancellationToken cancellationToken) =>
+        db.AdminsOf(organizationId).AnyAsync(u => u.Id == userId && !u.Inactive, cancellationToken);
+
+    /// <summary>
+    /// Roles in <see cref="ITenantContext"/> are those held when the request started, so the caller may have lost
+    /// Admin since (#662). Call inside the serializable transaction that writes, before changing anything; the read
+    /// then keeps the caller's standing from being revoked until the write commits.
+    /// </summary>
+    public static async Task EnsureCallerStillAdminAsync(this SheetMusicContext db, Guid? callerId, Guid organizationId, CancellationToken cancellationToken)
+    {
+        if (callerId is not { } id || !await db.IsActiveAdminAsync(id, organizationId, cancellationToken))
+            throw new CallerNotAdminError();
+    }
+
+    /// <summary>
+    /// Takes the Admin role in the organization from those of <paramref name="admins"/>, other than
+    /// <paramref name="keepUserId"/>, who never set a password, and stops the links already e-mailed to them from
+    /// working (#600). Call inside the serializable transaction that gives the organization its Admin.
+    /// </summary>
+    /// <returns>The ids of the removed Admins.</returns>
+    public static async Task<IReadOnlyList<Guid>> RemoveNeverActivatedAdminsAsync(this SheetMusicContext db,
+        UserManager<ApplicationUser> userManager, IEnumerable<ApplicationUser> admins, Guid keepUserId, Guid organizationId,
+        CancellationToken cancellationToken)
+    {
+        var removed = admins.Where(a => a.NeverActivated && a.Id != keepUserId).ToList();
+        var userIds = removed.Select(a => a.Id).ToList();
+        db.Memberships.RemoveRange(await db.Memberships
+            .Where(m => userIds.Contains(m.UserId) && m.OrganizationId == organizationId && m.Role == Roles.Admin)
+            .ToListAsync(cancellationToken));
+
+        foreach (var user in removed)
+        {
+            var result = await userManager.UpdateSecurityStampAsync(user);
+            if (!result.Succeeded)
+                throw new IdentityOperationError(result.Errors.Select(e => e.Description));
+        }
+
+        return userIds;
     }
 
     /// <summary>
