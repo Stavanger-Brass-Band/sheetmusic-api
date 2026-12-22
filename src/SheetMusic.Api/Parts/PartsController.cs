@@ -46,9 +46,11 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="204">Index was rebuilt successfully</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
+    /// <response code="404">The caller's organization was not found, or the caller is not a member of it</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPost("parts/index")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult> BuildPartIndex()
     {
         // The part index is global across organizations (#511), so rebuilding it is a platform (SBB) operation.

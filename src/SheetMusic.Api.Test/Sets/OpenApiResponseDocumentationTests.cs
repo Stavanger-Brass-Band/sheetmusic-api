@@ -62,8 +62,7 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
     [InlineData("2.0")]
     public async Task OpenApiDocument_ShouldDocumentEveryResponseDeclaredOnEachAction(string apiVersion)
     {
-        var client = factory.CreateClientWithTestToken(TestUser.Testesen);
-        using var document = JsonDocument.Parse(await client.GetStringAsync($"openapi/{apiVersion}.json"));
+        var operations = await ReadOperationsAsync(apiVersion);
         var xmlResponses = ReadXmlResponseCodes();
 
         var actions = factory.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>()
@@ -71,12 +70,6 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
             .Where(group => group.GroupName == apiVersion)
             .SelectMany(group => group.Items)
             .ToDictionary(description => $"{description.HttpMethod} /{RouteConstraint().Replace(description.RelativePath!, "{$1}")}");
-
-        var operations = document.RootElement.GetProperty("paths").EnumerateObject()
-            .SelectMany(path => path.Value.EnumerateObject().Select(operation => (
-                Key: $"{operation.Name.ToUpperInvariant()} {path.Name}",
-                Responses: operation.Value.GetProperty("responses").EnumerateObject().ToDictionary(r => int.Parse(r.Name), r => r.Value))))
-            .ToDictionary(operation => operation.Key, operation => operation.Responses);
 
         operations.Keys.Should().BeEquivalentTo(actions.Keys);
 
@@ -124,6 +117,65 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
 
         problems.Should().BeEmpty();
     }
+
+    /// <summary>
+    /// Failures thrown below the action, which the declaration check above cannot discover. Version 2.0 only operations
+    /// are skipped for 1.0.
+    /// </summary>
+    [Theory]
+    [InlineData("1.0")]
+    [InlineData("2.0")]
+    public async Task OpenApiDocument_ShouldDocumentBlobStorageFailures(string apiVersion)
+    {
+        var operations = await ReadOperationsAsync(apiVersion);
+        string[] allVersions =
+        [
+            "POST /sheetmusic/sets/{identifier}",
+            "POST /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}/content",
+        ];
+        string[] version2Only =
+        [
+            "PUT /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}",
+            "POST /sheetmusic/sets/pdf",
+            "POST /sheetmusic/sets/{setId}/parts/pdf",
+            "PUT /users/{identifier}/profile-picture",
+            "GET /users/{identifier}/profile-picture",
+            "PUT /organizations/{organizationId}/logo",
+            "GET /organizations/{organizationId}/logo",
+            "GET /organizations/by-slug/{slug}/logo",
+        ];
+
+        foreach (var key in apiVersion == "2.0" ? [.. allVersions, .. version2Only] : allVersions)
+        {
+            operations[key].Should().ContainKey(424, key);
+            MediaTypes(operations[key][424]).Should().Contain("application/json", key);
+        }
+    }
+
+    [Theory]
+    [InlineData("POST /sheetmusic/sets/pdf")]
+    [InlineData("POST /sheetmusic/sets/{setId}/parts/pdf")]
+    public async Task OpenApiDocument_ShouldDocumentBothBadRequestBodiesOfPdfImports(string key)
+    {
+        var operations = await ReadOperationsAsync("2.0");
+
+        MediaTypes(operations[key][400]).Should().Contain(["application/json", "text/plain"]);
+    }
+
+    private async Task<Dictionary<string, Dictionary<int, JsonElement>>> ReadOperationsAsync(string apiVersion)
+    {
+        var client = factory.CreateClientWithTestToken(TestUser.Testesen);
+        using var document = JsonDocument.Parse(await client.GetStringAsync($"openapi/{apiVersion}.json"));
+
+        return document.RootElement.GetProperty("paths").EnumerateObject()
+            .SelectMany(path => path.Value.EnumerateObject().Select(operation => (
+                Key: $"{operation.Name.ToUpperInvariant()} {path.Name}",
+                Responses: operation.Value.GetProperty("responses").EnumerateObject().ToDictionary(r => int.Parse(r.Name), r => r.Value.Clone()))))
+            .ToDictionary(operation => operation.Key, operation => operation.Responses);
+    }
+
+    private static IEnumerable<string> MediaTypes(JsonElement response) =>
+        response.TryGetProperty("content", out var content) ? content.EnumerateObject().Select(media => media.Name) : [];
 
     /// <summary>Response codes from the XML comments, keyed by "Namespace.Controller.Action".</summary>
     private static Dictionary<string, List<int>> ReadXmlResponseCodes() =>

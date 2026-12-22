@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 using SheetMusic.Api.BlobStorage;
+using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Sets.Commands;
@@ -531,6 +532,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="200">Parts were uploaded successfully</response>
     /// <response code="404">Set not found</response>
     /// <response code="409">A part in the zip file is already assigned to the set</response>
+    /// <response code="424">A blob storage operation failed</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
@@ -539,6 +541,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> UploadPartsForSets(string identifier, IFormFile file, CancellationToken cancellationToken)
     {
         if (await AuthorizeManageSetAsync(identifier) is { } denied)
@@ -564,6 +567,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="200">Part content was added successfully</response>
     /// <response code="404">Set or part not found</response>
     /// <response code="409">The part is already added to the set</response>
+    /// <response code="424">A blob storage operation failed</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
@@ -573,6 +577,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     [Obsolete("Use version 2.0 of endpoint instead")]
     public async Task<IActionResult> AddPartContent(string setIdentifier, string partIdentifier, IFormFile file)
     {
@@ -595,6 +600,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="400">If the uploaded file is missing or invalid</response>
     /// <response code="404">Set or part not found</response>
     /// <response code="409">The part is already added to the set</response>
+    /// <response code="424">A blob storage operation failed</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
@@ -608,6 +614,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ProducesResponseType(typeof(string), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> AddPartContent(string setIdentifier, string partIdentifier)
     {
         if (await AuthorizeManageSetAsync(setIdentifier) is { } denied)
@@ -637,6 +644,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="400">The replacement part identifier is missing or invalid.</response>
     /// <response code="404">Set, current part, replacement part, or the relationship between them was not found.</response>
     /// <response code="409">The replacement part is already assigned to the set.</response>
+    /// <response code="424">A blob storage operation failed.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization.</response>
     [Authorize(AuthPolicy.ManageMusic)]
@@ -646,6 +654,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<ActionResult<ApiSheetMusicPart>> ChangePart(string setIdentifier, string partIdentifier, ChangePartRequest request)
     {
         if (await AuthorizeManageSetAsync(setIdentifier) is { } denied)
@@ -664,11 +673,12 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="cancellationToken">Cancellation token for the split operation.</param>
     /// <returns>The created set.</returns>
     /// <response code="200">The set and its recognized parts were created.</response>
-    /// <response code="400">The uploaded file is missing or invalid.</response>
+    /// <response code="400">The uploaded file is missing or invalid, or required input is missing.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization.</response>
     /// <response code="422">A set title could not be extracted from the PDF.</response>
-    /// <response code="503">Document Intelligence OCR is not configured.</response>
+    /// <response code="424">A blob storage operation failed.</response>
+    /// <response code="503">Document Intelligence OCR is not configured or unavailable.</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [DisableFormValueModelBinding]
     [RequestSizeLimit(MaxFileSize)]
@@ -677,11 +687,13 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [HttpPost("sets/pdf")]
     [MapToApiVersion("2.0")]
     [ProducesResponseType<ApiSet>(StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(void), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [AlsoProducesPlainText(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
-    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<ApiSet>> CreateSetFromPdf(CancellationToken cancellationToken)
     {
         if (await AuthorizeCreateSetAsync() is { } denied)
@@ -708,7 +720,8 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization.</response>
     /// <response code="404">The set was not found.</response>
-    /// <response code="503">Document Intelligence OCR is unavailable.</response>
+    /// <response code="424">A blob storage operation failed.</response>
+    /// <response code="503">Document Intelligence OCR is not configured or unavailable.</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [DisableFormValueModelBinding]
     [RequestSizeLimit(MaxFileSize)]
@@ -717,9 +730,11 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [HttpPost("sets/{setId:guid}/parts/pdf")]
     [MapToApiVersion("2.0")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(typeof(void), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [AlsoProducesPlainText(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
-    [ProducesResponseType(StatusCodes.Status503ServiceUnavailable)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult> AddPartsFromPdf(Guid setId, CancellationToken cancellationToken)
     {
         if (await AuthorizeManageSetAsync(setId.ToString()) is { } denied)

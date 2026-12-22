@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.OpenApi;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -12,7 +13,8 @@ namespace SheetMusic.Api.Configuration;
 /// <summary>
 /// Documents the responses produced by the request pipeline rather than the action: 401 and 403 from authorization
 /// and 429 from rate limiting. All of these have an empty body. A response declared on the action is left as it is,
-/// apart from removing bodies from 204/304 and correcting media types that <c>[Produces]</c> gets wrong.
+/// apart from removing bodies from 204/304, correcting media types that <c>[Produces]</c> gets wrong and adding the
+/// plain text body asked for by <see cref="AlsoProducesPlainTextAttribute"/>.
 /// </summary>
 public class PipelineResponsesOperationTransformer : IOpenApiOperationTransformer
 {
@@ -42,6 +44,15 @@ public class PipelineResponsesOperationTransformer : IOpenApiOperationTransforme
                 bodiless.Content = null;
             else
                 CorrectMediaType(status, response, context);
+        }
+
+        foreach (var text in metadata.OfType<AlsoProducesPlainTextAttribute>())
+        {
+            if (operation.Responses.TryGetValue(text.StatusCode.ToString(), out var response) && response is OpenApiResponse declared)
+            {
+                declared.Content ??= new Dictionary<string, IOpenApiMediaType>();
+                declared.Content["text/plain"] = new OpenApiMediaType { Schema = new OpenApiSchema { Type = JsonSchemaType.String } };
+            }
         }
 
         return Task.CompletedTask;

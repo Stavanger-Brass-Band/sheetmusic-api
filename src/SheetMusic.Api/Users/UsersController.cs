@@ -145,6 +145,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="403">The caller is neither the user nor an Administrator.</response>
     /// <response code="404">User not found.</response>
+    /// <response code="424">The picture could not be stored in blob storage.</response>
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(ProfilePictureProcessor.MaxFileSize)]
     [RequestFormLimits(MultipartBodyLengthLimit = ProfilePictureProcessor.MaxFileSize)]
@@ -154,6 +155,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<ActionResult<ApiProfilePicture>> UploadProfilePictureAsync(Guid identifier, [FromForm] ProfilePictureUploadRequest request, CancellationToken cancellationToken)
     {
         if (request.File is null || request.File.Length == 0)
@@ -172,10 +174,12 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="200">The processed WebP profile picture.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="404">User or profile picture not found.</response>
+    /// <response code="424">The picture could not be read from blob storage.</response>
     [HttpGet("users/{identifier:guid}/profile-picture")]
     [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(void), StatusCodes.Status304NotModified)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> GetProfilePictureAsync(Guid identifier, CancellationToken cancellationToken)
     {
         if (await access.AuthorizeAsync(User, identifier, UserAccessLevel.SharedOrganization, allowSelf: true, cancellationToken) == UserAccessResult.NotFound)

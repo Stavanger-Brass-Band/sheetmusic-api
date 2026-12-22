@@ -193,6 +193,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="401">Authorization header is invalid or missing</response>
     /// <response code="403">The caller is a member but not Admin in the organization</response>
     /// <response code="404">Organization not found, or the caller is not a member</response>
+    /// <response code="424">The logo could not be stored in blob storage</response>
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(OrganizationLogoFormat.MaxFileSize + 64 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = OrganizationLogoFormat.MaxFileSize + 64 * 1024)]
@@ -201,6 +202,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(void), StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<ActionResult<ApiOrganization>> UploadLogo(Guid organizationId, [FromForm] OrganizationLogoUploadRequest request, CancellationToken cancellationToken)
     {
         if (await AuthorizeAdminAsync(organizationId) is { } denied)
@@ -222,10 +224,12 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="304">The cached logo is current</response>
     /// <response code="401">Authorization header is invalid or missing</response>
     /// <response code="404">Organization or logo not found, or the caller is not a member</response>
+    /// <response code="424">The logo could not be read from blob storage</response>
     [HttpGet("organizations/{organizationId:guid}/logo")]
     [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(void), StatusCodes.Status304NotModified)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> GetLogo(Guid organizationId, CancellationToken cancellationToken)
     {
         if (await AuthorizeAsync(organizationId, TenantRoleRequirement.Member) is { } denied)
@@ -257,6 +261,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     /// <response code="200">The logo image</response>
     /// <response code="304">The cached logo is current</response>
     /// <response code="404">No active organization with this slug, or it has no logo</response>
+    /// <response code="424">The logo could not be read from blob storage</response>
     /// <response code="429">Too many requests from this client</response>
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicies.PublicOrganization)]
@@ -264,6 +269,7 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(void), StatusCodes.Status304NotModified)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> GetPublicLogo(string slug, [FromQuery] string? v, CancellationToken cancellationToken)
     {
         var logo = await mediator.Send(new GetPublicOrganizationLogo(slug), cancellationToken);
