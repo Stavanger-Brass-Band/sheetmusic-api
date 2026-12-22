@@ -416,6 +416,36 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
             .StatusCode.Should().Be(HttpStatusCode.BadRequest, "the invitation to the wrong address is withdrawn");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InvitedAddress_ShouldSetAPasswordThroughForgotPassword(bool replaced)
+    {
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var email = $"forgot-{Guid.NewGuid():N}@user.com";
+        var url = $"organizations/{organization.Id}/admins";
+        (await platformAdmin.PostAsJsonAsync(url, new { Email = email, Name = "Invited admin" })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var userId = AdminIds(organization.Id).Single();
+        if (replaced)
+        {
+            var replacement = await CreateUserAsync(null, null);
+            (await platformAdmin.PostAsJsonAsync(url, new { UserId = replacement.Identifier })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        (await AnonymousClient().PostAsJsonAsync("users/forgot-password", new { Email = email })).StatusCode.Should().Be(HttpStatusCode.OK);
+        var emails = InvitationsTo(email);
+        emails.Should().HaveCount(2, "the invitation and the password reset");
+
+        (await SetPasswordAsync(email, emails[^1].ResetToken)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await LogInAsync(email, "IntgTest123!")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var client = OrganizationsClient(new TestUser { Identifier = userId, Name = "Invited admin", Email = email, Password = "IntgTest123!" });
+        var createBand = await client.PostAsJsonAsync($"organizations/{organization.Id}/bands", new { Name = "Band", ShortName = "B" });
+
+        createBand.IsSuccessStatusCode.Should().Be(!replaced);
+        AdminIds(organization.Id).Contains(userId).Should().Be(!replaced);
+    }
+
     private SentEmail[] InvitationsTo(string email) => factory.FakeEmail.SentEmails.Where(e => e.ToEmail == email).ToArray();
 
     private Task<HttpResponseMessage> SetPasswordAsync(string email, string token) =>
