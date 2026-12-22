@@ -501,11 +501,13 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <returns>The sets with parts that are assigned, but a file is not present</returns>
     /// <response code="200">The sets with parts that are assigned, but a file is not present</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
+    /// <response code="424">A blob storage operation failed</response>
     [Produces("application/json")]
     [HttpGet("sets/withoutFiles")]
     [ActiveBandHeader(ActiveBandHeaderEffect.NarrowsToOrganization)]
     [ProducesResponseType<List<ApiSet>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> GetSetsThatHasPartsButNoFiles(CancellationToken cancellationToken)
     {
         var queryParams = new ODataQueryParams();
@@ -521,7 +523,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
 
             foreach (var part in setWithParts.Parts.Where(part => accessiblePartIds.Contains(part.Id)))
             {
-                if (await blobClient.HasPdfFileAsync(new PartRelatedToSet(setWithParts.Id, part.MusicPartId, setWithParts.OrganizationId)) == false)
+                if (await blobClient.HasPdfFileAsync(new PartRelatedToSet(setWithParts.Id, part.MusicPartId, setWithParts.OrganizationId), cancellationToken) == false)
                 {
                     apiSet?.Parts?.Add(new ApiSheetMusicPart(part));
                 }

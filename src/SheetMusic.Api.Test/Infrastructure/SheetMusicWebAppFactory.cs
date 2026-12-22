@@ -78,7 +78,7 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
                 .ReturnsAsync(Array.Empty<byte>());
             BlobMock.Setup(b => b.GetMusicPartContentStreamAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => new MemoryStream());
-            BlobMock.Setup(b => b.HasPdfFileAsync(It.IsAny<PartRelatedToSet>()))
+            BlobMock.Setup(b => b.HasPdfFileAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(true);
             services.TryRemoveService<IBlobClient>();
             services.AddSingleton(BlobMock.Object);

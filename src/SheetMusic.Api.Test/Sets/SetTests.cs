@@ -1340,6 +1340,22 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
     }
 
     [Fact]
+    public async Task GetSetsThatHasPartsButNoFiles_ShouldPassRequestCancellationToStorage()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        (await FileUploader.UploadOneFile($"{part.Name}.pdf", "pdf content", adminClient, $"sheetmusic/sets/{testSet.Id}/parts/{part.Name}/content?api-version=2.0")).Should().BeTrue();
+
+        var response = await adminClient.GetAsync("sheetmusic/sets/withoutFiles");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        factory.BlobMock.Verify(b => b.HasPdfFileAsync(
+            It.Is<PartRelatedToSet>(identifier => identifier.SetId == testSet.Id),
+            It.Is<CancellationToken>(token => token.CanBeCanceled)));
+    }
+
+    [Fact]
     public async Task DeleteSet_ShouldBeForbidden_WhenMusikant()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);

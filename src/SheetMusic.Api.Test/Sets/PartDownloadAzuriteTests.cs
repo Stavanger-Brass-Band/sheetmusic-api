@@ -115,7 +115,7 @@ public class PartDownloadAzuriteTests(AzuriteFixture azurite)
         var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
         await UploadPartFileAsync(adminClient, set.Id, part);
         var token = await GetDownloadTokenAsync(adminClient, set.Id);
-        storage.Fails = method => failingMethod is null || method == failingMethod;
+        storage.Fails = request => failingMethod is null || request.Method.Method == failingMethod;
 
         var response = await factory.CreateClient().GetAsync($"sheetmusic/sets/{set.Id}/{string.Format(path, part.Id)}?downloadToken={token}");
 
@@ -124,13 +124,38 @@ public class PartDownloadAzuriteTests(AzuriteFixture azurite)
         problem!.Type.Should().Be("BlobInteractionError");
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetSetsWithoutFiles_ShouldReturnFailedDependency_WhenStorageFails(bool failOnlyLegacyPath)
+    {
+        var storage = new FailingStoragePolicy();
+        var options = new BlobClientOptions();
+        options.AddPolicy(storage, HttpPipelinePosition.PerCall);
+        using var factory = CreateFactory(azurite.CreateClientFromConnectionString(options));
+        var adminClient = CreateAdminClient(factory);
+        var set = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        await UploadPartFileAsync(adminClient, set.Id, part);
+        await DeletePartFileAtBothPathsAsync(set.Id, part.Id);
+        var legacyPath = new PartRelatedToSet(set.Id, part.Id, TenantSeed.StavangerBrassBandOrganizationId).LegacyBlobPath;
+        storage.Fails = request => !failOnlyLegacyPath
+            || Uri.UnescapeDataString(request.Uri.Path).EndsWith($"{containerName}/{legacyPath}");
+
+        var response = await adminClient.GetAsync("sheetmusic/sets/withoutFiles");
+
+        response.StatusCode.Should().Be(HttpStatusCode.FailedDependency);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        problem!.Type.Should().Be("BlobInteractionError");
+    }
+
     private sealed class FailingStoragePolicy : HttpPipelineSynchronousPolicy
     {
-        public Func<string, bool> Fails { get; set; } = _ => false;
+        public Func<Request, bool> Fails { get; set; } = _ => false;
 
         public override void OnSendingRequest(HttpMessage message)
         {
-            if (Fails(message.Request.Method.Method))
+            if (Fails(message.Request))
                 throw new RequestFailedException(503, "Storage is unavailable");
         }
     }

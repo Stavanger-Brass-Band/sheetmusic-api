@@ -135,6 +135,7 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
             "POST /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}/content",
             "GET /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}/pdf",
             "GET /sheetmusic/sets/{setIdentifier}/zip",
+            "GET /sheetmusic/sets/withoutFiles",
         ];
         string[] version2Only =
         [
