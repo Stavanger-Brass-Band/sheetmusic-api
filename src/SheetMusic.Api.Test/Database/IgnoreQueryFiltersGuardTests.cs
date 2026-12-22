@@ -62,7 +62,7 @@ public partial class IgnoreQueryFiltersGuardTests
 
     private static string Normalize(string relativePath) => relativePath.Replace('\\', '/');
 
-    private static string FindApiSourceRoot()
+    internal static string FindApiSourceRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {

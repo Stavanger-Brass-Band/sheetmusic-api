@@ -174,6 +174,19 @@ still be viewed, replaced and removed. Repair: `docs/runbooks/677-cross-organiza
 **Why:** Both foreign keys cascade on delete, so a filtered check let cross-organization links be removed silently.
 An in-use check that guards a cascading delete must see every row the cascade would remove.
 
+### 2026-12-22: Audit log storage and writer (#683)
+**By:** Baadsvik (requested by Leif Bjarte Johansson)
+**What:**
+- `AuditEvent` is append-only, without foreign keys, filtered by `OrganizationId` (events without one are hidden).
+  `SheetMusicContext` rejects updates and deletes; bulk statements are stopped by `AuditEventAppendOnlyGuardTests`.
+- Success events go through `AuditLog.Add` and are saved by the caller's `SaveChangesAsync`, so they commit with the
+  change (fail closed). Refused and failed events are written on a separate context and only log on failure (fail open).
+- Authenticated 403s are recorded centrally by `RefusedRequestAuditMiddleware`, attributed only to an organization
+  the caller belongs to.
+- Beyond the #601 fields: `RoleName` (role events) and `RouteIds` (ids of a refused request).
+- How to audit an operation, including action names: `docs/audit-log.md`.
+
+**Why:** One writer and one naming rule for the #601 sub-issues, which are built in parallel.
 ### 2026-12-22: Hard delete of a user removes musician records (#651)
 
 **By:** Gillespie (API Dev), decided by Leif Bjarte Johansson
