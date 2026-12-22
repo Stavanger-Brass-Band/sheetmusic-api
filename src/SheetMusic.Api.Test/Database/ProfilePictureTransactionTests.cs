@@ -109,6 +109,9 @@ public class ProfilePictureTransactionTests(SqlServerFixture sqlServer) : IAsync
             stored.Should().BeNull();
             blobs.Should().BeEmpty();
         }
+
+        var audited = (await db.AuditEvents.IgnoreQueryFilters().ToListAsync()).Should().ContainSingle().Subject;
+        audited.Action.Should().Be(upload ? "user.profile-picture.uploaded" : "user.profile-picture.removed");
     }
 
     [Fact]
@@ -157,7 +160,8 @@ public class ProfilePictureTransactionTests(SqlServerFixture sqlServer) : IAsync
         if (!upload)
         {
             IRequestHandler<RemoveProfilePicture> remove = new RemoveProfilePicture.Handler(userManager, context, access,
-                blobClient.Object, NullLogger<RemoveProfilePicture.Handler>.Instance);
+                blobClient.Object, NullLogger<RemoveProfilePicture.Handler>.Instance,
+                TestAudit.UserAccounts(scope.ServiceProvider, context, access));
             await remove.Handle(new RemoveProfilePicture(target.Id, caller), CancellationToken.None);
             return;
         }
@@ -168,7 +172,8 @@ public class ProfilePictureTransactionTests(SqlServerFixture sqlServer) : IAsync
         content.Position = 0;
 
         var handler = new UploadProfilePicture.Handler(userManager, context, access, blobClient.Object,
-            new ProfilePictureProcessor(), NullLogger<UploadProfilePicture.Handler>.Instance);
+            new ProfilePictureProcessor(), NullLogger<UploadProfilePicture.Handler>.Instance,
+            TestAudit.UserAccounts(scope.ServiceProvider, context, access));
         await handler.Handle(new UploadProfilePicture(target.Id, caller, content, new ProfilePictureCropRequest { X = 0, Y = 0, Size = 1 }),
             CancellationToken.None);
     }

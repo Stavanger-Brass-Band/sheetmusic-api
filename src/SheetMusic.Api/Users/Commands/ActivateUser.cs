@@ -18,9 +18,22 @@ public class ActivateUser(Guid userId, ClaimsPrincipal authenticatedUser) : IReq
     public Guid UserId { get; } = userId;
     public ClaimsPrincipal AuthenticatedUser { get; } = authenticatedUser;
 
-    public class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access) : IRequestHandler<ActivateUser>
+    public class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access, UserAccountAudit audit) : IRequestHandler<ActivateUser>
     {
-        public Task Handle(ActivateUser request, CancellationToken cancellationToken) =>
+        public async Task Handle(ActivateUser request, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await ActivateAsync(request, cancellationToken);
+            }
+            catch (AccountActionForbiddenError)
+            {
+                await audit.RecordRefusedAsync(request.AuthenticatedUser, request.UserId, UserAccountAudit.ForbiddenReason, UserAccountAudit.Activated);
+                throw;
+            }
+        }
+
+        private Task ActivateAsync(ActivateUser request, CancellationToken cancellationToken) =>
             db.ExecuteSerializableAsync(async () =>
             {
                 await access.EnsureAccountActionAllowedAsync(request.AuthenticatedUser, request.UserId, cancellationToken);
@@ -30,6 +43,9 @@ public class ActivateUser(Guid userId, ClaimsPrincipal authenticatedUser) : IReq
 
                 var reactivating = user.Inactive;
                 user.Inactive = false;
+
+                if (reactivating)
+                    audit.Add(UserAccountAudit.Activated, user.Id, await audit.GetOrganizationIdsAsync(request.AuthenticatedUser, user.Id, cancellationToken));
 
                 var result = await userManager.UpdateAsync(user);
 

@@ -205,12 +205,13 @@ public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncL
         if (softDelete)
         {
             IRequestHandler<DeleteUser> delete = new DeleteUser.Handler(userManager, context, access, null!,
-                NullLogger<DeleteUser.Handler>.Instance);
+                NullLogger<DeleteUser.Handler>.Instance, TestAudit.UserAccounts(services, context, access));
             await delete.Handle(new DeleteUser(user.Id, caller), CancellationToken.None);
         }
         else
         {
-            IRequestHandler<DeactivateUser> deactivate = new DeactivateUser.Handler(userManager, context, access);
+            IRequestHandler<DeactivateUser> deactivate = new DeactivateUser.Handler(userManager, context, access,
+                TestAudit.UserAccounts(services, context, access));
             await deactivate.Handle(new DeactivateUser(user.Id, caller), CancellationToken.None);
         }
 
@@ -233,8 +234,9 @@ public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncL
         else
         {
             var tenant = TestTenant.For(TenantSeed.StavangerBrassBandOrganizationId);
-            IRequestHandler<UpdateUser> update = new UpdateUser.Handler(userManager, context,
-                new UserAdministrationAccess(context, tenant, services.GetRequiredService<IAuthorizationService>()), options);
+            var access = new UserAdministrationAccess(context, tenant, services.GetRequiredService<IAuthorizationService>());
+            IRequestHandler<UpdateUser> update = new UpdateUser.Handler(userManager, context, access, options,
+                TestAudit.UserAccounts(services, context, access));
             var caller = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, user.Id.ToString())], "Test"));
             await update.Handle(new UpdateUser(user.Id, caller, new UpdateUserRequest { Password = NewPassword }), CancellationToken.None);
         }

@@ -191,7 +191,8 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         var context = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
         using var authorization = BuildAccess(context, [TenantSeed.StavangerBrassBandOrganizationId], out var access);
         IRequestHandler<DeactivateUser> handler = new DeactivateUser.Handler(
-            scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(), context, access);
+            scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(), context, access,
+            TestAudit.UserAccounts(scope.ServiceProvider, context, access));
         var deactivation = Task.Run(() => handler.Handle(new DeactivateUser(target.Id, Caller()), CancellationToken.None));
         await Task.WhenAny(pause.Reached, deactivation).WaitAsync(TimeSpan.FromSeconds(30));
         if (deactivation.IsCompleted)
@@ -290,7 +291,8 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
             context,
             access,
             blobClient.Object,
-            NullLogger<DeleteUser.Handler>.Instance);
+            NullLogger<DeleteUser.Handler>.Instance,
+            TestAudit.UserAccounts(scope.ServiceProvider, context, access));
 
         await handler.Handle(new DeleteUser(userId, Caller(), hardDelete: true), CancellationToken.None);
     }
