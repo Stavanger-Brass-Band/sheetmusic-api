@@ -1209,6 +1209,37 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
     }
 
     [Fact]
+    public async Task UploadPartsForSet_ShouldReturn400_WhenZipHasNoEntries()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        using var zipStream = CreateZip();
+
+        var response = await FileUploader.UploadOneFileAndGetResponseFromStream(zipStream, adminClient, $"sheetmusic/sets/{testSet.Id}");
+
+        await AssertEmptyZipAsync(response);
+    }
+
+    [Fact]
+    public async Task UploadPartsForSet_ShouldReturn400_WhenZipHasOnlyDirectoryEntries()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        using var zipStream = CreateZip(("parts/", []), ("parts/brass/", []));
+
+        var response = await FileUploader.UploadOneFileAndGetResponseFromStream(zipStream, adminClient, $"sheetmusic/sets/{testSet.Id}");
+
+        await AssertEmptyZipAsync(response);
+    }
+
+    private static async Task AssertEmptyZipAsync(HttpResponseMessage response)
+    {
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        problem!.Type.Should().Be("EmptyPartsZipError");
+    }
+
+    [Fact]
     public async Task UploadPartsForSet_ShouldIgnoreOperatingSystemMetadataEntries()
     {
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);

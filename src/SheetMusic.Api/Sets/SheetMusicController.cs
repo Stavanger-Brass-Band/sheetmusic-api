@@ -546,7 +546,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="cancellationToken">Cancellation token for the upload operation.</param>
     /// <returns>200 if successfull, 404 if not found, 500 if something bad happens</returns>
     /// <response code="200">Parts were uploaded successfully</response>
-    /// <response code="400">The file is missing, is not a readable zip archive, or a file in it is empty or not a PDF. Nothing is stored.</response>
+    /// <response code="400">The file is missing, is not a readable zip archive, contains no files, or a file in it is empty or not a PDF. Nothing is stored.</response>
     /// <response code="404">Set not found</response>
     /// <response code="409">A part in the zip file is already assigned to the set, or two files in it match the same part. Nothing is stored.</response>
     /// <response code="424">A blob storage operation failed</response>
