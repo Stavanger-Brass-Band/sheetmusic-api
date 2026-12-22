@@ -103,6 +103,13 @@ cascades. The in-memory provider runs without a transaction, so concurrency can 
   - `OpenApiResponseDocumentationTests` holds the tables: add new 201/204 actions and new blob-storage operations there.
 - **Why:** ApiExplorer ignores XML comments, and success codes can only be stated truthfully per action.
 
+### 2026-12-22: Required input is validated explicitly (#613)
+**By:** Gillespie
+**What:** MVC is registered only through API versioning (`AddMvcCore`), so DataAnnotations and implicit required
+validation for non-nullable types are off. Check required input with a FluentValidation validator, or with
+`ModelState.AddModelError` + `ValidationProblem` for simple and file parameters.
+**Why:** Turning DataAnnotations on globally would change the contract of every endpoint.
+
 ## Governance
 
 - All meaningful changes require team consensus

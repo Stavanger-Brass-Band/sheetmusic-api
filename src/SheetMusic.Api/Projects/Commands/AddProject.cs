@@ -1,6 +1,7 @@
 using MediatR;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
+using SheetMusic.Api.Errors;
 using SheetMusic.Api.Projects.RequestModels;
 using System;
 using System.Threading;
@@ -17,6 +18,9 @@ public class AddProject(NewProjectRequest request, Guid bandId) : IRequest<Proje
     {
         public async Task<Project> Handle(AddProject command, CancellationToken cancellationToken)
         {
+            if (string.IsNullOrWhiteSpace(command.Request.Name))
+                throw new MissingInputError(nameof(command.Request.Name));
+
             var project = new Project
             {
                 Id = Guid.NewGuid(),

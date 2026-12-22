@@ -1,5 +1,6 @@
 using MediatR;
 using SheetMusic.Api.Database;
+using SheetMusic.Api.Errors;
 using SheetMusic.Api.Projects.Queries;
 using SheetMusic.Api.Projects.RequestModels;
 using System.Threading;
@@ -16,6 +17,9 @@ public class UpdateProjectMetadata(string identifier, UpdateProjectRequest reque
     {
         public async Task Handle(UpdateProjectMetadata command, CancellationToken cancellationToken)
         {
+            if (string.IsNullOrWhiteSpace(command.request.Name))
+                throw new MissingInputError(nameof(command.request.Name));
+
             var project = await mediator.Send(new GetProject(command.identifier));
 
             project.Name = command.request.Name;

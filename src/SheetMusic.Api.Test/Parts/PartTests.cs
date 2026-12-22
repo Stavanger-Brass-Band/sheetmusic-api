@@ -421,6 +421,22 @@ public class PartTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("?alias=%20%20")]
+    public async Task AddAlias_ShouldReturnBadRequest_WhenAliasMissing(string query)
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+
+        var response = await adminClient.PostAsJsonAsync($"parts/{part.Id}/aliases{query}", new { });
+
+        await response.ShouldBeValidationProblemForAsync("alias");
+        using var scope = factory.TestServices.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.Set<MusicPartAlias>().Should().NotContain(a => a.MusicPartId == part.Id);
+    }
+
     [Fact]
     public async Task AddAlias_ShouldAddSuccessfully()
     {

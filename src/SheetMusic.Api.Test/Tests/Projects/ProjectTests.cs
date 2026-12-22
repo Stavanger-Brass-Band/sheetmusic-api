@@ -126,6 +126,50 @@ public class ProjectTests(SheetMusicWebAppFactory factory) : IClassFixture<Sheet
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("   ")]
+    public async Task CreateProject_ShouldReturnBadRequest_WhenNameMissing(string? name)
+    {
+        var client = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var comments = $"Nameless - {Guid.NewGuid():N}";
+
+        var response = await client.PostAsJsonAsync("projects",
+            new { Name = name, Comments = comments, StartDate = DateTimeOffset.UtcNow, EndDate = DateTimeOffset.UtcNow.AddDays(1) });
+
+        await response.ShouldBeValidationProblemForAsync("Name");
+        using var scope = factory.TestServices.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.Projects.Should().NotContain(p => p.Comments == comments);
+    }
+
+    [Theory]
+    [InlineData(true, null)]
+    [InlineData(false, null)]
+    [InlineData(true, "   ")]
+    [InlineData(false, "   ")]
+    public async Task UpdateProject_ShouldReturnBadRequestAndKeepName_WhenNameMissing(bool byId, string? name)
+    {
+        var client = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var project = new
+        {
+            Name = $"Keep my name - {Guid.NewGuid():N}",
+            StartDate = DateTimeOffset.UtcNow.AddMonths(-1),
+            EndDate = DateTimeOffset.UtcNow.AddMonths(1)
+        };
+        var createResponse = await client.PostAsJsonAsync("projects", project);
+        var created = await createResponse.Content.ReadFromJsonAsync<ApiProject>(JsonDefaults.Options);
+
+        var response = await client.PutAsJsonAsync($"projects/{(byId ? created!.Id.ToString() : project.Name)}",
+            new { Name = name, project.StartDate, project.EndDate });
+
+        await response.ShouldBeValidationProblemForAsync("Name");
+        // The in-memory provider accepts a null name, so the stored value has to be checked too.
+        using var scope = factory.TestServices.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.Projects.Single(p => p.Id == created!.Id).Name.Should().Be(project.Name);
+    }
+
     [Fact]
     public async Task GetProjects_ShouldBeSuccessful_WhenAuthenticated()
     {

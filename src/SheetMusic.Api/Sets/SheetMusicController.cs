@@ -536,6 +536,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="cancellationToken">Cancellation token for the upload operation.</param>
     /// <returns>200 if successfull, 404 if not found, 500 if something bad happens</returns>
     /// <response code="200">Parts were uploaded successfully</response>
+    /// <response code="400">The file is missing</response>
     /// <response code="404">Set not found</response>
     /// <response code="409">A part in the zip file is already assigned to the set</response>
     /// <response code="424">A blob storage operation failed</response>
@@ -551,6 +552,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> UploadPartsForSets(string identifier, IFormFile file, CancellationToken cancellationToken)
     {
+        if (file is null)
+            return MissingFile();
+
         if (await AuthorizeManageSetAsync(identifier) is { } denied)
             return denied;
 
@@ -572,6 +576,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="file">The PDF file for the part</param>
     /// <returns>200 if successfull, 404 if not found, 500 if something bad happens</returns>
     /// <response code="200">Part content was added successfully</response>
+    /// <response code="400">The file is missing</response>
     /// <response code="404">Set or part not found</response>
     /// <response code="409">The part is already added to the set</response>
     /// <response code="424">A blob storage operation failed</response>
@@ -589,6 +594,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [Obsolete("Use version 2.0 of endpoint instead")]
     public async Task<IActionResult> AddPartContent(string setIdentifier, string partIdentifier, IFormFile file)
     {
+        if (file is null)
+            return MissingFile();
+
         if (await AuthorizeManageSetAsync(setIdentifier) is { } denied)
             return denied;
 
@@ -845,6 +853,12 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
         await mediator.Send(new DeleteSet(setIdentifier));
 
         return new OkResult();
+    }
+
+    private ActionResult MissingFile()
+    {
+        ModelState.AddModelError("file", "A file is required");
+        return ValidationProblem(ModelState);
     }
 
     /// <summary>
