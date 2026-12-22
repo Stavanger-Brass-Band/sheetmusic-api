@@ -191,6 +191,19 @@ public sealed record OrganizationWorld(
 
         db.Musicians.Add(new Musician { Id = MusicianId, Name = TargetUser.User.Name, BandId = BandId, ApplicationUserId = TargetUser.User.Identifier });
         db.Add(new MusicianMusicPart { Id = Guid.NewGuid(), MusicianId = MusicianId, MusicPartId = PartId });
+        db.AuditEvents.Add(new AuditEvent
+        {
+            Id = Guid.NewGuid(),
+            OccurredAt = DateTimeOffset.UtcNow,
+            ActorKind = AuditActorKind.User,
+            ActorUserId = Admin.User.Identifier,
+            Action = "set.created",
+            TargetType = "set",
+            TargetId = SetId,
+            OrganizationId = OrganizationId,
+            Outcome = AuditOutcome.Succeeded,
+            TraceId = "seed"
+        });
     }
 
     /// <summary>Every id and name of this organization; none may appear in another organization's responses.</summary>
