@@ -1,9 +1,8 @@
 name: PR Build and Test
 
 on:
+  # No branch filter: stacked pull requests target other branches and need tests too.
   pull_request:
-    branches:
-      - 'main'
 
 jobs:
   build-and-test:

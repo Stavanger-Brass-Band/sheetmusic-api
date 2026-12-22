@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "hooks": {
+    "preToolUse": [
+      {
+        "type": "command",
+        "matcher": "bash|powershell",
+        "powershell": "./.github/hooks/focused-tests.ps1",
+        "bash": "command -v pwsh >/dev/null || exit 0; pwsh -NoProfile -File ./.github/hooks/focused-tests.ps1",
+        "timeoutSec": 30
+      }
+    ]
+  }
+}
