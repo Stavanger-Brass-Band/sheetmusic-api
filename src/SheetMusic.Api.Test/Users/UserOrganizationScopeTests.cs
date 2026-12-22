@@ -500,6 +500,10 @@ public class UserHardDeleteSqlServerTests(SqlServerFixture sqlServer) : IAsyncLi
         var formerMusician = NewMusician(formerOrganization, target);
         db.AddRange(formerOrganization, callerOrganization, caller, target, formerMusician);
         List<Musician> musicians = [formerMusician];
+        var bystander = NewUser();
+        var bystanderMusician = NewMusician(formerOrganization, bystander);
+        bystanderMusician.MusicianMusicParts = [];
+        db.AddRange(bystander, bystanderMusician);
 
         if (callerIsPlatformAdmin)
         {
@@ -532,6 +536,8 @@ public class UserHardDeleteSqlServerTests(SqlServerFixture sqlServer) : IAsyncLi
         kept.Should().HaveCount(musicians.Count).And.OnlyContain(m => m.ApplicationUserId == null);
         (await db.Set<MusicianMusicPart>().IgnoreQueryFilters().CountAsync(a => musicianIds.Contains(a.MusicianId)))
             .Should().Be(musicians.Count);
+        (await db.Musicians.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.Id == bystanderMusician.Id))
+            .ApplicationUserId.Should().Be(bystander.Id);
     }
 
     private static Organization NewOrganization(string slug) => new()
