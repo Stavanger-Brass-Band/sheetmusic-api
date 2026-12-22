@@ -95,6 +95,11 @@ cascades. The in-memory provider runs without a transaction, so concurrency can 
 - **Why:** An organization whose only Admin was inactive needed a database change to recover.
 - **Accepted:** `Inactive` is account-wide, so reactivation also restores access in other organizations.
 
+### 2026-12-22: OpenAPI responses are declared per action (#593)
+**By:** Gillespie
+**What:** Every controller action declares each response with both `[ProducesResponseType]` and an XML `<response>` comment, success code included. `OpenApiResponseDocumentationTests` fails when the comments, attributes and v1/v2 documents disagree, or when an authenticated action omits 401/403. `ResponseContentTransformer` removes bodies from 204/304/401/429 and lists errors as `application/json`.
+**Why:** XML `<response>` comments never reach the generated document, so actions without attributes were documented as 200 only. Explicit attributes keep the document truthful per action; a convention could not know which errors each action can raise.
+
 ## Governance
 
 - All meaningful changes require team consensus
