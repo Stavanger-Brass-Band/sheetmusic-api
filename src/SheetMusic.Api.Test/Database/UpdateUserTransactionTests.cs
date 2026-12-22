@@ -15,7 +15,9 @@ using SheetMusic.Api.Users.Commands;
 using SheetMusic.Api.Users.Errors;
 using SheetMusic.Api.Users.RequestModels;
 using System;
+using System.Collections.Generic;
 using System.Data.Common;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -119,8 +121,22 @@ public class UpdateUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
         {
             error.Should().BeNull();
             await AssertAccountAsync("Changed", "changed@user.com", NewPassword);
+            (await AuditedActionsAsync()).Should().BeEquivalentTo("user.name.changed", "user.email.changed", "user.password.changed");
         }
     }
+
+    [Fact]
+    public async Task UpdateUser_ShouldRecordEachChangeOnce_WhenTheCommitSucceedsButIsReportedAsFailed()
+    {
+        var failure = new FailAfterCommitOnce();
+
+        await UpdateAsync(new UpdateUserRequest { Name = "Changed", Password = NewPassword }, failure);
+
+        failure.Failed.Should().BeTrue();
+        (await AuditedActionsAsync()).Should().BeEquivalentTo("user.name.changed", "user.password.changed");
+    }
+
+    private Task<List<string>> AuditedActionsAsync() => db.AuditEvents.IgnoreQueryFilters().Select(e => e.Action).ToListAsync();
 
     private async Task UpdateAsync(UpdateUserRequest request, IInterceptor? interceptor = null)
     {
@@ -144,11 +160,13 @@ public class UpdateUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
         await using var services = collection.BuildServiceProvider();
         using var scope = services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var access = new UserAdministrationAccess(context, tenant, scope.ServiceProvider.GetRequiredService<IAuthorizationService>());
         IRequestHandler<UpdateUser> handler = new UpdateUser.Handler(
             scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(),
             context,
-            new UserAdministrationAccess(context, tenant, scope.ServiceProvider.GetRequiredService<IAuthorizationService>()),
-            Options.Create(new IdentityOptions()));
+            access,
+            Options.Create(new IdentityOptions()),
+            TestAudit.UserAccounts(scope.ServiceProvider, context, access));
         var caller = TestCaller.Principal(callerId);
 
         await handler.Handle(new UpdateUser(target.Id, caller, request), CancellationToken.None);
@@ -188,6 +206,21 @@ public class UpdateUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
                 await released.Task;
 
             return result;
+        }
+    }
+
+    private sealed class FailAfterCommitOnce : DbTransactionInterceptor
+    {
+        public bool Failed { get; private set; }
+
+        public override Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData,
+            CancellationToken cancellationToken = default)
+        {
+            if (Failed)
+                return Task.CompletedTask;
+
+            Failed = true;
+            throw new TimeoutException("Simulated lost commit acknowledgement");
         }
     }
 

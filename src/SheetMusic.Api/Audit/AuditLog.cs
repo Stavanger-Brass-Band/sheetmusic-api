@@ -37,6 +37,12 @@ public class AuditLog(
     /// <summary>Like <see cref="RecordRefusedAsync"/>, for an attempt that failed rather than being refused.</summary>
     public Task RecordFailedAsync(AuditEntry entry) => WriteSeparatelyAsync(entry, AuditOutcome.Failed);
 
+    /// <summary>
+    /// Like <see cref="RecordRefusedAsync"/>, for a successful request that changes nothing in the database, so there
+    /// is no save for <see cref="Add"/> to join and the audit log must not change the response.
+    /// </summary>
+    public Task RecordSucceededAsync(AuditEntry entry) => WriteSeparatelyAsync(entry, AuditOutcome.Succeeded);
+
     /// <summary>Whether this request already has a refused event, so no generic one is needed for its 403.</summary>
     internal static bool HasRecordedRefusal(HttpContext context) => context.Items.ContainsKey(RefusalRecordedKey);
 

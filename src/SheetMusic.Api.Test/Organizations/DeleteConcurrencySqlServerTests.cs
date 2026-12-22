@@ -1,8 +1,11 @@
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
@@ -47,7 +50,8 @@ public class DeleteConcurrencySqlServerTests(SqlServerFixture sqlServer) : IAsyn
         var band = new Band { Id = Guid.NewGuid(), OrganizationId = organization.Id, Name = "Late band", ShortName = "LB" };
         var concurrent = new ConcurrentInsert(() => InsertAsync(band));
         await using var db = CreateContext(concurrent);
-        var handler = new DeleteOrganization.Handler(db, Mock.Of<IBlobClient>(), NullLogger<DeleteOrganization.Handler>.Instance);
+        var auditLog = new AuditLog(db, new HttpContextAccessor(), Mock.Of<IServiceScopeFactory>(), NullLogger<AuditLog>.Instance);
+        var handler = new DeleteOrganization.Handler(db, Mock.Of<IBlobClient>(), auditLog, NullLogger<DeleteOrganization.Handler>.Instance);
 
         var deleteError = await Record.ExceptionAsync(() => handler.Handle(new DeleteOrganization(organization.Id), CancellationToken.None));
         var insertError = await Record.ExceptionAsync(() => concurrent.Insert!);

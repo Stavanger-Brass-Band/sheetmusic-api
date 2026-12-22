@@ -18,10 +18,23 @@ public sealed class RemoveProfilePicture(Guid userId, ClaimsPrincipal authentica
     public Guid UserId { get; } = userId;
     public ClaimsPrincipal AuthenticatedUser { get; } = authenticatedUser;
 
-    public sealed class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access, IBlobClient blobClient, ILogger<Handler> logger) : IRequestHandler<RemoveProfilePicture>
+    public sealed class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access,     IBlobClient blobClient, ILogger<Handler> logger, UserAccountAudit audit) : IRequestHandler<RemoveProfilePicture>
     {
         public async Task Handle(RemoveProfilePicture request, CancellationToken cancellationToken)
         {
+                try
+                {
+                    await RemoveAsync(request, cancellationToken);
+            }
+                catch (ProfilePictureForbiddenError)
+                {
+                    await audit.RecordRefusedAsync(request.AuthenticatedUser, request.UserId, UserAccountAudit.ForbiddenReason, UserAccountAudit.PictureRemoved);
+                    throw;
+            }
+            }
+
+            private async Task RemoveAsync(RemoveProfilePicture request, CancellationToken cancellationToken)
+            {
             if (!Guid.TryParse(request.AuthenticatedUser.FindFirst(ClaimTypes.Name)?.Value, out var authenticatedUserId))
                 throw new UnableToIdentifyUserError();
 
@@ -53,6 +66,7 @@ public sealed class RemoveProfilePicture(Guid userId, ClaimsPrincipal authentica
 
                 current.ProfilePictureBlobName = null;
                 current.ProfilePictureVersion = null;
+                audit.Add(UserAccountAudit.PictureRemoved, current.Id, await audit.GetOrganizationIdsAsync(request.AuthenticatedUser, current.Id, cancellationToken));
                 var result = await userManager.UpdateAsync(current);
                 if (!result.Succeeded)
                 {

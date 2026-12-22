@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
@@ -11,7 +12,8 @@ public sealed class RemoveOrganizationLogo(Guid organizationId) : IRequest
 {
     public Guid OrganizationId { get; } = organizationId;
 
-    public sealed class Handler(SheetMusicContext db, IBlobClient blobClient, ILogger<Handler> logger) : IRequestHandler<RemoveOrganizationLogo>
+    public sealed class Handler(SheetMusicContext db, IBlobClient blobClient, AuditLog auditLog, ILogger<Handler> logger)
+        : IRequestHandler<RemoveOrganizationLogo>
     {
         public async Task Handle(RemoveOrganizationLogo request, CancellationToken cancellationToken)
         {
@@ -21,6 +23,11 @@ public sealed class RemoveOrganizationLogo(Guid organizationId) : IRequest
                 throw new NotFoundError($"organizations/{request.OrganizationId}/logo", "Logo not found");
 
             organization.LogoBlobName = null;
+            auditLog.Add(new AuditEntry(OrganizationAudit.LogoRemoved, OrganizationAudit.OrganizationTarget)
+            {
+                TargetId = organization.Id,
+                OrganizationId = organization.Id
+            });
             await db.SaveChangesAsync(cancellationToken);
 
             try

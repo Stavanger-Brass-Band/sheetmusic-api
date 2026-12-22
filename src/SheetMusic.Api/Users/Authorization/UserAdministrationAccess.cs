@@ -102,6 +102,19 @@ public sealed class UserAdministrationAccess(SheetMusicContext db, ITenantContex
         return UserAccessResult.Allowed;
     }
 
+    /// <summary>
+    /// The organizations whose audit log gets an event about the target user (#601, decision 6): none when acting on
+    /// oneself, otherwise those of the user's organizations that the caller is in.
+    /// </summary>
+    public async Task<IReadOnlyList<Guid>> GetAccountEventOrganizationIdsAsync(ClaimsPrincipal caller, Guid targetUserId, CancellationToken cancellationToken = default)
+    {
+        if (Guid.TryParse(caller.FindFirstValue(ClaimTypes.Name), out var callerId) && callerId == targetUserId)
+            return [];
+
+        var targetOrganizationIds = await GetOrganizationIdsAsync(targetUserId, cancellationToken);
+        return [.. targetOrganizationIds.Where(tenant.OrganizationIds.Contains)];
+    }
+
     /// <summary>The organizations the user has a membership in.</summary>
     private async Task<List<Guid>> GetOrganizationIdsAsync(Guid userId, CancellationToken cancellationToken)
     {

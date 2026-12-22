@@ -21,6 +21,7 @@ using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Email;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.Users;
 using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Collections.Generic;
@@ -215,6 +216,7 @@ public static class IServiceCollectionExtensions
         services.AddScoped<CatalogAccessService>();
         services.AddScoped<ActiveBandScope>();
         services.AddScoped<UserAdministrationAccess>();
+        services.AddScoped<UserAccountAudit>();
         services.AddScoped<AuditLog>();
 
         return services;
@@ -280,6 +282,8 @@ public static class IServiceCollectionExtensions
 
         var forgotPasswordPermitLimit = configuration.GetValue<int?>(ConfigKeys.RateLimitingForgotPasswordPermitLimit) ?? 10;
         var forgotPasswordWindowSeconds = configuration.GetValue<int?>(ConfigKeys.RateLimitingForgotPasswordWindowSeconds) ?? 60;
+        var resetPasswordPermitLimit = configuration.GetValue<int?>(ConfigKeys.RateLimitingResetPasswordPermitLimit) ?? 10;
+        var resetPasswordWindowSeconds = configuration.GetValue<int?>(ConfigKeys.RateLimitingResetPasswordWindowSeconds) ?? 60;
         var tokenPermitLimit = configuration.GetValue<int?>(ConfigKeys.RateLimitingTokenPermitLimit) ?? 20;
         var tokenWindowSeconds = configuration.GetValue<int?>(ConfigKeys.RateLimitingTokenWindowSeconds) ?? 60;
         var publicOrganizationPermitLimit = configuration.GetValue<int?>(ConfigKeys.RateLimitingPublicOrganizationPermitLimit) ?? 60;
@@ -296,6 +300,16 @@ public static class IServiceCollectionExtensions
                     {
                         PermitLimit = forgotPasswordPermitLimit,
                         Window = TimeSpan.FromSeconds(forgotPasswordWindowSeconds),
+                        QueueLimit = 0
+                    }));
+
+            options.AddPolicy(RateLimitPolicies.ResetPassword, httpContext =>
+                RateLimitPartition.GetFixedWindowLimiter(
+                    partitionKey: GetClientPartitionKey(httpContext),
+                    factory: _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = resetPasswordPermitLimit,
+                        Window = TimeSpan.FromSeconds(resetPasswordWindowSeconds),
                         QueueLimit = 0
                     }));
 

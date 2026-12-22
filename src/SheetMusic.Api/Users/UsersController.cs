@@ -38,7 +38,7 @@ namespace SheetMusic.Api.Users;
 [ApiController]
 [Produces("application/json")]
 [IncludeOwnerIdsInV2]
-public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db, IAuthorizationService authorizationService, UserAdministrationAccess access, ActiveBandScope bandScope) : ControllerBase
+public class UsersController(UserManager<ApplicationUser> userManager, IMediator mediator, IOptions<IdentityOptions> identityOptions, SheetMusicContext db, IAuthorizationService authorizationService, UserAdministrationAccess access, ActiveBandScope bandScope, UserAccountAudit userAudit) : ControllerBase
 {
     /// <summary>
     /// Authenticate using Identity and receive a JWT access token and refresh token. Supports two
@@ -106,6 +106,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
         // membership is added (decision: gillespie-507-existing-email).
         var membership = new Membership { Id = Guid.NewGuid(), UserId = user.Id, OrganizationId = organizationId, BandId = bandId, Role = Roles.Musikant };
         db.Memberships.Add(membership);
+
+        // Self-service, so the event has no organization.
+        userAudit.AddRegistration(user.Id, User);
 
         IdentityResult result;
         try
@@ -427,7 +430,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ActivateUserAsync(Guid id)
     {
-        if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
+        if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount, UserAccountAudit.Activated) is { } denied)
             return denied;
 
         await mediator.Send(new ActivateUser(id, User));
@@ -450,7 +453,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeactivateUserAsync(Guid id)
     {
-        if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
+        if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount, UserAccountAudit.Deactivated) is { } denied)
             return denied;
 
         await mediator.Send(new DeactivateUser(id, User));
@@ -567,7 +570,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> DeleteUserAsync(Guid id, [FromQuery] bool hardDelete = false)
     {
-        if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
+        var action = hardDelete ? UserAccountAudit.Deleted : UserAccountAudit.SoftDeleted;
+        if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount, action) is { } denied)
             return denied;
 
         await mediator.Send(new DeleteUser(id, User, hardDelete));
@@ -593,11 +597,13 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
 
     /// <summary>
     /// Reset a user's password using a token received via email.
+    /// Rate limited per client IP.
     /// </summary>
     /// <param name="request">The email, reset token and new password</param>
     /// <response code="200">Password was reset successfully</response>
     /// <response code="400">The reset token is invalid or expired</response>
     [AllowAnonymous]
+    [EnableRateLimiting(RateLimitPolicies.ResetPassword)]
     [HttpPost("users/reset-password")]
     [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -608,14 +614,22 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     // Resource-based check against the target user's memberships (#517): 404 outside the caller's organizations,
-    // 403 inside them without the required Admin role(s).
-    private async Task<ActionResult?> AuthorizeTargetUserAsync(Guid id, UserAccessLevel level) =>
-        await access.AuthorizeAsync(User, id, level, allowSelf: false, HttpContext.RequestAborted) switch
+    // 403 inside them without the required Admin role(s). Account changes pass the action to record it as refused.
+    private async Task<ActionResult?> AuthorizeTargetUserAsync(Guid id, UserAccessLevel level, string? refusedAction = null)
+    {
+        switch (await access.AuthorizeAsync(User, id, level, allowSelf: false, HttpContext.RequestAborted))
         {
-            UserAccessResult.NotFound => throw new NotFoundError($"users/{id}", "User not found"),
-            UserAccessResult.Forbidden => Forbid(),
-            _ => null
-        };
+            case UserAccessResult.NotFound:
+                throw new NotFoundError($"users/{id}", "User not found");
+            case UserAccessResult.Forbidden:
+                if (refusedAction is not null)
+                    await userAudit.RecordRefusedAsync(User, id, UserAccountAudit.ForbiddenReason, refusedAction);
+                return Forbid();
+            default:
+                return null;
+        }
+    }
+
 
     /// <summary>
     /// Resolves the organization a role scope targets (the band's organization, or the organization itself) and checks
