@@ -9,7 +9,7 @@ public class OrganizationSlugInUseError(string slug) : ExceptionBase($"An organi
     public override HttpStatusCode StatusCode => HttpStatusCode.Conflict;
 }
 
-public class OrganizationAlreadyHasAdminError() : ExceptionBase("The organization already has an Admin, who manages its roles")
+public class OrganizationAlreadyHasAdminError() : ExceptionBase("The organization already has an active Admin, who manages its roles")
 {
     public override HttpStatusCode StatusCode => HttpStatusCode.Conflict;
 }

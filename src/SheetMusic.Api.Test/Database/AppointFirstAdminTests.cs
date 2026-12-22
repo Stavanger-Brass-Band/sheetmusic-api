@@ -3,6 +3,7 @@ using MediatR;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Organizations.Commands;
@@ -69,9 +70,118 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
     [Fact]
     public async Task Appoint_ShouldBeRefused_WhenTheOnlyAdminIsALegacyIdentityAdmin()
     {
-        var legacyAdmin = NewUser();
+        await AddLegacyAdminAsync();
         var user = NewUser();
-        db.Users.AddRange(legacyAdmin, user);
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        var appoint = () => AppointAsync(TenantSeed.StavangerBrassBandOrganizationId, user.Id);
+
+        await appoint.Should().ThrowAsync<OrganizationAlreadyHasAdminError>();
+    }
+
+    [Fact]
+    public async Task Appoint_ShouldSucceed_WhenTheOnlyAdminIsAnInactiveLegacyIdentityAdmin()
+    {
+        await AddLegacyAdminAsync(inactive: true);
+        var user = NewUser();
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        await AppointAsync(TenantSeed.StavangerBrassBandOrganizationId, user.Id);
+
+        (await db.Memberships.AnyAsync(m => m.UserId == user.Id
+            && m.OrganizationId == TenantSeed.StavangerBrassBandOrganizationId
+            && m.BandId == null
+            && m.Role == Roles.Admin)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Activate_ShouldBeRefused_WhenALegacyIdentityAdminIsActive()
+    {
+        await AddLegacyAdminAsync();
+        var inactiveAdmin = NewUser();
+        inactiveAdmin.Inactive = true;
+        db.Users.Add(inactiveAdmin);
+        db.Memberships.Add(new Membership { Id = Guid.NewGuid(), UserId = inactiveAdmin.Id, OrganizationId = TenantSeed.StavangerBrassBandOrganizationId, Role = Roles.Admin });
+        await db.SaveChangesAsync();
+
+        var activate = () => ActivateAsync(TenantSeed.StavangerBrassBandOrganizationId, inactiveAdmin.Id);
+
+        await activate.Should().ThrowAsync<OrganizationAlreadyHasAdminError>();
+        (await IsInactiveAsync(inactiveAdmin.Id)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Activate_ShouldReactivateAnInactiveLegacyIdentityAdmin_WithoutAddingAMembership()
+    {
+        var legacyAdmin = await AddLegacyAdminAsync(inactive: true);
+
+        await ActivateAsync(TenantSeed.StavangerBrassBandOrganizationId, legacyAdmin.Id);
+
+        (await IsInactiveAsync(legacyAdmin.Id)).Should().BeFalse();
+        (await db.Memberships.AnyAsync(m => m.UserId == legacyAdmin.Id)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ConcurrentRecovery_ShouldLeaveExactlyOneActiveAdmin()
+    {
+        for (var round = 0; round < 5; round++)
+        {
+            var organization = new Organization { Id = Guid.NewGuid(), Name = $"Organization {round}", ShortName = "O", Slug = $"org-{round}" };
+            db.Organizations.Add(organization);
+            var inactiveAdmins = new[] { NewUser(), NewUser() };
+            var candidate = NewUser();
+            foreach (var admin in inactiveAdmins)
+            {
+                admin.Inactive = true;
+                db.Memberships.Add(new Membership { Id = Guid.NewGuid(), UserId = admin.Id, OrganizationId = organization.Id, Role = Roles.Admin });
+            }
+            db.Users.AddRange([.. inactiveAdmins, candidate]);
+            await db.SaveChangesAsync();
+
+            var attempts = inactiveAdmins
+                .Select(admin => Task.Run(() => Record.ExceptionAsync(() => ActivateAsync(organization.Id, admin.Id))))
+                .Append(Task.Run(() => Record.ExceptionAsync(() => AppointAsync(organization.Id, candidate.Id))));
+            var results = await Task.WhenAll(attempts);
+
+            results.Count(error => error is null).Should().Be(1, string.Join(Environment.NewLine, results.Select(error => error?.ToString())));
+            results.Where(error => error is not null).Should().AllBeOfType<OrganizationAlreadyHasAdminError>();
+            (await db.Users.CountAsync(u => !u.Inactive
+                && db.Memberships.Any(m => m.UserId == u.Id && m.OrganizationId == organization.Id))).Should().Be(1);
+        }
+    }
+
+    private async Task AppointAsync(Guid organizationId, Guid userId)
+    {
+        using var scope = services.CreateScope();
+        IRequestHandler<AppointFirstAdmin> handler = new AppointFirstAdmin.Handler(
+            scope.ServiceProvider.GetRequiredService<SheetMusicContext>(),
+            scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(),
+            new TenantContext(),
+            NullLogger<AppointFirstAdmin.Handler>.Instance);
+
+        await handler.Handle(new AppointFirstAdmin(organizationId, null, userId), CancellationToken.None);
+    }
+
+    private async Task ActivateAsync(Guid organizationId, Guid userId)
+    {
+        using var scope = services.CreateScope();
+        IRequestHandler<ActivateOrganizationAdmin> handler = new ActivateOrganizationAdmin.Handler(
+            scope.ServiceProvider.GetRequiredService<SheetMusicContext>(),
+            scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(),
+            new TenantContext(),
+            NullLogger<ActivateOrganizationAdmin.Handler>.Instance);
+
+        await handler.Handle(new ActivateOrganizationAdmin(organizationId, userId), CancellationToken.None);
+    }
+
+    /// <summary>An Identity Admin without any membership.</summary>
+    private async Task<ApplicationUser> AddLegacyAdminAsync(bool inactive = false)
+    {
+        var legacyAdmin = NewUser();
+        legacyAdmin.Inactive = inactive;
+        db.Users.Add(legacyAdmin);
         var roleId = await db.Roles.Where(r => r.Name == Roles.Admin).Select(r => (Guid?)r.Id).SingleOrDefaultAsync();
         if (roleId is null)
         {
@@ -80,25 +190,14 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         }
         db.UserRoles.Add(new IdentityUserRole<Guid> { UserId = legacyAdmin.Id, RoleId = roleId.Value });
         await db.SaveChangesAsync();
-
-        var appoint = () => AppointAsync(TenantSeed.StavangerBrassBandOrganizationId, user.Id);
-
-        await appoint.Should().ThrowAsync<OrganizationAlreadyHasAdminError>();
+        return legacyAdmin;
     }
 
-    private async Task AppointAsync(Guid organizationId, Guid userId)
-    {
-        using var scope = services.CreateScope();
-        IRequestHandler<AppointFirstAdmin> handler = new AppointFirstAdmin.Handler(
-            scope.ServiceProvider.GetRequiredService<SheetMusicContext>(),
-            scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>());
-
-        await handler.Handle(new AppointFirstAdmin(organizationId, null, userId), CancellationToken.None);
-    }
+    private Task<bool> IsInactiveAsync(Guid userId) => db.Users.Where(u => u.Id == userId).Select(u => u.Inactive).SingleAsync();
 
     private static ApplicationUser NewUser()
     {
         var id = Guid.NewGuid();
-        return new ApplicationUser { Id = id, UserName = $"{id:N}@user.com", Email = $"{id:N}@user.com", DisplayName = "Admin candidate", Inactive = false };
+        return new ApplicationUser { Id = id, UserName = $"{id:N}@user.com", Email = $"{id:N}@user.com", DisplayName = "Admin candidate", Inactive = false, SecurityStamp = Guid.NewGuid().ToString() };
     }
 }

@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.Organizations;
 using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Linq;

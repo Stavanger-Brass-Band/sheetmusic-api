@@ -5,6 +5,7 @@ using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.Organizations;
 using SheetMusic.Api.Users.Authorization;
 using SheetMusic.Api.Users.Errors;
 using System;

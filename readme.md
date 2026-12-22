@@ -108,12 +108,14 @@ Migrations are applied automatically at startup (unless the `SkipMigrations` con
 All calls use API version 2.0.
 
 1. A platform admin (`PlatformAdmin` role) creates the organization with `POST /organizations`.
-2. The platform admin appoints an existing, active account as its first Admin with `POST /organizations/{id}/admins` (`{"email": "…"}` or `{"userId": "…"}`). This only works while the organization has no Admin (otherwise 409).
+2. The platform admin appoints an existing, active account as its first Admin with `POST /organizations/{id}/admins` (`{"email": "…"}` or `{"userId": "…"}`). This only works while the organization has no active Admin (otherwise 409).
 3. That Admin creates bands (`POST /organizations/{id}/bands`), adds existing accounts (`POST /users/memberships`) and assigns roles (`PUT /users/{userId}/roles`). New users can register into a band that has self-registration enabled and are then activated by the Admin.
+
+If all of an organization's Admins are inactive, a platform admin can recover it by appointing another Admin (step 2) or by reactivating one of them with `PUT /organizations/{id}/admins/{userId}/activate`. Reactivation is account-wide: the user also regains access in other organizations. Both actions are logged.
 
 The `PlatformAdmin` role by itself gives no access to any organization's sheet music.
 
-An organization's last Admin can't have the role removed or be hard-deleted (409) while the organization has bands, sets, parts, categories or other members. Deactivating (or soft deleting) that Admin is allowed; the membership remains, so no new first Admin can be appointed.
+An organization's last Admin can't have the role removed or be hard-deleted (409) while the organization has bands, sets, parts, categories or other members. Deactivating (or soft deleting) that Admin is allowed; the membership remains, and the organization can be recovered as described above.
 
 ## Note PDF blob layout and copy job (#510)
 

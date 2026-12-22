@@ -357,7 +357,7 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
         var platformAdmin = await CreatePlatformAdminClientAsync();
         var newAdmin = await CreateUserAsync(null, null);
         (await platformAdmin.PostAsJsonAsync($"organizations/{organization.Id}/admins", new { newAdmin.Email }))
-            .StatusCode.Should().Be(HttpStatusCode.Conflict, "the inactive Admin's membership still counts");
+            .StatusCode.Should().Be(HttpStatusCode.NoContent, "there is no active Admin");
     }
 
     [Theory]
@@ -392,6 +392,75 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
         AdminIds(TenantSeed.StavangerBrassBandOrganizationId).Should().Contain(legacyAdmin.Identifier);
         AdminIds(organization.Id).Should().Equal(legacyAdmin.Identifier);
     }
+
+    [Fact]
+    public async Task AppointFirstAdmin_ShouldSucceed_WhenTheOnlyAdminIsInactive()
+    {
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var inactiveAdmin = await CreateUserAsync(organization, Roles.Admin);
+        var replacement = await CreateUserAsync(null, null);
+        SetUserInactive(inactiveAdmin.Identifier);
+
+        var response = await platformAdmin.PostAsJsonAsync($"organizations/{organization.Id}/admins", new { UserId = replacement.Identifier });
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        AdminIds(organization.Id).Should().BeEquivalentTo([inactiveAdmin.Identifier, replacement.Identifier]);
+        (await platformAdmin.PutAsync($"organizations/{organization.Id}/admins/{inactiveAdmin.Identifier}/activate", null))
+            .StatusCode.Should().Be(HttpStatusCode.Conflict);
+        IsInactive(inactiveAdmin.Identifier).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task ActivateAdmin_ShouldReactivateOnlyAnAdminOfAnOrganizationWithoutAnActiveAdmin()
+    {
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var admin = await CreateUserAsync(organization, Roles.Admin);
+        var member = await CreateUserAsync(organization, Roles.Noteansvarlig);
+        var otherAdmin = await CreateUserAsync(otherOrganization, Roles.Admin);
+        foreach (var user in new[] { admin, member, otherAdmin })
+            SetUserInactive(user.Identifier);
+
+        async Task ShouldReturnAsync(HttpStatusCode expected, Guid organizationId, Guid userId) =>
+            (await platformAdmin.PutAsync($"organizations/{organizationId}/admins/{userId}/activate", null))
+                .StatusCode.Should().Be(expected);
+
+        await ShouldReturnAsync(HttpStatusCode.NotFound, Guid.NewGuid(), admin.Identifier);
+        await ShouldReturnAsync(HttpStatusCode.NotFound, organization.Id, Guid.NewGuid());
+        await ShouldReturnAsync(HttpStatusCode.NotFound, organization.Id, member.Identifier);
+        await ShouldReturnAsync(HttpStatusCode.NotFound, organization.Id, otherAdmin.Identifier);
+        IsInactive(member.Identifier).Should().BeTrue();
+        IsInactive(otherAdmin.Identifier).Should().BeTrue();
+
+        await ShouldReturnAsync(HttpStatusCode.NoContent, organization.Id, admin.Identifier);
+
+        IsInactive(admin.Identifier).Should().BeFalse();
+        AdminIds(organization.Id).Should().Equal(admin.Identifier);
+        await ShouldReturnAsync(HttpStatusCode.Conflict, organization.Id, admin.Identifier);
+    }
+
+    [Fact]
+    public async Task ActivateAdmin_ShouldReturn403_ForNonPlatformAdmin()
+    {
+        var admin = await CreateUserAsync(organization, Roles.Admin);
+        SetUserInactive(admin.Identifier);
+        var member = await CreateClientAsync(organization, Roles.Noteansvarlig);
+        var otherOrganizationAdmin = await CreateClientAsync(otherOrganization, Roles.Admin);
+        var url = $"organizations/{organization.Id}/admins/{admin.Identifier}/activate";
+
+        (await member.PutAsync(url, null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await otherOrganizationAdmin.PutAsync(url, null)).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await AnonymousClient().PutAsync(url, null)).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        IsInactive(admin.Identifier).Should().BeTrue();
+    }
+
+    private void SetUserInactive(Guid userId) => Query(db =>
+    {
+        db.Users.Single(u => u.Id == userId).Inactive = true;
+        return db.SaveChanges();
+    });
+
+    private bool IsInactive(Guid userId) => Query(db => db.Users.Single(u => u.Id == userId).Inactive);
 
     private Guid[] AdminIds(Guid organizationId) => Query(db => db.Memberships
         .Where(m => m.OrganizationId == organizationId && m.Role == Roles.Admin)

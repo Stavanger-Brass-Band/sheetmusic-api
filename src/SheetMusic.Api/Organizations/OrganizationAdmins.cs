@@ -1,48 +1,47 @@
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
+using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Organizations.Errors;
+using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
-namespace SheetMusic.Api.Users.Authorization;
+namespace SheetMusic.Api.Organizations;
 
 /// <summary>
 /// Who counts as organization Admin, and the guard keeping an organization from losing its last one (#602).
 /// </summary>
-public static class OrganizationAdmins
+internal static class OrganizationAdmins
 {
-    /// <summary>
-    /// The Admins of an organization, inactive ones included: organization-wide Admin memberships and, as in
-    /// <see cref="AuthResolver"/> until #515, Identity Admins without any membership in the mapped organization.
-    /// </summary>
-    public static IQueryable<Guid> OrganizationAdminIds(this SheetMusicContext db, Guid organizationId)
+    /// <summary>The accounts, active or not, that are organization-wide Admin of the organization.</summary>
+    public static IQueryable<ApplicationUser> AdminsOf(this SheetMusicContext db, Guid organizationId)
     {
-        var admins = db.Memberships
-            .Where(m => m.OrganizationId == organizationId && m.BandId == null && m.Role == Roles.Admin)
-            .Select(m => m.UserId);
+        // Until #515, an Identity Admin without any membership is Admin of the mapped organization (AuthResolver).
+        var includeIdentityAdmins = RoleMembershipMapping.OrganizationIds.Contains(organizationId);
 
-        if (!RoleMembershipMapping.OrganizationIds.Contains(organizationId))
-            return admins;
-
-        return admins.Concat(db.UserRoles
-            .Where(userRole => db.Roles.Any(role => role.Id == userRole.RoleId && role.Name == Roles.Admin)
-                && !db.Memberships.Any(m => m.UserId == userRole.UserId))
-            .Select(userRole => userRole.UserId));
+        return db.Users.Where(user => db.Memberships.Any(m => m.UserId == user.Id
+                && m.OrganizationId == organizationId
+                && m.BandId == null
+                && m.Role == Roles.Admin)
+            || (includeIdentityAdmins
+                && db.UserRoles.Any(userRole => userRole.UserId == user.Id
+                    && db.Roles.Any(role => role.Id == userRole.RoleId && role.Name == Roles.Admin))
+                && !db.Memberships.Any(m => m.UserId == user.Id)));
     }
 
     /// <summary>
     /// Throws <see cref="LastOrganizationAdminError"/> if <paramref name="userId"/> is the only Admin of the
     /// organization and it still holds bands, sets, parts, categories or other members. An organization holding
-    /// nothing may lose its Admin, so that it can be deleted. Call inside the serializable transaction that removes
-    /// the Admin, before changing anything.
+    /// nothing may lose its Admin, so that it can be deleted. Inactive Admins count. Call inside the serializable
+    /// transaction that removes the Admin, before changing anything.
     /// </summary>
     public static async Task EnsureNotLastAdminAsync(this SheetMusicContext db, Guid userId, Guid organizationId, CancellationToken cancellationToken)
     {
-        var adminIds = db.OrganizationAdminIds(organizationId);
-        if (!await adminIds.AnyAsync(id => id == userId, cancellationToken)
-            || await adminIds.AnyAsync(id => id != userId, cancellationToken))
+        var admins = db.AdminsOf(organizationId);
+        if (!await admins.AnyAsync(u => u.Id == userId, cancellationToken)
+            || await admins.AnyAsync(u => u.Id != userId, cancellationToken))
             return;
 
         // The caller's tenant filters must not make the archive look empty.
