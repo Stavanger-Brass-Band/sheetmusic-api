@@ -10,7 +10,7 @@ public interface IBlobClient
 {
     Task AddMusicPartContentAsync(PartRelatedToSet identifier, Stream contentStream, CancellationToken cancellationToken);
     Task EnsureContainerExistsAsync();
-    Task<byte[]> GetMusicPartContentAsync(PartRelatedToSet identifier);
+    Task<byte[]> GetMusicPartContentAsync(PartRelatedToSet identifier, CancellationToken cancellationToken = default);
     Task<Stream> GetMusicPartContentStreamAsync(PartRelatedToSet identifier, CancellationToken cancellationToken = default);
     Task DeleteSetContentAsync(Guid setId, Guid? organizationId);
     /// <summary>Deletes every blob under <c>{organizationId}/</c>. Only for an organization that is being deleted.</summary>

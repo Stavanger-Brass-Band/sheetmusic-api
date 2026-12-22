@@ -124,6 +124,28 @@ public class PartDownloadAzuriteTests(AzuriteFixture azurite)
         problem!.Type.Should().Be("BlobInteractionError");
     }
 
+    [Fact]
+    public async Task ChangePart_ShouldReturnFailedDependencyAndKeepAssignment_WhenReadingCurrentFileFails()
+    {
+        var storage = new FailingStoragePolicy();
+        var options = new BlobClientOptions();
+        options.AddPolicy(storage, HttpPipelinePosition.PerCall);
+        using var factory = CreateFactory(azurite.CreateClientFromConnectionString(options));
+        var adminClient = CreateAdminClient(factory);
+        var set = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var parts = await new PartDataBuilder(adminClient).WithParts(2).ProvisionAsync();
+        await UploadPartFileAsync(adminClient, set.Id, parts[0]);
+        storage.Fails = request => request.Method.Method == "GET";
+
+        var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{set.Id}/parts/{parts[0].Id}?api-version=2.0", new { PartIdentifier = parts[1].Id });
+
+        response.StatusCode.Should().Be(HttpStatusCode.FailedDependency);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        problem!.Type.Should().Be("BlobInteractionError");
+        (await adminClient.GetAsync($"sheetmusic/sets/{set.Id}/parts/{parts[0].Id}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await adminClient.GetAsync($"sheetmusic/sets/{set.Id}/parts/{parts[1].Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

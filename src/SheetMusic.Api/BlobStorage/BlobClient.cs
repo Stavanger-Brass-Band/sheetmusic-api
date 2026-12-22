@@ -38,9 +38,9 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
         await EnsureContainerExistsAsync(CancellationToken.None);
     }
 
-    public async Task<byte[]> GetMusicPartContentAsync(PartRelatedToSet identifier)
+    public async Task<byte[]> GetMusicPartContentAsync(PartRelatedToSet identifier, CancellationToken cancellationToken = default)
     {
-        var content = await ReadWithLegacyFallbackAsync(identifier, blob => blob.DownloadContentAsync(), CancellationToken.None);
+        var content = await ReadWithLegacyFallbackAsync(identifier, blob => blob.DownloadContentAsync(cancellationToken), cancellationToken);
         return content.Value.Content.ToArray();
     }
 

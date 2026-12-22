@@ -74,7 +74,7 @@ public class SheetMusicWebAppFactory : WebApplicationFactory<Program>
         builder.ConfigureTestServices(services =>
         {
             BlobMock = new Mock<IBlobClient>();
-            BlobMock.Setup(b => b.GetMusicPartContentAsync(It.IsAny<PartRelatedToSet>()))
+            BlobMock.Setup(b => b.GetMusicPartContentAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(Array.Empty<byte>());
             BlobMock.Setup(b => b.GetMusicPartContentStreamAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(() => new MemoryStream());

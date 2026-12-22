@@ -244,6 +244,9 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         var read = () => stream.ReadAsync(new byte[16], cancelled).AsTask();
 
         var exists = () => blobClient.HasPdfFileAsync(identifier, cancelled);
+        var download = () => blobClient.GetMusicPartContentAsync(identifier, cancelled);
+
+        await download.Should().ThrowAsync<OperationCanceledException>();
 
         await open.Should().ThrowAsync<OperationCanceledException>();
         await read.Should().ThrowAsync<OperationCanceledException>();
