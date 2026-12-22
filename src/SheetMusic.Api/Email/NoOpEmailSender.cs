@@ -19,4 +19,12 @@ public class NoOpEmailSender(ILogger<NoOpEmailSender> logger) : IEmailSender
             toEmail);
         return Task.CompletedTask;
     }
+
+    public Task SendAdminInvitationAsync(string toEmail, string displayName, string resetToken, string organizationName, CancellationToken cancellationToken = default)
+    {
+        logger.LogInformation(
+            "Admin invitation email to {Email} was not sent: no email provider is configured (Resend:ApiKey is absent).",
+            toEmail);
+        return Task.CompletedTask;
+    }
 }

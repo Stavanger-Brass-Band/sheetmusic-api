@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.Organizations;
 using SheetMusic.Api.Users.Errors;
 using System;
 using System.Collections.Generic;
@@ -52,16 +53,28 @@ public sealed class UserAdministrationAccess(SheetMusicContext db, ITenantContex
     /// Decides whether <paramref name="caller"/> may act on <paramref name="targetUserId"/> at <paramref name="level"/>.
     /// Acting on oneself is always allowed when <paramref name="allowSelf"/> is set.
     /// </summary>
-    public async Task<UserAccessResult> AuthorizeAsync(ClaimsPrincipal caller, Guid targetUserId, UserAccessLevel level, bool allowSelf, CancellationToken cancellationToken = default)
+    public Task<UserAccessResult> AuthorizeAsync(ClaimsPrincipal caller, Guid targetUserId, UserAccessLevel level, bool allowSelf, CancellationToken cancellationToken = default) =>
+        AuthorizeAsync(caller, targetUserId, level, allowSelf, currentStanding: false, cancellationToken);
+
+    /// <remarks>
+    /// <paramref name="currentStanding"/> reads the caller's Admin standing from the database instead of as it was
+    /// when the request started (#662).
+    /// </remarks>
+    private async Task<UserAccessResult> AuthorizeAsync(ClaimsPrincipal caller, Guid targetUserId, UserAccessLevel level, bool allowSelf, bool currentStanding, CancellationToken cancellationToken)
     {
-        if (allowSelf && Guid.TryParse(caller.FindFirstValue(ClaimTypes.Name), out var callerId) && callerId == targetUserId)
+        var isIdentified = Guid.TryParse(caller.FindFirstValue(ClaimTypes.Name), out var callerId);
+        if (allowSelf && isIdentified && callerId == targetUserId)
             return UserAccessResult.Allowed;
 
         var targetOrganizationIds = await GetOrganizationIdsAsync(targetUserId, cancellationToken);
 
         // #580: users without any membership are outside every organization; only platform admins may manage them.
         if (targetOrganizationIds.Count == 0 && caller.IsInRole(Roles.PlatformAdmin))
-            return UserAccessResult.Allowed;
+        {
+            return !currentStanding || await db.Users.AnyAsync(u => u.Id == callerId && !u.Inactive, cancellationToken)
+                ? UserAccessResult.Allowed
+                : UserAccessResult.Forbidden;
+        }
 
         var sharedOrganizationIds = targetOrganizationIds.Where(tenant.OrganizationIds.Contains).ToList();
         if (sharedOrganizationIds.Count == 0)
@@ -73,8 +86,10 @@ public sealed class UserAdministrationAccess(SheetMusicContext db, ITenantContex
         var adminOrganizationCount = 0;
         foreach (var organizationId in sharedOrganizationIds)
         {
-            var result = await authorizationService.AuthorizeAsync(caller, new OrganizationResource(organizationId), TenantRoleRequirement.Admin);
-            if (result.Succeeded)
+            var isAdmin = currentStanding
+                ? await db.IsActiveAdminAsync(callerId, organizationId, cancellationToken)
+                : (await authorizationService.AuthorizeAsync(caller, new OrganizationResource(organizationId), TenantRoleRequirement.Admin)).Succeeded;
+            if (isAdmin)
                 adminOrganizationCount++;
         }
 
@@ -125,12 +140,14 @@ public sealed class UserAdministrationAccess(SheetMusicContext db, ITenantContex
     }
 
     /// <summary>
-    /// Like <see cref="AuthorizeAsync"/> (acting on oneself is not exempt), but throws <see cref="NotFoundError"/>
-    /// or the exception from <paramref name="forbidden"/> when access is denied.
+    /// Like <see cref="AuthorizeAsync(ClaimsPrincipal, Guid, UserAccessLevel, bool, CancellationToken)"/> (acting on
+    /// oneself is not exempt), but for writes: the caller's Admin standing is read from the database (#662), and it
+    /// throws <see cref="NotFoundError"/> or the exception from <paramref name="forbidden"/> when access is denied.
+    /// Call it inside the serializable transaction that writes.
     /// </summary>
     public async Task EnsureAllowedAsync(ClaimsPrincipal caller, Guid targetUserId, UserAccessLevel level, Func<Exception> forbidden, CancellationToken cancellationToken = default)
     {
-        switch (await AuthorizeAsync(caller, targetUserId, level, allowSelf: false, cancellationToken))
+        switch (await AuthorizeAsync(caller, targetUserId, level, allowSelf: false, currentStanding: true, cancellationToken))
         {
             case UserAccessResult.NotFound:
                 throw new NotFoundError($"users/{targetUserId}", "User not found");

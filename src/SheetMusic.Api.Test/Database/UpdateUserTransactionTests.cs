@@ -18,7 +18,6 @@ using System;
 using System.Collections.Generic;
 using System.Data.Common;
 using System.Linq;
-using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -36,6 +35,7 @@ public class UpdateUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
     private const string NewPassword = "Changed123!";
 
     private readonly SheetMusicContext db = sqlServer.CreateContextForNewDatabase();
+    private Guid callerId;
     private readonly Organization otherOrganization = new() { Id = Guid.NewGuid(), Name = "Other", ShortName = "O", Slug = "other" };
     private readonly ApplicationUser target = new()
     {
@@ -51,6 +51,7 @@ public class UpdateUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
     public async Task InitializeAsync()
     {
         await db.Database.MigrateAsync();
+        callerId = TestCaller.AddAdmin(db, TenantSeed.StavangerBrassBandOrganizationId).Id;
 
         target.PasswordHash = new PasswordHasher<ApplicationUser>().HashPassword(target, OriginalPassword);
         db.AddRange(otherOrganization, target, new Membership
@@ -139,7 +140,7 @@ public class UpdateUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
 
     private async Task UpdateAsync(UpdateUserRequest request, IInterceptor? interceptor = null)
     {
-        var tenant = TestTenant.For(TenantSeed.StavangerBrassBandOrganizationId);
+        var tenant = TestTenant.ForUser(callerId, TenantSeed.StavangerBrassBandOrganizationId);
         var collection = new ServiceCollection();
         collection.AddLogging();
         collection.AddDataProtection();
@@ -166,7 +167,7 @@ public class UpdateUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
             access,
             Options.Create(new IdentityOptions()),
             TestAudit.UserAccounts(scope.ServiceProvider, context, access));
-        var caller = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Guid.NewGuid().ToString())], "Test"));
+        var caller = TestCaller.Principal(callerId);
 
         await handler.Handle(new UpdateUser(target.Id, caller, request), CancellationToken.None);
     }

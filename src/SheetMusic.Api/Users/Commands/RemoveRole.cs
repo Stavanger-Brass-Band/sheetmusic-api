@@ -29,19 +29,37 @@ public class RemoveRole(Guid userId, string roleName, Guid organizationId, Guid?
     /// #493 mapping scope) is deleted as well, so the read fallback in <see cref="AuthResolver"/> can't bring a revoked
     /// role back once the user's last membership is gone. Nothing is ever added to <c>AspNetUserRoles</c>.
     /// </remarks>
-    public class Handler(SheetMusicContext db) : IRequestHandler<RemoveRole>
+    public class Handler(SheetMusicContext db, ITenantContext tenant) : IRequestHandler<RemoveRole>
     {
         // Serializable so concurrent removals cannot both see another Admin.
-        public Task Handle(RemoveRole request, CancellationToken cancellationToken) =>
-            db.ExecuteSerializableAsync(() => RemoveAsync(request, cancellationToken), cancellationToken);
+        public Task Handle(RemoveRole request, CancellationToken cancellationToken)
+        {
+            var written = false;
+            return db.ExecuteSerializableAsync(async () =>
+            {
+                // A retry after a commit that succeeded but was reported as failed: the caller revoked their own
+                // Admin, so the check below would now refuse the request that did it.
+                if (written && request.UserId == tenant.UserId && RevokesAdmin(request)
+                    && !await db.AdminsOf(request.OrganizationId).AnyAsync(u => u.Id == request.UserId, cancellationToken))
+                    return;
+
+                await RemoveAsync(request, cancellationToken);
+                written = true;
+            }, cancellationToken);
+        }
+
+        private static bool RevokesAdmin(RemoveRole request) =>
+            request.BandId is null && RoleScope.Canonical(request.RoleName) == Roles.Admin;
 
         private async Task RemoveAsync(RemoveRole request, CancellationToken cancellationToken)
         {
+            await db.EnsureCallerStillAdminAsync(tenant.UserId, request.OrganizationId, cancellationToken);
+
             if (!await db.IsMemberOfOrganizationAsync(request.UserId, request.OrganizationId, cancellationToken))
                 throw new NotFoundError($"users/{request.UserId}", "User not found");
 
             var role = RoleScope.Canonical(request.RoleName);
-            if (role == Roles.Admin && request.BandId is null)
+            if (RevokesAdmin(request))
                 await db.EnsureNotLastAdminAsync(request.UserId, request.OrganizationId, cancellationToken);
 
             var memberships = await db.Memberships
