@@ -51,6 +51,11 @@
 - Migration `MakeTenantColumnsRequired` starts with a guard that `THROW 50495` listing NULL owners, duplicate groups and over-long names; it never modifies data (EF's `defaultValue: Guid.Empty` was removed). Down refuses (50495) while any user is a musician in more than one band.
 - Follow-up for app code: unique violations currently surface as 500 (not 409) — tracked in #534; `AssignPartsToUser`/`DeleteUser` look up a single Musician by user and must become band-scoped — tracked in #533. Related: test factory seeds Musician without BandId — #532.
 
+### 2026-12-22: `GET /users` is narrowed by the active band (#591)
+**By:** Gillespie
+**What:** `GetUserCollection` uses `ActiveBandScope.GetListScope()`. With an active band it lists users with a role in that band or any organization-wide role in its organization, only if the caller administers that organization. A reachable band outside the caller's admin organizations gives 200 with an empty list, not 404. Returned roles are not narrowed (#517).
+**Why:** #502: the header only narrows, and 404 is for unknown or unreachable bands.
+
 ### 2026-12-22: First Admin of a new organization (#590)
 
 #### First Admin of a new organization (#590)

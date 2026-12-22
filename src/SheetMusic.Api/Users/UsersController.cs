@@ -223,11 +223,14 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     }
 
     /// <summary>
-    /// Get all users. Admin only.
+    /// Get the users in the organizations the caller administers. Admin only. The active band (<c>X-Band-Id</c> header,
+    /// or the caller's only band) narrows the list to users with a role in that band or an organization-wide role in
+    /// its organization.
     /// </summary>
-    /// <response code="200">A list of all users</response>
+    /// <response code="200">A list of users; empty when the active band is outside the organizations the caller administers</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
+    /// <response code="404">The X-Band-Id band is malformed, unknown or unreachable</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpGet("users")]
     public async Task<IActionResult> GetAll()

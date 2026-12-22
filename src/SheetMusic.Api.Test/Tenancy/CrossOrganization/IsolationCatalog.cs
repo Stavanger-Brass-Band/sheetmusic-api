@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Parts;
 using SheetMusic.Api.Test.Infrastructure.Authentication;
@@ -183,6 +184,13 @@ public static class IsolationCatalog
         // --- Users and musicians: users are global, management only reaches members of the caller's organizations ---
         new ListCase("GET musicians", "roster", c => Get("musicians")),
         new ListCase("GET users", "all", c => Get("users"), w => w.TargetUser.User.Identifier.ToString()),
+        new ForeignIdCase("GET users", "X-Band-Id of other organization", async c =>
+        {
+            var request = await Get("users");
+            request.Headers.Add(ActiveBandScope.HeaderName, c.Target.BandId.ToString());
+            return request;
+        }),
+        new CustomCase("GET users", "X-Band-Id where the Admin is only a member lists nobody", ListUsersInNonAdminBandAsync),
         new ListCase("GET users/{identifier}", "me", c => Get("users/me")),
         new ForeignIdCase("GET users/{identifier}", "member of other organization", c => Get($"users/{c.Target.TargetUser.User.Identifier}")),
         new ForeignIdCase("PUT users/{identifier}", "member of other organization",
@@ -299,6 +307,41 @@ public static class IsolationCatalog
     /// organization's parts, and isolation is enforced when searching. So: org B can't trigger it, and after a real rebuild
     /// neither organization can find the other's parts.
     /// </summary>
+    private static async Task ListUsersInNonAdminBandAsync(CrossOrganizationFixture fixture)
+    {
+        var caller = new TestUser
+        {
+            Identifier = Guid.NewGuid(),
+            Name = "Admin here, member there",
+            Email = $"admin-and-member-{Guid.NewGuid():N}@isolation.test",
+            Password = "IntgTest123!"
+        };
+        using var scope = fixture.Factory.Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var user = caller.AsApplicationUser();
+        (await userManager.CreateAsync(user, caller.Password)).Succeeded.Should().BeTrue();
+        try
+        {
+            db.Memberships.AddRange(
+                new Membership { Id = Guid.NewGuid(), UserId = user.Id, OrganizationId = fixture.OrgA.OrganizationId, Role = Roles.Admin },
+                new Membership { Id = Guid.NewGuid(), UserId = user.Id, OrganizationId = fixture.OrgB.OrganizationId, BandId = fixture.OrgB.BandId, Role = Roles.Musikant });
+            await db.SaveChangesAsync();
+
+            var request = WithApiVersion(new HttpRequestMessage(HttpMethod.Get, "users"));
+            request.Headers.Add(ActiveBandScope.HeaderName, fixture.OrgB.BandId.ToString());
+            var response = await fixture.CreateClient(caller).SendAsync(request);
+
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            (await response.Content.ReadAsStringAsync()).Should().Be("[]", "the header must not add users of an organization the caller doesn't administer");
+        }
+        finally
+        {
+            // The fixture is shared: later list cases must not see this user.
+            (await userManager.DeleteAsync(user)).Succeeded.Should().BeTrue();
+        }
+    }
+
     private static async Task RebuildPartIndexAsync(CrossOrganizationFixture fixture)
     {
         var index = fixture.Factory.FakeIndexAdmin;
