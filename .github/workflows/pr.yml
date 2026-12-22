@@ -4,6 +4,11 @@ on:
   # No branch filter: stacked pull requests target other branches and need tests too.
   pull_request:
 
+# github.ref is refs/pull/<number>/merge here, so only runs for the same pull request cancel each other.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     name: Build and test
@@ -20,6 +25,15 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
+      # setup-dotnet's built-in cache requires packages.lock.json, which this repo doesn't have.
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/Directory.*.props', 'nuget.config', '**/global.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
       - name: Restore packages
         run: dotnet restore src/SheetMusic.slnx
 
@@ -27,4 +41,11 @@ jobs:
         run: dotnet build src/SheetMusic.slnx --configuration Release --no-restore
 
       - name: Run integration tests
-        run: dotnet test src/SheetMusic.Api.Test/SheetMusic.Api.Test.csproj --configuration Release
+        run: dotnet test src/SheetMusic.Api.Test/SheetMusic.Api.Test.csproj --configuration Release --no-build --logger trx --results-directory TestResults
+
+      - name: Upload test results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-results
+          path: TestResults/*.trx
