@@ -1,5 +1,6 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SheetMusic.Api.Database;
@@ -1531,6 +1532,66 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         (await GetMembershipsAsync(Guid.Empty)).Should().BeEmpty();
         using var scope = factory.Services.CreateScope();
         (await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByEmailAsync(email)).Should().BeNull();
+    }
+
+    [Theory]
+    [InlineData(256, HttpStatusCode.Created)]
+    [InlineData(257, HttpStatusCode.BadRequest)]
+    public async Task V2_Register_ShouldLimitEmailTo256Characters(int length, HttpStatusCode expected)
+    {
+        var id = Guid.NewGuid();
+        var email = EmailOfLength(length);
+
+        var response = await CreateV2Client().PostAsJsonAsync("users/register", new
+        {
+            BandId = TenantSeed.SbbBandId,
+            Id = id,
+            Name = "Long email",
+            Email = email,
+            Password = "SecurePassword123!"
+        });
+
+        response.StatusCode.Should().Be(expected);
+        using var scope = factory.Services.CreateScope();
+        var user = await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(id.ToString());
+        if (expected == HttpStatusCode.Created)
+        {
+            user!.Email.Should().Be(email);
+            return;
+        }
+
+        (await response.Content.ReadFromJsonAsync<ValidationProblemDetails>())!.Errors.Should().ContainKey("Email");
+        user.Should().BeNull();
+        (await GetMembershipsAsync(id)).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(256, HttpStatusCode.OK)]
+    [InlineData(257, HttpStatusCode.BadRequest)]
+    public async Task V2_UpdateUser_ShouldLimitEmailTo256Characters(int length, HttpStatusCode expected)
+    {
+        var (id, originalEmail) = await RegisterInactiveUserAsync(CreateV2Client(), "long-update");
+        var email = EmailOfLength(length);
+
+        var response = await CreateV2ClientWithTestToken(TestUser.Administrator)
+            .PutAsJsonAsync($"users/{id}", new { Name = "Renamed", Email = email });
+
+        response.StatusCode.Should().Be(expected);
+        if (expected == HttpStatusCode.BadRequest)
+            (await response.Content.ReadFromJsonAsync<ValidationProblemDetails>())!.Errors.Should().ContainKey("Email");
+
+        using var scope = factory.Services.CreateScope();
+        var user = await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(id.ToString());
+        var saved = expected == HttpStatusCode.OK
+            ? new { Email = email, UserName = email, DisplayName = "Renamed" }
+            : new { Email = originalEmail, UserName = originalEmail, DisplayName = "long-update" };
+        user.Should().BeEquivalentTo(saved);
+    }
+
+    private static string EmailOfLength(int length)
+    {
+        var suffix = $"-{Guid.NewGuid():N}@user.com";
+        return new string('a', length - suffix.Length) + suffix;
     }
 
     private async Task<List<Membership>> GetMembershipsAsync(Guid userId)
