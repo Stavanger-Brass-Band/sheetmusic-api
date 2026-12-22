@@ -137,7 +137,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <param name="identifier">The guid of the user to update</param>
     /// <param name="request">The updated user details</param>
     /// <response code="200">User was updated successfully</response>
-    /// <response code="400">Unable to identify the authenticated user, <c>name</c> is longer than 200 characters, the new email is invalid or already in use,
+    /// <response code="400">Unable to identify the authenticated user, the name or email is blank (omit a field to
+    /// leave it unchanged), <c>name</c> is longer than 200 characters, the new email is invalid or already in use,
     /// or the new password does not meet the requirements returned by <c>GET users/password-requirements</c>
     /// (<see cref="PasswordRequirementsNotMetError"/>).</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>

@@ -17,6 +17,13 @@ public class UpdateUserRequest
     {
         public Validator()
         {
+            // Null means "leave unchanged"; an explicit blank value is an error.
+            RuleFor(r => r.Name)
+                .NotEmpty().WithMessage("Name cannot be blank. Omit it to leave it unchanged.")
+                .When(r => r.Name is not null);
+            RuleFor(r => r.Email)
+                .NotEmpty().WithMessage("Email cannot be blank. Omit it to leave it unchanged.")
+                .When(r => r.Email is not null);
             RuleFor(r => r.Name)
                 .MaximumLength(ApplicationUser.NameMaxLength).WithMessage($"User name cannot be longer than {ApplicationUser.NameMaxLength} characters");
             // The Identity e-mail and user name columns are nvarchar(256), and Identity does not check the length.
