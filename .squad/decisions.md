@@ -135,6 +135,7 @@ validation for non-nullable types are off. Check required input with a FluentVal
   `IIndexAdminService.ClearIndexAsync` is gone, and `BuildPartIndex` is no longer an `IgnoreQueryFilters` path.
 - Documents without `organizationId` that match none of the organization's parts are left in place (never searchable).
 - Parts should not be changed while a rebuild runs; if they are, a further rebuild repairs the index.
+
 ### 2026-12-22: Blob cleanup around serializable writes (#667)
 
 **What:** Upload blobs before `ExecuteSerializableAsync` and delete superseded ones after it returns. When the write
