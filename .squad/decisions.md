@@ -95,6 +95,14 @@ cascades. The in-memory provider runs without a transaction, so concurrency can 
 - **Why:** An organization whose only Admin was inactive needed a database change to recover.
 - **Accepted:** `Inactive` is account-wide, so reactivation also restores access in other organizations.
 
+### 2026-12-22: OpenAPI responses are declared with attributes (#593)
+
+- **By:** Gillespie (API Dev)
+- **What:** Controller actions declare their success code and errors with `[ProducesResponseType]` (or a typed `[Produces]` for 200); XML `<response>` comments supply descriptions. `PipelineResponsesOperationTransformer` adds 401, 403 (policy/roles) and 429.
+  - Errors thrown below the action must be declared too: 424 on operations that read or write blob storage. A second plain-text body for a status uses `[AlsoProducesPlainText]`.
+  - `OpenApiResponseDocumentationTests` holds the tables: add new 201/204 actions and new blob-storage operations there.
+- **Why:** ApiExplorer ignores XML comments, and success codes can only be stated truthfully per action.
+
 ## Governance
 
 - All meaningful changes require team consensus

@@ -46,8 +46,11 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="204">Index was rebuilt successfully</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User does not have required privileges (Administrator)</response>
+    /// <response code="404">The caller's organization was not found, or the caller is not a member of it</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPost("parts/index")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult> BuildPartIndex()
     {
         // The part index is global across organizations (#511), so rebuilding it is a platform (SBB) operation.
@@ -70,6 +73,9 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpGet("parts")]
+    [ProducesResponseType<List<ApiPart>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<List<ApiPart>>> GetPartList([FromQuery] ODataQueryParams queryParams)
     {
         var unsupportedExpands = queryParams.Expand
@@ -97,6 +103,10 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="500">The search service is unavailable or rejected the query</response>
     /// <param name="cancellationToken">Cancelled when the caller aborts the request</param>
     [HttpGet("parts/index")]
+    [ProducesResponseType<ApiPart>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status500InternalServerError)]
     public async Task<ActionResult<ApiPart>> SearchForPartInIndex(string searchTerm, CancellationToken cancellationToken)
     {
         var part = await mediator.Send(new SearchForPart(searchTerm), cancellationToken);
@@ -118,6 +128,10 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpPost("parts")]
+    [ProducesResponseType<ApiPart>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ApiPart>> AddNewPart(PartRequest request)
     {
         // Parts are created in the active band's organization or the user's only one (see AddPart).
@@ -143,6 +157,8 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpGet("parts/{partIdentifier}")]
+    [ProducesResponseType<ApiPart>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ApiPart>> GetPart(string partIdentifier)
     {
         var part = await mediator.Send(new GetMusicPart(partIdentifier));
@@ -167,6 +183,10 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpPut("parts/{partIdentifier}")]
+    [ProducesResponseType<ApiPart>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ApiPart>> UpdatePart(string partIdentifier, PartRequest request)
     {
         var part = await mediator.Send(new GetMusicPart(partIdentifier));
@@ -198,6 +218,9 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpDelete("parts/{partIdentifier}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult> DeletePart(string partIdentifier)
     {
         var part = await mediator.Send(new GetMusicPart(partIdentifier));
@@ -224,6 +247,10 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpPost("parts/{partIdentifier}/aliases")]
+    [ProducesResponseType<ApiPart>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ApiPart>> AddAlias(string partIdentifier, string alias)
     {
         var part = await mediator.Send(new GetMusicPart(partIdentifier));
@@ -262,6 +289,8 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpDelete("parts/{partIdentifier}/aliases/{alias}")]
+    [ProducesResponseType<ApiPart>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ApiPart>> DeleteAliasFromPart(string partIdentifier, string alias)
     {
         var part = await mediator.Send(new GetMusicPart(partIdentifier));

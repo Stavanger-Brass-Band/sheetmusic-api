@@ -19,6 +19,8 @@ using SheetMusic.Api.Users.RequestModels;
 using SheetMusic.Api.Users.Services;
 using SheetMusic.Api.Users.ViewModels;
 using System;
+using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Net;
 using System.Security.Claims;
@@ -47,6 +49,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicies.Token)]
     [ProducesResponseType(typeof(ApiAccessTokens), (int)HttpStatusCode.OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [HttpPost("token")]
     public async Task<IActionResult> AuthenticateAsync([FromForm] LoginRequest request)
     {
@@ -71,6 +74,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// returned by <c>GET users/password-requirements</c> produces a <see cref="PasswordRequirementsNotMetError"/></response>
     [AllowAnonymous]
     [HttpPost("users/register")]
+    [ProducesResponseType<ApiUser>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> RegisterAsync([FromBody] UserRequest request)
     {
         var bandId = request.BandId!.Value;
@@ -118,6 +123,10 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="403">Forbidden. Only the user themselves or an Administrator can update the password</response>
     /// <response code="404">User not found</response>
     [HttpPut("users/{identifier}")]
+    [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> UpdateUser(Guid identifier, [FromBody] UpdateUserRequest request)
     {
         await mediator.Send(new UpdateUser(identifier, User, request));
@@ -135,12 +144,18 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="409">Another request changed this profile picture; retry the operation.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="403">The caller is neither the user nor an Administrator.</response>
-    /// <response code="409">Another request changed this profile picture; retry the operation.</response>
     /// <response code="404">User not found.</response>
+    /// <response code="424">The picture could not be stored in blob storage.</response>
     [Consumes("multipart/form-data")]
     [RequestSizeLimit(ProfilePictureProcessor.MaxFileSize)]
     [RequestFormLimits(MultipartBodyLengthLimit = ProfilePictureProcessor.MaxFileSize)]
     [HttpPut("users/{identifier:guid}/profile-picture")]
+    [ProducesResponseType<ApiProfilePicture>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<ActionResult<ApiProfilePicture>> UploadProfilePictureAsync(Guid identifier, [FromForm] ProfilePictureUploadRequest request, CancellationToken cancellationToken)
     {
         if (request.File is null || request.File.Length == 0)
@@ -159,7 +174,12 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="200">The processed WebP profile picture.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="404">User or profile picture not found.</response>
+    /// <response code="424">The picture could not be read from blob storage.</response>
     [HttpGet("users/{identifier:guid}/profile-picture")]
+    [ProducesResponseType<Stream>(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(void), StatusCodes.Status304NotModified)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> GetProfilePictureAsync(Guid identifier, CancellationToken cancellationToken)
     {
         if (await access.AuthorizeAsync(User, identifier, UserAccessLevel.SharedOrganization, allowSelf: true, cancellationToken) == UserAccessResult.NotFound)
@@ -188,6 +208,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="403">The caller is neither the user nor an Administrator.</response>
     /// <response code="404">User or profile picture not found.</response>
     [HttpDelete("users/{identifier:guid}/profile-picture")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> RemoveProfilePictureAsync(Guid identifier, CancellationToken cancellationToken)
     {
         await mediator.Send(new RemoveProfilePicture(identifier, User), cancellationToken);
@@ -216,6 +241,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="200">A privacy-reduced list of active musicians with assigned parts and roles</response>
     /// <response code="401">Authorization header is invalid or missing</response>
     [HttpGet("musicians")]
+    [ProducesResponseType<IReadOnlyList<ApiMusician>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<IReadOnlyList<ApiMusician>>> GetMusiciansAsync(CancellationToken cancellationToken)
     {
         var musicians = await mediator.Send(new GetMusicianCollection(), cancellationToken);
@@ -233,6 +260,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="404">The X-Band-Id band is malformed, unknown or unreachable</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpGet("users")]
+    [ProducesResponseType<ApiUserDetail[]>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetAll()
     {
         var users = await mediator.Send(new GetUserCollection([.. access.AdminOrganizationIds]));
@@ -274,6 +303,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="404">User not found</response>
     [ProducesResponseType(typeof(ApiUserDetail), (int)HttpStatusCode.OK)]
     [HttpGet("users/{identifier}")]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(void), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetByIdAsync(string identifier, [FromServices] ITenantContext tenantContext)
     {
         if (identifier == "me")
@@ -315,6 +347,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="404">The band, user or one or more parts were not found in the band's organization</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPut("users/{id}/parts")]
+    [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> AssignPartsAsync(Guid id, [FromBody] AssignPartsToUserRequest request, [FromQuery] Guid? bandId)
     {
         // The musician lives in the requested band (bandId query), else the active band (X-Band-Id, or the caller's
@@ -355,6 +390,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="404">User not found</response>
     [Authorize(AuthPolicy.ManageUserAccounts)]
     [HttpPut("users/{id}/activate")]
+    [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> ActivateUserAsync(Guid id)
     {
         if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
@@ -375,6 +413,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="404">User not found</response>
     [Authorize(AuthPolicy.ManageUserAccounts)]
     [HttpPut("users/{id}/deactivate")]
+    [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> DeactivateUserAsync(Guid id)
     {
         if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
@@ -397,6 +438,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="404">The band, organization or user is not in the caller's organizations</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPut("users/{id}/roles")]
+    [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> AssignRoleAsync(Guid id, [FromBody] AssignRoleRequest request)
     {
         var (organizationId, denied) = await AuthorizeRoleScopeAsync(request.BandId, request.OrganizationId);
@@ -422,9 +466,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="409">The user is the only Admin of an organization that still has bands, sets, parts,
     /// categories or other members</response>
     [Authorize(AuthPolicy.Admin)]
-    [ProducesResponseType((int)HttpStatusCode.NoContent)]
-    [ProducesResponseType((int)HttpStatusCode.Conflict)]
     [HttpDelete("users/{id}/roles/{roleName}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> RemoveRoleAsync(Guid id, string roleName, [FromQuery] Guid? bandId, [FromQuery] Guid? organizationId)
     {
         if (!RoleScope.IsValid(roleName, bandId, organizationId))
@@ -454,6 +500,9 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="404">The band is not in the caller's organizations, or no account has that e-mail</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPost("users/memberships")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> AddMemberAsync([FromBody] AddMemberRequest request)
     {
         var (organizationId, denied) = await AuthorizeRoleScopeAsync(request.BandId, null);
@@ -477,9 +526,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="409">Hard delete only: the user is the only Admin of an organization that still has bands,
     /// sets, parts, categories or other members. Nothing is changed</response>
     [Authorize(AuthPolicy.ManageUserAccounts)]
-    [ProducesResponseType((int)HttpStatusCode.NoContent)]
-    [ProducesResponseType((int)HttpStatusCode.Conflict)]
     [HttpDelete("users/{id}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> DeleteUserAsync(Guid id, [FromQuery] bool hardDelete = false)
     {
         if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
@@ -498,6 +549,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     [AllowAnonymous]
     [EnableRateLimiting(RateLimitPolicies.ForgotPassword)]
     [HttpPost("users/forgot-password")]
+    [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ForgotPasswordAsync([FromBody] ForgotPasswordRequest request)
     {
         await mediator.Send(new RequestPasswordReset(request.Email));
@@ -512,6 +565,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="400">The reset token is invalid or expired</response>
     [AllowAnonymous]
     [HttpPost("users/reset-password")]
+    [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ResetPasswordAsync([FromBody] ResetPasswordRequest request)
     {
         await mediator.Send(new ResetPassword(request.Email, request.Token, request.NewPassword));
