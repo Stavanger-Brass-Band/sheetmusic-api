@@ -1,6 +1,9 @@
 using FluentAssertions;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.DependencyInjection;
+using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Parts;
+using SheetMusic.Api.Test.Infrastructure.Authentication;
 using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Collections.Generic;
@@ -60,6 +63,9 @@ public static class IsolationCatalog
         // --- Organizations and bands ---
         new ExemptCase("POST organizations",
             "Restricted to the PlatformAdmin role (no tenant-scoped caller can create organizations); creates a new, empty organization."),
+        new ForeignIdCase("POST organizations/{organizationId:guid}/admins", "appoint own member in other organization",
+            c => Json(HttpMethod.Post, $"organizations/{c.Target.OrganizationId}/admins", new { UserId = c.Caller.TargetUser.User.Identifier })),
+        new CustomCase("POST organizations/{organizationId:guid}/admins", "platform admin cannot appoint into an organization that has an Admin", AppointIntoEstablishedOrganizationsAsync),
         new ExemptCase("GET organizations/by-slug/{slug}",
             "Anonymous, rate-limited public profile (name, short name, logo version) for the login page; resolved by public slug, no tenant data."),
         new ExemptCase("GET organizations/by-slug/{slug}/logo",
@@ -260,6 +266,32 @@ public static class IsolationCatalog
     {
         var response = await context.Client.SendAsync(WithApiVersion(new HttpRequestMessage(HttpMethod.Get, $"{Sets}/{context.Caller.SetId}/zip/token")));
         return response.IsSuccessStatusCode ? (await response.Content.ReadAsStringAsync()).Trim('"') : "no-token";
+    }
+
+    private static async Task AppointIntoEstablishedOrganizationsAsync(CrossOrganizationFixture fixture)
+    {
+        var platformAdmin = new TestUser
+        {
+            Identifier = Guid.NewGuid(),
+            Name = "Isolation platform admin",
+            Email = $"platform-{Guid.NewGuid():N}@isolation.test",
+            Password = "IntgTest123!"
+        };
+        using var scope = fixture.Factory.Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var appUser = platformAdmin.AsApplicationUser();
+        (await userManager.CreateAsync(appUser, platformAdmin.Password)).Succeeded.Should().BeTrue();
+        (await userManager.AddToRoleAsync(appUser, Roles.PlatformAdmin)).Succeeded.Should().BeTrue();
+
+        var client = fixture.CreateClient(platformAdmin);
+        foreach (var world in new[] { fixture.OrgA, fixture.OrgB })
+        {
+            var response = await client.SendAsync(WithApiVersion(await Json(HttpMethod.Post,
+                $"organizations/{world.OrganizationId}/admins", new { UserId = platformAdmin.Identifier })));
+
+            response.StatusCode.Should().Be(HttpStatusCode.Conflict, world.Label);
+            (await client.SendAsync(WithApiVersion(await Get($"{Sets}/{world.SetId}")))).StatusCode.Should().Be(HttpStatusCode.NotFound, world.Label);
+        }
     }
 
     /// <summary>
