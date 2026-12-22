@@ -22,6 +22,8 @@ public partial class IgnoreQueryFiltersGuardTests
         @"BlobStorage\NoteBlobCopyJob.cs",
         // Rebuild of the still-global part search index (#511).
         @"Parts\Commands\BuildPartIndex.cs",
+        // Platform admin, who is not a member: emptiness check before deleting an organization (#589).
+        @"Organizations\Commands\DeleteOrganization.cs",
     ];
 
     [GeneratedRegex(@"\.\s*IgnoreQueryFilters\s*\(")]

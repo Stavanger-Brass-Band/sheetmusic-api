@@ -84,6 +84,16 @@ public static class IsolationCatalog
             c => Json(HttpMethod.Put, $"organizations/{c.Target.OrganizationId}/bands/{c.Target.BandId}", new { Name = "Renamed", ShortName = "RN" })),
         new ForeignIdCase("PUT organizations/{organizationId:guid}/bands/{bandId:guid}", "own organization, other band",
             c => Json(HttpMethod.Put, $"organizations/{c.Caller.OrganizationId}/bands/{c.Target.BandId}", new { Name = "Renamed", ShortName = "RN" })),
+        new ForeignIdCase("DELETE organizations/{organizationId:guid}/bands/{bandId:guid}", "other organization and band",
+            c => Send(HttpMethod.Delete, $"organizations/{c.Target.OrganizationId}/bands/{c.Target.BandId}")),
+        new ForeignIdCase("DELETE organizations/{organizationId:guid}/bands/{bandId:guid}", "own organization, other band",
+            c => Send(HttpMethod.Delete, $"organizations/{c.Caller.OrganizationId}/bands/{c.Target.BandId}")),
+        new ForeignIdCase("DELETE organizations/{organizationId:guid}", "other organization",
+            c => Send(HttpMethod.Delete, $"organizations/{c.Target.OrganizationId}")),
+        new ForeignIdCase("PUT organizations/{organizationId:guid}/deactivate", "other organization",
+            c => Send(HttpMethod.Put, $"organizations/{c.Target.OrganizationId}/deactivate")),
+        new ForeignIdCase("PUT organizations/{organizationId:guid}/activate", "other organization",
+            c => Send(HttpMethod.Put, $"organizations/{c.Target.OrganizationId}/activate")),
 
         // --- Parts ---
         new ListCase("GET parts", "all", c => Get("parts"), w => w.PartId.ToString()),
