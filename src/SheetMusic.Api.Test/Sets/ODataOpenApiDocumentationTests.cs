@@ -144,7 +144,7 @@ public class ODataOpenApiDocumentationTests(SheetMusicWebAppFactory factory) : I
     [InlineData("2.0", "AssignRoleRequest", "roleName")]
     [InlineData("2.0", "CreateOrganizationRequest", "name shortName slug")]
     [InlineData("2.0", "UpdateOrganizationRequest", "name shortName")]
-    [InlineData("2.0", "UserRequest", "email password bandId")]
+    [InlineData("2.0", "UserRequest", "name email password bandId")]
     [InlineData("2.0", "AddMemberRequest", "bandId")]
     [InlineData("2.0", "ForgotPasswordRequest", "email")]
     [InlineData("2.0", "ResetPasswordRequest", "email token newPassword")]

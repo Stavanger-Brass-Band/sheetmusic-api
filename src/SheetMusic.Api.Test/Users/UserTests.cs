@@ -254,6 +254,32 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
     }
 
     [Theory]
+    [InlineData("Name", null)]
+    [InlineData("Name", "")]
+    [InlineData("Name", "   ")]
+    [InlineData("Email", null)]
+    [InlineData("Email", "")]
+    [InlineData("Email", "   ")]
+    public async Task V2_RegisterUser_ShouldReturnBadRequest_AndSaveNothing_WhenNameOrEmailIsBlank(string field, string? value)
+    {
+        var id = Guid.NewGuid();
+
+        var response = await CreateV2Client().PostAsJsonAsync("users/register", new
+        {
+            BandId = TenantSeed.SbbBandId,
+            Id = id,
+            Name = field == "Name" ? value : "Blank Field User",
+            Email = field == "Email" ? value : $"blank-{id:N}@user.com",
+            Password = "SecurePassword123!"
+        });
+
+        await response.ShouldBeValidationProblemForAsync(field);
+        (await GetMembershipsAsync(id)).Should().BeEmpty();
+        using var scope = factory.Services.CreateScope();
+        (await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(id.ToString())).Should().BeNull();
+    }
+
+    [Theory]
     [InlineData(200, HttpStatusCode.Created)]
     [InlineData(201, HttpStatusCode.BadRequest)]
     public async Task V2_RegisterUser_ShouldLimitNameLength(int length, HttpStatusCode expected)

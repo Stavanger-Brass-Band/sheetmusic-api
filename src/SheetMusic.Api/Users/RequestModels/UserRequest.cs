@@ -15,7 +15,9 @@ public class UserRequest
     /// <summary>
     /// The user's display name. At most 200 characters.
     /// </summary>
+    [DocumentedAsRequired]
     public string Name { get; set; } = null!;
+
     [DocumentedAsRequired]
     public string Email { get; set; } = null!;
 
@@ -37,9 +39,12 @@ public class UserRequest
             RuleFor(r => r.Id)
                 .NotEqual(Guid.Empty).WithMessage("id cannot be empty. Omit it to have one generated.");
             RuleFor(r => r.Name)
+                .NotEmpty().WithMessage("Name is required.")
                 .MaximumLength(ApplicationUser.NameMaxLength).WithMessage($"User name cannot be longer than {ApplicationUser.NameMaxLength} characters");
             // The Identity e-mail and user name columns are nvarchar(256), and Identity does not check the length.
-            RuleFor(r => r.Email).MaximumLength(256);
+            RuleFor(r => r.Email)
+                .NotEmpty().WithMessage("Email is required.")
+                .MaximumLength(256);
             // NotNull, not NotEmpty: an empty password is left to Identity, which reports the failed requirements.
             RuleFor(r => r.Password)
                 .NotNull().WithMessage("Password is required.");
