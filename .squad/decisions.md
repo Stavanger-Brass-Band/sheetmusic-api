@@ -141,6 +141,11 @@ commit must not leave a row pointing at a deleted blob.
 **By:** Gillespie (user decision by Leif Bjarte Johansson)
 **What:** Own password change, admin change and forgot-password reset sign the user out everywhere, including the current session. Any new password-writing path must call `db.RevokeRefreshTokensAsync` after the write, inside the same `db.ExecuteSerializableAsync` operation. No schema or contract change; access tokens live until they expire.
 
+### 2026-12-22: Deactivation and reactivation revoke refresh tokens (#672)
+**By:** Gillespie
+**What:** Deactivation, soft delete and inactive->active reactivation call `db.RevokeRefreshTokensAsync` after the user write, inside the same `db.ExecuteSerializableAsync` operation. New paths that change `ApplicationUser.Inactive` must do the same.
+**Why:** `Inactive` alone only blocks tokens until reactivation; revoking on reactivation covers accounts deactivated before #672.
+
 ## Governance
 
 - All meaningful changes require team consensus
