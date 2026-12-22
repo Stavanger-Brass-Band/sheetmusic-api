@@ -174,6 +174,14 @@ still be viewed, replaced and removed. Repair: `docs/runbooks/677-cross-organiza
 **Why:** Both foreign keys cascade on delete, so a filtered check let cross-organization links be removed silently.
 An in-use check that guards a cascading delete must see every row the cascade would remove.
 
+### 2026-12-22: Hard delete of a user removes musician records (#651)
+
+**By:** Gillespie (API Dev), decided by Leif Bjarte Johansson
+
+**What:** `DELETE /users/{id}?hardDelete=true` deletes the user's `Musician` records and their `MusicianMusicPart` assignments in all organizations, instead of detaching them. Parts are kept. Soft delete and leaving an organization are unchanged.
+
+**Not done:** Records already detached by earlier hard deletes are left as they are, pending a production check. No migration, backfill or cleanup.
+
 ## Governance
 
 - All meaningful changes require team consensus

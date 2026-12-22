@@ -547,7 +547,8 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
 
     /// <summary>
     /// Delete a user. Defaults to a soft delete (deactivation). Pass <paramref name="hardDelete"/>=true to permanently
-    /// remove the user. Requires Admin in every organization the user belongs to.
+    /// remove the user, including the user's musician records and part assignments in all organizations.
+    /// Requires Admin in every organization the user belongs to.
     /// </summary>
     /// <param name="id">The guid of the user to delete</param>
     /// <param name="hardDelete">If true, permanently removes the user instead of deactivating it</param>
