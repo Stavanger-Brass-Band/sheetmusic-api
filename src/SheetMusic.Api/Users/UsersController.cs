@@ -466,12 +466,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="409">The user is the only Admin of an organization that still has bands, sets, parts,
     /// categories or other members</response>
     [Authorize(AuthPolicy.Admin)]
-    [ProducesResponseType((int)HttpStatusCode.NoContent)]
-    [ProducesResponseType((int)HttpStatusCode.Conflict)]
     [HttpDelete("users/{id}/roles/{roleName}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> RemoveRoleAsync(Guid id, string roleName, [FromQuery] Guid? bandId, [FromQuery] Guid? organizationId)
     {
         if (!RoleScope.IsValid(roleName, bandId, organizationId))
@@ -527,12 +526,11 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="409">Hard delete only: the user is the only Admin of an organization that still has bands,
     /// sets, parts, categories or other members. Nothing is changed</response>
     [Authorize(AuthPolicy.ManageUserAccounts)]
-    [ProducesResponseType((int)HttpStatusCode.NoContent)]
-    [ProducesResponseType((int)HttpStatusCode.Conflict)]
     [HttpDelete("users/{id}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> DeleteUserAsync(Guid id, [FromQuery] bool hardDelete = false)
     {
         if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
