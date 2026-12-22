@@ -40,6 +40,9 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="200">A list of projects matching filter, or all projects. Empty list if no matching results</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     [HttpGet("projects")]
+    [ProducesResponseType<List<ApiProject>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<List<ApiProject>>> GetProjects([FromQuery] ODataQueryParams? query)
     {
         var projects = await mediator.Send(new GetProjectCollection(query));
@@ -55,6 +58,9 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="404">Project not found</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     [HttpGet("projects/{projectIdentifier}")]
+    [ProducesResponseType<ApiProject>(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(void), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ApiProject>> GetProject(string projectIdentifier)
     {
         var project = await mediator.Send(new GetProject(projectIdentifier));
@@ -73,6 +79,9 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="404">Project not found</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     [HttpGet("projects/{projectIdentifier}/sets")]
+    [ProducesResponseType<List<ApiSet>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(void), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<List<ApiSet>>> GetSetsForProject(string projectIdentifier)
     {
         var project = await mediator.Send(new GetProject(projectIdentifier));
@@ -96,6 +105,9 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
     [HttpPost("projects")]
+    [ProducesResponseType<ApiProject>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ApiProject>> CreateNewProject([FromBody] NewProjectRequest request)
     {
         // Projects are created in the active band (X-Band-Id, or the user's only band), so that is the band the user must manage.
@@ -123,6 +135,9 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
     [HttpPost("projects/{projectIdentifier}/sets")]
+    [ProducesResponseType<List<ApiSet>>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<List<ApiSet>>> AssignSetToProject(string projectIdentifier, [FromBody] SetCollectionRequest request)
     {
         var project = await mediator.Send(new GetProject(projectIdentifier));
@@ -162,6 +177,9 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
     [HttpDelete("projects/{projectIdentifier}/sets/")]
+    [ProducesResponseType<List<ApiSet>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<List<ApiSet>>> UnassignSetFromProject(string projectIdentifier, [FromBody] SetCollectionRequest request)
     {
         var project = await mediator.Send(new GetProject(projectIdentifier));
@@ -193,6 +211,8 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
     [HttpDelete("projects/{projectIdentifier}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult> DeleteProject(string projectIdentifier)
     {
         if (await AuthorizeManageProjectAsync(await mediator.Send(new GetProject(projectIdentifier)), projectIdentifier) is { } denied)
@@ -216,6 +236,9 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
     [HttpPut("projects/{projectIdentifier}")]
+    [ProducesResponseType<ApiProject>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<ApiProject>> UpdateProject(string projectIdentifier, UpdateProjectRequest request)
     {
         if (await AuthorizeManageProjectAsync(await mediator.Send(new GetProject(projectIdentifier)), projectIdentifier) is { } denied)

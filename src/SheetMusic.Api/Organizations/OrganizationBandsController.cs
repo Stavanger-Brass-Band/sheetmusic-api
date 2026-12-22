@@ -35,6 +35,8 @@ public class OrganizationBandsController(IMediator mediator, IAuthorizationServi
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="404">Organization not found among the caller's organizations</response>
     [HttpGet("organizations/{organizationId:guid}/bands")]
+    [ProducesResponseType<List<ApiBand>>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<List<ApiBand>>> GetBands(Guid organizationId)
     {
         if (!tenant.OrganizationIds.Contains(organizationId))
@@ -57,6 +59,10 @@ public class OrganizationBandsController(IMediator mediator, IAuthorizationServi
     /// <response code="404">Organization not found among the caller's organizations</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPost("organizations/{organizationId:guid}/bands")]
+    [ProducesResponseType<ApiBand>(StatusCodes.Status201Created)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ApiBand>> AddBand(Guid organizationId, BandRequest request)
     {
         if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(organizationId), TenantRoleRequirement.Admin, $"organizations/{organizationId}") is { } denied)
@@ -80,6 +86,10 @@ public class OrganizationBandsController(IMediator mediator, IAuthorizationServi
     /// <response code="404">Organization or band not found</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPut("organizations/{organizationId:guid}/bands/{bandId:guid}")]
+    [ProducesResponseType<ApiBand>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ApiBand>> UpdateBand(Guid organizationId, Guid bandId, BandRequest request)
     {
         if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(organizationId), TenantRoleRequirement.Admin, $"organizations/{organizationId}") is { } denied)
@@ -104,8 +114,6 @@ public class OrganizationBandsController(IMediator mediator, IAuthorizationServi
     [Authorize(AuthPolicy.Admin)]
     [HttpDelete("organizations/{organizationId:guid}/bands/{bandId:guid}")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
-    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
-    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> DeleteBand(Guid organizationId, Guid bandId, CancellationToken cancellationToken)
