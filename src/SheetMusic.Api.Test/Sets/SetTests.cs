@@ -154,35 +154,42 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         await response.ShouldBeValidationProblemForAsync("file");
     }
 
+    public static TheoryData<string?, string, string> RejectedMultipartRequests => new()
+    {
+        // No content type means the request is sent without a body.
+        { null, "", "Not a multipart request" },
+        { "multipart/form-data; boundary=b", "--b\r\nContent-Disposition: form-data; name=\"notTheFile\"\r\n\r\nvalue\r\n--b--\r\n", "No filename defined." },
+        { "multipart/form-data; boundary=b", "--b--\r\n", "No sections in multipart defined" },
+        { "multipart/form-data; boundary=b", "--b\r\nContent-Type: text/plain\r\n\r\nvalue\r\n--b--\r\n", "No content disposition in multipart defined" },
+        { "multipart/form-data", "----\r\n", "Missing content-type boundary." },
+        { $"multipart/form-data; boundary={new string('a', 129)}", "", "Multipart boundary length limit 128 exceeded." },
+        { $"multipart/form-data; boundary={new string('a', 5000)}", "", "Multipart boundary length limit 128 exceeded." },
+        { "multipart/form-data; boundary=a b", "", "Invalid content type." },
+    };
+
     [Theory]
-    [InlineData(null)]
-    [InlineData(129)]
-    [InlineData(5000)]
-    public async Task Upload_ShouldReturnBadRequest_WhenBoundaryIsMissingOrTooLong(int? boundaryLength)
+    [MemberData(nameof(RejectedMultipartRequests))]
+    public async Task Upload_ShouldReturnProblemDetails_WhenMultipartRequestIsRejected(string? contentType, string payload, string detail)
     {
         var client = factory.CreateClientWithTestToken(TestUser.Administrator);
         var set = await new SetDataBuilder(client).ProvisionSingleSetAsync();
         var part = await new PartDataBuilder(client).ProvisionSinglePartAsync();
-        var boundary = boundaryLength is { } length ? new string('a', length) : null;
-        var contentType = boundary is null ? "multipart/form-data" : $"multipart/form-data; boundary={boundary}";
-        string[] endpoints =
-        [
-            $"sheetmusic/sets/{set.Id}/parts/{part.Name}/content?api-version=2.0",
-            "sheetmusic/sets/pdf?api-version=2.0",
-            $"sheetmusic/sets/{set.Id}/parts/pdf?api-version=2.0",
-        ];
 
-        foreach (var endpoint in endpoints)
+        foreach (var endpoint in V2PdfUploadEndpoints(set.Id, part.Name))
         {
-            using var content = new StringContent($"--{boundary}--\r\n");
-            content.Headers.Remove("Content-Type");
-            content.Headers.TryAddWithoutValidation("Content-Type", contentType);
+            using var content = contentType is null ? null : new ByteArrayContent(Encoding.ASCII.GetBytes(payload));
+            content?.Headers.TryAddWithoutValidation("Content-Type", contentType);
 
             var response = await client.PostAsync(endpoint, content);
 
             var body = await response.Content.ReadAsStringAsync();
             response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "{0} returned: {1}", endpoint, body);
-            body.Should().Contain("boundary");
+            response.Content.Headers.ContentType!.MediaType.Should().Be("application/json", "{0} returned: {1}", endpoint, body);
+            var problem = JsonSerializer.Deserialize<ProblemDetails>(body, JsonDefaults.Options);
+            problem!.Status.Should().Be(StatusCodes.Status400BadRequest);
+            problem.Type.Should().Be("MultipartFileError");
+            problem.Title.Should().Be("MultipartFileError");
+            problem.Detail.Should().Be(detail);
         }
     }
 
