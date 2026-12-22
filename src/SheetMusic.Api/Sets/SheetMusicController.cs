@@ -642,6 +642,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [AlsoProducesPlainText(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> AddPartContent(string setIdentifier, string partIdentifier)
     {
@@ -705,6 +706,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="400">The uploaded file is missing or invalid, or required input is missing.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization.</response>
+    /// <response code="413">The request body is too large.</response>
     /// <response code="422">A set title could not be extracted from the PDF.</response>
     /// <response code="424">A blob storage operation failed.</response>
     /// <response code="503">Document Intelligence OCR is not configured or unavailable.</response>
@@ -722,6 +724,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [AlsoProducesPlainText(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
     [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
@@ -751,6 +754,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization.</response>
     /// <response code="404">The set was not found.</response>
+    /// <response code="413">The request body is too large.</response>
     /// <response code="424">A blob storage operation failed.</response>
     /// <response code="503">Document Intelligence OCR is not configured or unavailable.</response>
     [Authorize(AuthPolicy.ManageMusic)]
@@ -765,6 +769,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [AlsoProducesPlainText(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult> AddPartsFromPdf(Guid setId, CancellationToken cancellationToken)
