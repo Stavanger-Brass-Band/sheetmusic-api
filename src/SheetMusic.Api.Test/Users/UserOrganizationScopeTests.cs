@@ -544,7 +544,7 @@ public class UserHardDeleteSqlServerTests(SqlServerFixture sqlServer) : IAsyncLi
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task HardDelete_ShouldDetachMusiciansInEveryOrganization(bool callerIsPlatformAdmin)
+    public async Task HardDelete_ShouldDeleteMusiciansAndAssignmentsInEveryOrganization(bool callerIsPlatformAdmin)
     {
         var formerOrganization = NewOrganization("former");
         var callerOrganization = NewOrganization("caller");
@@ -555,7 +555,8 @@ public class UserHardDeleteSqlServerTests(SqlServerFixture sqlServer) : IAsyncLi
         List<Musician> musicians = [formerMusician];
         var bystander = NewUser();
         var bystanderMusician = NewMusician(formerOrganization, bystander);
-        bystanderMusician.MusicianMusicParts = [];
+        var sharedPart = formerMusician.MusicianMusicParts.Single().MusicPart;
+        bystanderMusician.MusicianMusicParts = [new MusicianMusicPart { Id = Guid.NewGuid(), MusicPart = sharedPart }];
         db.AddRange(bystander, bystanderMusician);
 
         if (callerIsPlatformAdmin)
@@ -584,13 +585,15 @@ public class UserHardDeleteSqlServerTests(SqlServerFixture sqlServer) : IAsyncLi
         (await db.Users.AnyAsync(u => u.Id == target.Id)).Should().BeFalse();
 
         var musicianIds = musicians.Select(m => m.Id).ToList();
-        var kept = await db.Musicians.IgnoreQueryFilters().AsNoTracking()
-            .Where(m => musicianIds.Contains(m.Id)).ToListAsync();
-        kept.Should().HaveCount(musicians.Count).And.OnlyContain(m => m.ApplicationUserId == null);
-        (await db.Set<MusicianMusicPart>().IgnoreQueryFilters().CountAsync(a => musicianIds.Contains(a.MusicianId)))
-            .Should().Be(musicians.Count);
+        (await db.Musicians.IgnoreQueryFilters().AnyAsync(m => musicianIds.Contains(m.Id))).Should().BeFalse();
+        (await db.Set<MusicianMusicPart>().IgnoreQueryFilters().AnyAsync(a => musicianIds.Contains(a.MusicianId)))
+            .Should().BeFalse();
         (await db.Musicians.IgnoreQueryFilters().AsNoTracking().SingleAsync(m => m.Id == bystanderMusician.Id))
             .ApplicationUserId.Should().Be(bystander.Id);
+        (await db.Set<MusicianMusicPart>().IgnoreQueryFilters().CountAsync(a => a.MusicianId == bystanderMusician.Id))
+            .Should().Be(1);
+        var partIds = musicians.SelectMany(m => m.MusicianMusicParts).Select(a => a.MusicPart.Id).ToList();
+        (await db.MusicParts.IgnoreQueryFilters().CountAsync(p => partIds.Contains(p.Id))).Should().Be(musicians.Count);
     }
 
     private static Organization NewOrganization(string slug) => new()

@@ -24,7 +24,7 @@ public partial class IgnoreQueryFiltersGuardTests
         @"Organizations\Commands\DeleteOrganization.cs",
         // Last-Admin guard: emptiness check that only decides a generic 409 (#602).
         @"Organizations\OrganizationAdmins.cs",
-        // Hard delete: detaches the deleted user's musicians in every organization (#634).
+        // Hard delete: deletes the deleted user's musicians in every organization (#634, #651).
         @"Users\Commands\DeleteUser.cs",
         // Platform admin, who is not a member: listing and removing invalid part files (#637).
         @"Sets\Services\StoredPartFiles.cs",
@@ -62,7 +62,7 @@ public partial class IgnoreQueryFiltersGuardTests
 
     private static string Normalize(string relativePath) => relativePath.Replace('\\', '/');
 
-    private static string FindApiSourceRoot()
+    internal static string FindApiSourceRoot()
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {

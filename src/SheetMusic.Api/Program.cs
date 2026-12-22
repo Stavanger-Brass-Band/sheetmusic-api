@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Database;
@@ -120,6 +121,8 @@ if (MigrationRunner.ShouldRunOnStartup(builder.Configuration))
     }
 }
 
+// Before the error handler, so it sees the final status code of every refused request (#683).
+app.UseMiddleware<RefusedRequestAuditMiddleware>();
 app.UseMiddleware<ErrorHandlerMiddleware>();
 
 // With ASPNETCORE_FORWARDEDHEADERS_ENABLED=true (set by Aspire on publish) ASP.NET Core already adds this
