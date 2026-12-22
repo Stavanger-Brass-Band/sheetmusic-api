@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
@@ -19,7 +20,7 @@ public class AssignPartsToUser(Guid userId, Guid bandId, Guid organizationId, IR
     public Guid OrganizationId { get; } = organizationId;
     public IReadOnlyList<Guid> PartIds { get; } = partIds;
 
-    public class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager) : IRequestHandler<AssignPartsToUser>
+    public class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager, AuditLog auditLog) : IRequestHandler<AssignPartsToUser>
     {
         public async Task Handle(AssignPartsToUser request, CancellationToken cancellationToken)
         {
@@ -55,6 +56,7 @@ public class AssignPartsToUser(Guid userId, Guid bandId, Guid organizationId, IR
             var existingAssignments = await db.Set<MusicianMusicPart>()
                 .Where(assignment => assignment.MusicianId == musician.Id)
                 .ToListAsync(cancellationToken);
+            var changed = !existingAssignments.Select(assignment => assignment.MusicPartId).ToHashSet().SetEquals(request.PartIds);
             db.RemoveRange(existingAssignments);
 
             foreach (var partId in request.PartIds)
@@ -65,6 +67,16 @@ public class AssignPartsToUser(Guid userId, Guid bandId, Guid organizationId, IR
                     MusicianId = musician.Id,
                     MusicPartId = partId
                 }, cancellationToken);
+            }
+
+            if (changed)
+            {
+                auditLog.Add(new AuditEntry(MembershipAuditActions.PartsAssigned, "user")
+                {
+                    TargetId = request.UserId,
+                    OrganizationId = request.OrganizationId,
+                    BandId = bandId
+                });
             }
 
             await db.SaveChangesAsync(cancellationToken);

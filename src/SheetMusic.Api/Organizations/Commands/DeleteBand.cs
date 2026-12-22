@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Organizations.Errors;
@@ -16,10 +17,21 @@ namespace SheetMusic.Api.Organizations.Commands;
 /// </summary>
 public record DeleteBand(Guid OrganizationId, Guid BandId) : IRequest
 {
-    public class Handler(SheetMusicContext db) : IRequestHandler<DeleteBand>
+    public class Handler(SheetMusicContext db, AuditLog auditLog) : IRequestHandler<DeleteBand>
     {
-        public Task Handle(DeleteBand command, CancellationToken cancellationToken) =>
-            db.ExecuteSerializableAsync(() => DeleteAsync(command, cancellationToken), cancellationToken);
+        public async Task Handle(DeleteBand command, CancellationToken cancellationToken)
+        {
+            try
+            {
+                await db.ExecuteSerializableAsync(() => DeleteAsync(command, cancellationToken), cancellationToken);
+            }
+            catch (BandNotEmptyError)
+            {
+                await auditLog.RecordRefusedAsync(BandAudit.Entry(BandAudit.Deleted, command.OrganizationId, command.BandId,
+                    BandAudit.NotEmptyReason));
+                throw;
+            }
+        }
 
         private async Task DeleteAsync(DeleteBand command, CancellationToken cancellationToken)
         {
@@ -38,6 +50,7 @@ public record DeleteBand(Guid OrganizationId, Guid BandId) : IRequest
             db.RemoveRange(musicians.SelectMany(m => m.MusicianMusicParts));
             db.Musicians.RemoveRange(musicians);
             db.Bands.Remove(band);
+            auditLog.Add(BandAudit.Entry(BandAudit.Deleted, command.OrganizationId, band.Id));
 
             await db.SaveChangesAsync(cancellationToken);
         }

@@ -68,7 +68,7 @@ public class DeleteConcurrencySqlServerTests(SqlServerFixture sqlServer) : IAsyn
         await using var db = CreateContext(concurrent);
 
         var deleteError = await Record.ExceptionAsync(() =>
-            new DeleteBand.Handler(db).Handle(new DeleteBand(organization.Id, band.Id), CancellationToken.None));
+            new DeleteBand.Handler(db, TestAuditLog.For(db)).Handle(new DeleteBand(organization.Id, band.Id), CancellationToken.None));
         var insertError = await Record.ExceptionAsync(() => concurrent.Insert!);
 
         AssertExactlyOneSucceeded<BandNotEmptyError>(deleteError, insertError);

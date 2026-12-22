@@ -1,6 +1,7 @@
 using MediatR;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
@@ -24,7 +25,7 @@ public class AddMember(string? email, Guid? userId, Guid organizationId, Guid ba
     public Guid OrganizationId { get; } = organizationId;
     public Guid BandId { get; } = bandId;
 
-    public class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager) : IRequestHandler<AddMember>
+    public class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager, AuditLog auditLog) : IRequestHandler<AddMember>
     {
         public async Task Handle(AddMember request, CancellationToken cancellationToken)
         {
@@ -64,6 +65,13 @@ public class AddMember(string? email, Guid? userId, Guid organizationId, Guid ba
                 OrganizationId = request.OrganizationId,
                 BandId = request.BandId,
                 Role = Roles.Musikant
+            });
+            auditLog.Add(new AuditEntry(MembershipAuditActions.MemberAdded, "user")
+            {
+                TargetId = memberId,
+                OrganizationId = request.OrganizationId,
+                BandId = request.BandId,
+                RoleName = Roles.Musikant
             });
             await db.SaveChangesAsync(cancellationToken);
         }
