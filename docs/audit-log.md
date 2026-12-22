@@ -16,7 +16,7 @@ users and organizations they describe.
 | `Outcome` | `Succeeded`, `Refused` or `Failed`, set by the writer method you call |
 | `ReasonCode` | Why it was refused or failed, e.g. `last-admin` |
 | `RoleName` | The role assigned or removed |
-| `RouteIds` | Ids beside the target, as `name=id;…`: the route values of a 403, or the part (`partId`, `replacementPartId`) of a set's part file event |
+| `RouteIds` | Ids beside the target, as `name=id;…`: the route values of a 403, the part (`partId`, `replacementPartId`) of a set's part file event, or the `categoryId` of a refused category assignment |
 | `TraceId` | Ties the event to the request's logs and traces, set by the writer |
 
 **Only ids, role names and codes.** Never names, e-mail addresses, titles, file names, IP addresses, passwords
@@ -148,6 +148,10 @@ behaves like the two methods above.
 `RecordRefusedAsync` with a more specific action or reason, the generic event is skipped.
 
 Nothing is recorded for a 401, or for the 404 given for another organization's resources.
+
+One 404 is recorded explicitly: assigning a category of another organization to a set, by a caller who can see
+both (`set.category.assigned`, `Refused`, `category-other-organization`). The event belongs to the set's
+organization.
 
 ### 5. Test it
 
