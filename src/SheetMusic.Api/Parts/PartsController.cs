@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using SheetMusic.Api.Versioning;
+using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.OData.MVC;
@@ -73,6 +74,7 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpGet("parts")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.NarrowsToOrganization)]
     [ProducesResponseType<List<ApiPart>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -128,6 +130,7 @@ public class PartsController(IMediator mediator, IAuthorizationService authoriza
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [HttpPost("parts")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.PicksOrganization)]
     [ProducesResponseType<ApiPart>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

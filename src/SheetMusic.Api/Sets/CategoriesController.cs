@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using SheetMusic.Api.Versioning;
+using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Sets.Commands;
@@ -38,6 +39,7 @@ public class CategoriesController(IMediator mediator, IAuthorizationService auth
     /// <response code="200">A list of categories matching filter, or all categories. Empty list if no matching results</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     [HttpGet("categories")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.NarrowsToOrganization)]
     [ProducesResponseType<List<ApiCategory>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -80,13 +82,14 @@ public class CategoriesController(IMediator mediator, IAuthorizationService auth
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpPost("categories")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.PicksOrganization)]
     [ProducesResponseType<ApiCategory>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<ApiCategory>> AddNewCategory(CategoryRequest request)
     {
-        // Categories are created in Stavanger Brass Band (see AddCategory).
+        // Authorize against the organization AddCategory will create the category in.
         if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(bandScope.GetWriteOrganizationId()), TenantRoleRequirement.ManageMusic, "categories") is { } denied)
             return denied;
 
