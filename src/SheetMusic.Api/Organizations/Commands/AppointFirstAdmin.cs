@@ -7,6 +7,7 @@ using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Email;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Organizations.Errors;
+using SheetMusic.Api.Users;
 using SheetMusic.Api.Users.Authorization;
 using SheetMusic.Api.Users.Errors;
 using System;
@@ -33,7 +34,7 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
     public string? Name { get; } = name;
 
     public sealed class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager, IEmailSender emailSender,
-        AuditLog auditLog) : IRequestHandler<AppointFirstAdmin>
+        AuditLog auditLog, ITenantContext tenant) : IRequestHandler<AppointFirstAdmin>
     {
         private sealed record Appointment(ApplicationUser User, string OrganizationName);
 
@@ -142,11 +143,19 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
 
             var user = new ApplicationUser
             {
+                Id = Guid.NewGuid(),
                 UserName = request.Email,
                 Email = request.Email,
                 DisplayName = request.Name,
                 Inactive = false
             };
+            // Saved by CreateAsync. As for other account events (#601, decision 6), it belongs to the organization only if the caller is in it.
+            auditLog.Add(new AuditEntry(UserAccountAudit.Registered, UserAccountAudit.TargetType)
+            {
+                TargetId = user.Id,
+                OrganizationId = tenant.OrganizationIds.Contains(request.OrganizationId) ? request.OrganizationId : null
+            });
+
             var result = await userManager.CreateAsync(user);
             if (!result.Succeeded)
                 throw new IdentityOperationError(result.Errors.Select(e => e.Description));
