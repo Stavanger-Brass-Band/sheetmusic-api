@@ -9,7 +9,7 @@ namespace SheetMusic.Api.Organizations.Commands;
 
 /// <summary>
 /// Creates an organization. Platform admin only; the creator gets no membership, so the new organization's data stays
-/// out of reach until a membership is added.
+/// out of reach until a membership is added, starting with <see cref="AppointFirstAdmin"/>.
 /// </summary>
 public sealed class CreateOrganization(CreateOrganizationRequest request) : IRequest<Organization>
 {

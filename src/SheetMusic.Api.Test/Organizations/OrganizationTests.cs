@@ -218,6 +218,138 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
         await ShouldNotList(client, "projects", project.Id);
     }
 
+    [Fact]
+    public async Task NewOrganization_ShouldBeSetUpThroughTheApi_WithoutGivingThePlatformAdminAccessToItsData()
+    {
+        var platformUser = await CreateUserAsync(null, Roles.PlatformAdmin);
+        var platformAdmin = OrganizationsClient(platformUser);
+        var firstAdminUser = await CreateUserAsync(null, null);
+        var existingUser = await CreateUserAsync(null, null);
+        var suffix = Guid.NewGuid().ToString("N");
+
+        var organizationId = await CreatedIdAsync(await platformAdmin.PostAsJsonAsync("organizations", new { Name = "Onboarded", ShortName = "ON", Slug = $"onboarded-{suffix}" }));
+        var appointed = await platformAdmin.PostAsJsonAsync($"organizations/{organizationId}/admins", new { UserId = firstAdminUser.Identifier });
+        appointed.StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var admin = OrganizationsClient(firstAdminUser);
+        var bandId = await CreatedIdAsync(await admin.PostAsJsonAsync($"organizations/{organizationId}/bands", new { Name = "First band", ShortName = "FB", AllowSelfRegistration = true }));
+        (await admin.PostAsJsonAsync("users/memberships", new { existingUser.Email, BandId = bandId })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var newUserId = Guid.NewGuid();
+        var registered = await AnonymousClient().PostAsJsonAsync("users/register",
+            new { Id = newUserId, Name = "New member", Email = $"new-{suffix}@user.com", Password = "IntgTest123!", BandId = bandId });
+        registered.StatusCode.Should().Be(HttpStatusCode.Created);
+        (await admin.PutAsync($"users/{newUserId}/activate", null)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await admin.PutAsJsonAsync($"users/{existingUser.Identifier}/roles", new { RoleName = Roles.Noteansvarlig, OrganizationId = organizationId }))
+            .StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var members = (await admin.GetFromJsonAsync<JsonElement>("users")).EnumerateArray().Select(u => u.GetProperty("id").GetGuid());
+        members.Should().BeEquivalentTo([firstAdminUser.Identifier, existingUser.Identifier, newUserId]);
+
+        // Parts and projects only exist in API version 1.0, the default.
+        var adminV1 = factory.CreateClientWithTestToken(firstAdminUser);
+        var setId = await CreatedIdAsync(await admin.PostAsJsonAsync("sheetmusic/sets", new { Title = $"Onboarded set {suffix}" }));
+        var partId = await CreatedIdAsync(await adminV1.PostAsJsonAsync("parts", new { Name = $"Onboarded part {suffix}", SortOrder = 1, Indexable = true }));
+        var projectId = await CreatedIdAsync(await adminV1.PostAsJsonAsync("projects",
+            new { Name = $"Onboarded project {suffix}", StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(7) }));
+
+        var platformV1 = factory.CreateClientWithTestToken(platformUser);
+        var urls = new[]
+        {
+            (Owner: admin, Platform: platformAdmin, Url: $"sheetmusic/sets/{setId}"),
+            (Owner: admin, Platform: platformAdmin, Url: $"sheetmusic/sets/{setId}/parts"),
+            (Owner: adminV1, Platform: platformV1, Url: $"projects/{projectId}")
+        };
+        foreach (var (owner, platform, url) in urls)
+        {
+            (await owner.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.OK, url);
+            (await platform.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.NotFound, url);
+        }
+
+        // Without any role, the parts endpoint gate refuses before looking up the part, so an existing and an unknown
+        // part look the same. With a role in another organization, the platform admin gets past the gate and sees 404.
+        (await adminV1.GetAsync($"parts/{partId}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await platformV1.GetAsync($"parts/{partId}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await platformV1.GetAsync($"parts/{Guid.NewGuid()}")).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+
+        var ownId = await CreatedIdAsync(await platformAdmin.PostAsJsonAsync("organizations", new { Name = "Platform admin's own", ShortName = "PA", Slug = $"own-{suffix}" }));
+        (await platformAdmin.PostAsJsonAsync($"organizations/{ownId}/admins", new { UserId = platformUser.Identifier })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        foreach (var (_, platform, url) in urls.Append((adminV1, platformV1, $"parts/{partId}")))
+            (await platform.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.NotFound, url);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(Roles.Noteansvarlig, false)]
+    [InlineData(Roles.Arkivleser, false)]
+    [InlineData(Roles.Musikant, true)]
+    public async Task AppointFirstAdmin_ShouldReturn403_ForNonPlatformAdmin(string? role, bool bandMembership)
+    {
+        var user = await CreateUserAsync(role is null ? null : organization, role, bandMembership);
+        var otherOrganizationAdmin = await CreateClientAsync(otherOrganization, Roles.Admin);
+        var url = $"organizations/{organization.Id}/admins";
+
+        (await OrganizationsClient(user).PostAsJsonAsync(url, new { UserId = user.Identifier })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await otherOrganizationAdmin.PostAsJsonAsync(url, new { UserId = user.Identifier })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        (await AnonymousClient().PostAsJsonAsync(url, new { UserId = user.Identifier })).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+
+        AdminIds(organization.Id).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AppointFirstAdmin_ShouldReturn409_OnceTheOrganizationHasAnAdmin()
+    {
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var first = await CreateUserAsync(null, null);
+        var second = await CreateUserAsync(null, null);
+        var url = $"organizations/{organization.Id}/admins";
+
+        (await platformAdmin.PostAsJsonAsync(url, new { first.Email })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await platformAdmin.PostAsJsonAsync(url, new { UserId = second.Identifier })).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await platformAdmin.PostAsJsonAsync(url, new { UserId = first.Identifier })).StatusCode.Should().Be(HttpStatusCode.Conflict);
+
+        AdminIds(organization.Id).Should().Equal(first.Identifier);
+    }
+
+    [Fact]
+    public async Task AppointFirstAdmin_ShouldRejectUnknownTargets_InactiveUsers_AndInvalidRequests()
+    {
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var user = await CreateUserAsync(null, null);
+        var inactive = await CreateUserAsync(null, null);
+        Query(db =>
+        {
+            db.Users.Single(u => u.Id == inactive.Identifier).Inactive = true;
+            return db.SaveChanges();
+        });
+        var url = $"organizations/{organization.Id}/admins";
+
+        async Task ShouldReturnAsync(HttpStatusCode expected, string target, object body) =>
+            (await platformAdmin.PostAsJsonAsync(target, body)).StatusCode.Should().Be(expected, JsonSerializer.Serialize(body));
+
+        await ShouldReturnAsync(HttpStatusCode.NotFound, $"organizations/{Guid.NewGuid()}/admins", new { UserId = user.Identifier });
+        await ShouldReturnAsync(HttpStatusCode.NotFound, url, new { UserId = Guid.NewGuid() });
+        await ShouldReturnAsync(HttpStatusCode.NotFound, url, new { Email = "nobody@user.com" });
+        await ShouldReturnAsync(HttpStatusCode.Conflict, url, new { UserId = inactive.Identifier });
+        await ShouldReturnAsync(HttpStatusCode.BadRequest, url, new { });
+        await ShouldReturnAsync(HttpStatusCode.BadRequest, url, new { UserId = user.Identifier, user.Email });
+
+        AdminIds(organization.Id).Should().BeEmpty();
+    }
+
+    private Guid[] AdminIds(Guid organizationId) => Query(db => db.Memberships
+        .Where(m => m.OrganizationId == organizationId && m.Role == Roles.Admin)
+        .Select(m => m.UserId)
+        .ToArray());
+
+    private static async Task<Guid> CreatedIdAsync(HttpResponseMessage response)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        response.IsSuccessStatusCode.Should().BeTrue(body);
+        return JsonSerializer.Deserialize<JsonElement>(body).GetProperty("id").GetGuid();
+    }
+
     private static async Task ShouldNotList(HttpClient client, string url, Guid id)
     {
         var response = await client.GetAsync(url);
@@ -362,10 +494,10 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
     }
 
     /// <summary>
-    /// A user with one membership in <paramref name="target"/> (organization-wide, or in its band), or, for
-    /// <see cref="Roles.PlatformAdmin"/>, only the plain Identity role.
+    /// A user with one membership in <paramref name="target"/> (organization-wide, or in its band), or, without a
+    /// target, only the plain Identity <paramref name="role"/> (<see cref="Roles.PlatformAdmin"/>) or nothing.
     /// </summary>
-    private async Task<TestUser> CreateUserAsync(Organization? target, string role, bool bandMembership = false)
+    private async Task<TestUser> CreateUserAsync(Organization? target, string? role, bool bandMembership = false)
     {
         var testUser = new TestUser
         {
@@ -382,7 +514,8 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
 
         if (target is null)
         {
-            (await userManager.AddToRoleAsync(appUser, role)).Succeeded.Should().BeTrue();
+            if (role is not null)
+                (await userManager.AddToRoleAsync(appUser, role)).Succeeded.Should().BeTrue();
         }
         else
         {
@@ -393,7 +526,7 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
                 UserId = testUser.Identifier,
                 OrganizationId = target.Id,
                 BandId = bandMembership ? target.Bands.Single().Id : null,
-                Role = role
+                Role = role!
             });
             await db.SaveChangesAsync();
         }

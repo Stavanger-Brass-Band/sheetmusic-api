@@ -51,6 +51,18 @@
 - Migration `MakeTenantColumnsRequired` starts with a guard that `THROW 50495` listing NULL owners, duplicate groups and over-long names; it never modifies data (EF's `defaultValue: Guid.Empty` was removed). Down refuses (50495) while any user is a musician in more than one band.
 - Follow-up for app code: unique violations currently surface as 500 (not 409) — tracked in #534; `AssignPartsToUser`/`DeleteUser` look up a single Musician by user and must become band-scoped — tracked in #533. Related: test factory seeds Musician without BandId — #532.
 
+### 2026-12-22: First Admin of a new organization (#590)
+
+#### First Admin of a new organization (#590)
+
+- **By:** Gillespie (API Dev), requested by Leif Bjarte Johansson
+- **What:** `POST organizations/{organizationId}/admins` (v2, `PlatformAdmin` only) gives an existing, active user an organization-wide Admin membership, only while the organization has no Admin (otherwise 409). No EF model change; concurrent calls are serialized by a serializable transaction run through the execution strategy.
+- **Why:** `PlatformAdmin` must not give access to sheet music (#505) or a way into an established organization such as SBB.
+- **Note:** Endpoints gated by a class-level policy (e.g. parts) return 403, not 404, to a user with no role anywhere, including a role-less platform admin. The response is the same for unknown ids, so nothing is revealed; the gate was left unchanged.
+- **Lead review follow-ups:**
+  - No guard against removing or deactivating the last Admin; a platform admin could then appoint a new one and so reach existing data.
+  - An organization whose only Admin is inactive is stuck.
+
 ## Governance
 
 - All meaningful changes require team consensus

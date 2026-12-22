@@ -18,9 +18,10 @@ namespace SheetMusic.Api.Organizations;
 
 /// <summary>
 /// Organization profile (name, short name, logo). Members of an organization can read it; Admins in the organization
-/// can change it. Organizations the caller is not a member of are reported as 404. Creating organizations is
-/// reserved for platform admins, which by itself gives no access to any organization's data. The by-slug endpoints
-/// are the only anonymous ones: they expose the public profile and logo for the login page (#518).
+/// can change it. Organizations the caller is not a member of are reported as 404. Creating organizations and
+/// appointing their first Admin is reserved for platform admins, which by itself gives no access to any
+/// organization's data. The by-slug endpoints are the only anonymous ones: they expose the public profile and logo
+/// for the login page (#518).
 /// </summary>
 [ApiVersion("2.0")]
 [Authorize]
@@ -42,6 +43,27 @@ public class OrganizationsController(IMediator mediator, IAuthorizationService a
     {
         var organization = await mediator.Send(new CreateOrganization(request));
         return StatusCode((int)HttpStatusCode.Created, new ApiOrganization(organization));
+    }
+
+    /// <summary>
+    /// Appoint the first Admin of an organization, typically right after creating it. Platform admin only, and only
+    /// while the organization has no Admin; after that its Admins manage roles with <c>PUT users/{id}/roles</c>.
+    /// </summary>
+    /// <param name="organizationId">The organization id</param>
+    /// <param name="request">The existing, active account's e-mail or user id (exactly one)</param>
+    /// <param name="cancellationToken"></param>
+    /// <response code="204">The account is now Admin in the organization</response>
+    /// <response code="400">Neither or both of e-mail and user id given, or the e-mail is invalid</response>
+    /// <response code="401">Authorization header is invalid or missing</response>
+    /// <response code="403">The caller is not a platform admin</response>
+    /// <response code="404">Organization or user not found</response>
+    /// <response code="409">The organization already has an Admin, or the user is inactive</response>
+    [Authorize(Roles = Roles.PlatformAdmin)]
+    [HttpPost("organizations/{organizationId:guid}/admins")]
+    public async Task<IActionResult> AppointFirstAdmin(Guid organizationId, [FromBody] AppointFirstAdminRequest request, CancellationToken cancellationToken)
+    {
+        await mediator.Send(new AppointFirstAdmin(organizationId, request.Email, request.UserId), cancellationToken);
+        return NoContent();
     }
 
     /// <summary>Get the profile of an organization the caller is a member of.</summary>
