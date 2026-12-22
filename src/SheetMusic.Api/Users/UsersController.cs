@@ -71,13 +71,15 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// </summary>
     /// <param name="request">Details about the new user, including the band they join</param>
     /// <response code="201">Details about the newly created user</response>
-    /// <response code="400">If provided input is invalid: the band is missing, unknown, inactive or not open for self-registration, or the e-mail is
+    /// <response code="400">If provided input is invalid: <c>id</c> is all zeros, the band is missing, unknown, inactive or not open for self-registration, or the e-mail is
     /// already registered (in any organization). A password that does not meet the requirements
     /// returned by <c>GET users/password-requirements</c> produces a <see cref="PasswordRequirementsNotMetError"/></response>
+    /// <response code="409">The supplied <c>id</c> is already in use. Omit <c>id</c> to have one generated.</response>
     [AllowAnonymous]
     [HttpPost("users/register")]
     [ProducesResponseType<ApiUser>(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> RegisterAsync([FromBody] UserRequest request)
     {
         var bandId = request.BandId!.Value;
@@ -95,13 +97,29 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
             Inactive = true
         };
 
+        // Checked before anything is tracked: the InMemory provider would otherwise keep the membership on the existing user.
+        if (await db.Users.AnyAsync(existing => existing.Id == user.Id))
+            throw new UserIdAlreadyExistsError();
+
         // Tracked on the context behind userManager, so CreateAsync saves the user and its initial membership together.
         // An existing e-mail fails with the same DuplicateUserName error whichever organization holds the user, and no
         // membership is added (decision: gillespie-507-existing-email).
         var membership = new Membership { Id = Guid.NewGuid(), UserId = user.Id, OrganizationId = organizationId, BandId = bandId, Role = Roles.Musikant };
         db.Memberships.Add(membership);
 
-        var result = await userManager.CreateAsync(user, request.Password);
+        IdentityResult result;
+        try
+        {
+            result = await userManager.CreateAsync(user, request.Password);
+        }
+        catch (DbUpdateException e) when (e.IsUniqueViolation())
+        {
+            // A concurrent request may have taken the id after the check above.
+            if (await db.Users.AnyAsync(existing => existing.Id == user.Id))
+                throw new UserIdAlreadyExistsError();
+
+            throw;
+        }
 
         if (!result.Succeeded)
         {
