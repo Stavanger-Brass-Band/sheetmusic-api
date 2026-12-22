@@ -2482,6 +2482,67 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
 
     // --- Refresh tokens ---
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PasswordChange_ShouldRevokeAllRefreshTokens_AndAllowLoginWithTheNewPassword(bool forgotPasswordFlow)
+    {
+        var client = CreateV2Client();
+        const string newPassword = "NewPassword999!";
+        var email = await RegisterAndActivateUserAsync(client, "SecurePassword123!");
+        var firstSession = await LoginAsync(client, email, "SecurePassword123!");
+        var secondSession = await LoginAsync(client, email, "SecurePassword123!");
+
+        HttpResponseMessage response;
+        if (forgotPasswordFlow)
+        {
+            factory.FakeEmail.Clear();
+            await client.PostAsJsonAsync("users/forgot-password", new { Email = email });
+            var token = factory.FakeEmail.SentEmails.Single().ResetToken;
+            response = await client.PostAsJsonAsync("users/reset-password", new { Email = email, Token = token, NewPassword = newPassword });
+        }
+        else
+        {
+            response = await CreateV2ClientWithTestToken(TestUser.Administrator)
+                .PutAsJsonAsync($"users/{await GetUserIdAsync(email)}", new { Password = newPassword });
+        }
+
+        response.EnsureSuccessStatusCode();
+        foreach (var session in new[] { firstSession, secondSession })
+            (await client.PostAsync("token", BuildRefreshForm(session.refresh_token))).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+
+        var newSession = await LoginAsync(client, email, newPassword);
+        (await client.PostAsync("token", BuildRefreshForm(newSession.refresh_token))).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task ProfileUpdate_ShouldKeepRefreshTokens_WhenThePasswordIsNotChanged()
+    {
+        var client = CreateV2Client();
+        var email = await RegisterAndActivateUserAsync(client, "SecurePassword123!");
+        var session = await LoginAsync(client, email, "SecurePassword123!");
+
+        var response = await CreateV2ClientWithTestToken(TestUser.Administrator)
+            .PutAsJsonAsync($"users/{await GetUserIdAsync(email)}", new { Name = "Renamed" });
+
+        response.EnsureSuccessStatusCode();
+        (await client.PostAsync("token", BuildRefreshForm(session.refresh_token))).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    private static async Task<ApiAccessTokens> LoginAsync(HttpClient client, string email, string password)
+    {
+        var response = await client.PostAsync("token", BuildLoginForm(email, password));
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        return (await response.Content.ReadFromJsonAsync<ApiAccessTokens>(JsonDefaults.Options))!;
+    }
+
+    private async Task<Guid> GetUserIdAsync(string email)
+    {
+        using var scope = factory.Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        return (await userManager.FindByEmailAsync(email))!.Id;
+    }
+
     private static FormUrlEncodedContent BuildRefreshForm(string refreshToken) => new(new List<KeyValuePair<string?, string?>>
     {
         new("grant_type", "refresh_token"),

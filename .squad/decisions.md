@@ -137,6 +137,10 @@ and compare it inside the delegate to keep 409 behaviour.
 **Why:** The delegate re-reads the row, which would otherwise silently overwrite concurrent changes, and an ambiguous
 commit must not leave a row pointing at a deleted blob.
 
+### 2026-12-22: A password write revokes all of the user's refresh tokens (#668)
+**By:** Gillespie (user decision by Leif Bjarte Johansson)
+**What:** Own password change, admin change and forgot-password reset sign the user out everywhere, including the current session. Any new password-writing path must call `db.RevokeRefreshTokensAsync` after the write, inside the same `db.ExecuteSerializableAsync` operation. No schema or contract change; access tokens live until they expire.
+
 ## Governance
 
 - All meaningful changes require team consensus
