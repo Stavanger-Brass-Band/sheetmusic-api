@@ -279,6 +279,32 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         (await scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>().FindByIdAsync(id.ToString())).Should().BeNull();
     }
 
+    [Theory]
+    [InlineData(200, HttpStatusCode.Created)]
+    [InlineData(201, HttpStatusCode.BadRequest)]
+    public async Task V2_RegisterUser_ShouldLimitNameLength(int length, HttpStatusCode expected)
+    {
+        var client = CreateV2Client();
+        var id = Guid.NewGuid();
+
+        var response = await client.PostAsJsonAsync("users/register", new
+        {
+            BandId = TenantSeed.SbbBandId,
+            Id = id,
+            Name = new string('a', length),
+            Email = $"long-name-{id:N}@user.com",
+            Password = "SecurePassword123!"
+        });
+
+        response.StatusCode.Should().Be(expected);
+        if (expected == HttpStatusCode.BadRequest)
+            await response.ShouldBeValidationProblemForAsync("Name");
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        (await db.Users.AnyAsync(user => user.Id == id)).Should().Be(expected == HttpStatusCode.Created);
+    }
+
     [Fact]
     public async Task V2_RegisterUser_ShouldReturnBadRequest_WhenDuplicateEmail()
     {
@@ -1317,6 +1343,40 @@ public class UserTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMus
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var identityUser = await userManager.FindByIdAsync(userId.ToString());
         identityUser!.UserName.Should().Be(updatedEmail);
+    }
+
+    [Theory]
+    [InlineData(200, HttpStatusCode.OK)]
+    [InlineData(201, HttpStatusCode.BadRequest)]
+    public async Task V2_UpdateUser_ShouldLimitNameLength(int length, HttpStatusCode expected)
+    {
+        var userId = Guid.NewGuid();
+        var originalEmail = $"long-update-{userId:N}@user.com";
+        var updatedEmail = $"long-updated-{userId:N}@user.com";
+        var name = new string('a', length);
+
+        var registerResponse = await CreateV2Client().PostAsJsonAsync("users/register", new
+        {
+            BandId = TenantSeed.SbbBandId,
+            Id = userId,
+            Name = "Original User",
+            Email = originalEmail,
+            Password = "Original123!"
+        });
+        registerResponse.StatusCode.Should().Be(HttpStatusCode.Created);
+
+        var response = await CreateV2ClientWithTestToken(TestUser.Administrator)
+            .PutAsJsonAsync($"users/{userId}", new { Name = name, Email = updatedEmail });
+
+        response.StatusCode.Should().Be(expected);
+        if (expected == HttpStatusCode.BadRequest)
+            await response.ShouldBeValidationProblemForAsync("Name");
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        var user = await db.Users.SingleAsync(user => user.Id == userId);
+        user.DisplayName.Should().Be(expected == HttpStatusCode.OK ? name : "Original User");
+        user.Email.Should().Be(expected == HttpStatusCode.OK ? updatedEmail : originalEmail);
     }
 
     [Fact]

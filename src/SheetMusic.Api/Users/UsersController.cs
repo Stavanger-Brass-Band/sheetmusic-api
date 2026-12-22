@@ -71,7 +71,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// </summary>
     /// <param name="request">Details about the new user, including the band they join</param>
     /// <response code="201">Details about the newly created user</response>
-    /// <response code="400">If provided input is invalid: <c>id</c> is all zeros, the name or e-mail is missing or blank, the band is missing, unknown, inactive or not open for self-registration, or the e-mail is
+    /// <response code="400">If provided input is invalid: <c>id</c> is all zeros, the name or e-mail is missing or blank, <c>name</c> is longer than 200 characters, the band is missing, unknown, inactive or not open for self-registration, or the e-mail is
     /// already registered (in any organization). A password that does not meet the requirements
     /// returned by <c>GET users/password-requirements</c> produces a <see cref="PasswordRequirementsNotMetError"/></response>
     /// <response code="409">The supplied <c>id</c> is already in use. Omit <c>id</c> to have one generated.</response>
@@ -137,7 +137,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <param name="identifier">The guid of the user to update</param>
     /// <param name="request">The updated user details</param>
     /// <response code="200">User was updated successfully</response>
-    /// <response code="400">Unable to identify the authenticated user, the new email is invalid or already in use,
+    /// <response code="400">Unable to identify the authenticated user, <c>name</c> is longer than 200 characters, the new email is invalid or already in use,
     /// or the new password does not meet the requirements returned by <c>GET users/password-requirements</c>
     /// (<see cref="PasswordRequirementsNotMetError"/>).</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>

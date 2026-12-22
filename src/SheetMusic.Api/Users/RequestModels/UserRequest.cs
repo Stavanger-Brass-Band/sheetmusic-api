@@ -1,5 +1,6 @@
 using FluentValidation;
 using SheetMusic.Api.Configuration;
+using SheetMusic.Api.Database.Entities;
 using System;
 
 namespace SheetMusic.Api.Users.RequestModels;
@@ -10,6 +11,10 @@ public class UserRequest
     /// Optional id for the new user. Omit it to have one generated; an all-zero id is rejected.
     /// </summary>
     public Guid? Id { get; set; }
+
+    /// <summary>
+    /// The user's display name. At most 200 characters.
+    /// </summary>
     [DocumentedAsRequired]
     public string Name { get; set; } = null!;
 
@@ -34,7 +39,8 @@ public class UserRequest
             RuleFor(r => r.Id)
                 .NotEqual(Guid.Empty).WithMessage("id cannot be empty. Omit it to have one generated.");
             RuleFor(r => r.Name)
-                .NotEmpty().WithMessage("Name is required.");
+                .NotEmpty().WithMessage("Name is required.")
+                .MaximumLength(ApplicationUser.NameMaxLength).WithMessage($"User name cannot be longer than {ApplicationUser.NameMaxLength} characters");
             // The Identity e-mail and user name columns are nvarchar(256), and Identity does not check the length.
             RuleFor(r => r.Email)
                 .NotEmpty().WithMessage("Email is required.")

@@ -85,7 +85,10 @@ public class DeleteUser(Guid userId, ClaimsPrincipal authenticatedUser, bool har
 
             async Task DetachMusiciansAsync(Guid applicationUserId, CancellationToken ct)
             {
+                // The user may have musician records outside the caller's tenant, and every one references the user
+                // (#634). Allowlisted bypass (#498, see SheetMusicContext), limited to the user being deleted.
                 var musicians = await db.Musicians
+                    .IgnoreQueryFilters()
                     .Where(m => m.ApplicationUserId == applicationUserId)
                     .ToListAsync(ct);
                 if (musicians.Count == 0)
