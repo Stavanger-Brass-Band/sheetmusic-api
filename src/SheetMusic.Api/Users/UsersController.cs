@@ -430,7 +430,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
         if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
             return denied;
 
-        await mediator.Send(new ActivateUser(id));
+        await mediator.Send(new ActivateUser(id, User));
         return Ok();
     }
 
@@ -453,7 +453,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
         if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
             return denied;
 
-        await mediator.Send(new DeactivateUser(id));
+        await mediator.Send(new DeactivateUser(id, User));
         return Ok();
     }
 
@@ -569,7 +569,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
         if (await AuthorizeTargetUserAsync(id, UserAccessLevel.ManageAccount) is { } denied)
             return denied;
 
-        await mediator.Send(new DeleteUser(id, hardDelete));
+        await mediator.Send(new DeleteUser(id, User, hardDelete));
         return NoContent();
     }
 

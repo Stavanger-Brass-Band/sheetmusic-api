@@ -1,5 +1,6 @@
 using FluentAssertions;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -17,6 +18,7 @@ using SheetMusic.Api.Users.Commands;
 using System;
 using System.Data.Common;
 using System.Linq;
+using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -37,13 +39,22 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
     public async Task InitializeAsync()
     {
         await db.Database.MigrateAsync();
+        services = BuildServices();
+    }
 
+    private ServiceProvider BuildServices(IInterceptor? interceptor = null)
+    {
         var collection = new ServiceCollection();
         collection.AddLogging();
-        collection.AddDbContext<SheetMusicContext>(options => options.UseSqlServer(db.Database.GetConnectionString(),
-            sql => sql.EnableRetryOnFailure(maxRetryCount: 5, maxRetryDelay: TimeSpan.FromSeconds(1), errorNumbersToAdd: null)));
+        collection.AddDbContext<SheetMusicContext>(options =>
+        {
+            options.UseSqlServer(db.Database.GetConnectionString(),
+                sql => sql.EnableRetryOnFailure(maxRetryCount: 5, maxRetryDelay: TimeSpan.FromSeconds(1), errorNumbersToAdd: null));
+            if (interceptor is not null)
+                options.AddInterceptors(interceptor);
+        });
         collection.AddIdentityCore<ApplicationUser>().AddRoles<IdentityRole<Guid>>().AddEntityFrameworkStores<SheetMusicContext>();
-        services = collection.BuildServiceProvider();
+        return collection.BuildServiceProvider();
     }
 
     public async Task DisposeAsync()
@@ -143,7 +154,7 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         });
         await db.SaveChangesAsync();
 
-        var pause = new PauseBeforeMembershipInsert();
+        var pause = new PauseBeforeCommand("INSERT INTO [Memberships]");
         var grant = Task.Run(() => GiveFirstMembershipAsync(admin.Id, addMember, pause));
         await pause.Reached.WaitAsync(TimeSpan.FromSeconds(30));
 
@@ -156,6 +167,48 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
 
         (await IsSbbAdminAsync(admin.Id)).Should().BeFalse();
         (await db.UserRoles.AnyAsync(userRole => userRole.UserId == admin.Id)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Deactivate_ShouldBlockNewMembershipsOfTheTarget_UntilItHasCommitted()
+    {
+        var other = NewOrganization("other");
+        var target = NewUser();
+        target.SecurityStamp = Guid.NewGuid().ToString();
+        db.AddRange(other, target, new Membership
+        {
+            Id = Guid.NewGuid(),
+            OrganizationId = TenantSeed.StavangerBrassBandOrganizationId,
+            BandId = TenantSeed.SbbBandId,
+            UserId = target.Id,
+            Role = Roles.Musikant
+        });
+        await db.SaveChangesAsync();
+
+        var pause = new PauseBeforeCommand("UPDATE [AspNetUsers]");
+        await using var paused = BuildServices(pause);
+        using var scope = paused.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        using var authorization = BuildAccess(context, [TenantSeed.StavangerBrassBandOrganizationId], out var access);
+        IRequestHandler<DeactivateUser> handler = new DeactivateUser.Handler(
+            scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(), context, access);
+        var deactivation = Task.Run(() => handler.Handle(new DeactivateUser(target.Id, Caller()), CancellationToken.None));
+        await Task.WhenAny(pause.Reached, deactivation).WaitAsync(TimeSpan.FromSeconds(30));
+        if (deactivation.IsCompleted)
+            await deactivation;
+        pause.Reached.IsCompleted.Should().BeTrue("the account update should have been intercepted");
+
+        // The caller's access is checked but the account not yet written: the membership has to wait.
+        await using var concurrent = new SheetMusicContext(new DbContextOptionsBuilder<SheetMusicContext>()
+            .UseSqlServer(db.Database.GetConnectionString()).Options);
+        concurrent.Add(new Membership { Id = Guid.NewGuid(), OrganizationId = other.Id, UserId = target.Id, Role = Roles.Musikant });
+        var insert = Task.Run(() => concurrent.SaveChangesAsync());
+        await Task.WhenAny(insert, Task.Delay(TimeSpan.FromSeconds(3)));
+        var insertedBeforeCommit = insert.IsCompleted;
+        pause.Release();
+        await Task.WhenAll(deactivation, insert);
+
+        insertedBeforeCommit.Should().BeFalse();
     }
 
     private async Task<ApplicationUser> CreateLegacyAdminAsync()
@@ -197,8 +250,8 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         }
     }
 
-    /// <summary>Holds the first <c>Memberships</c> insert until released.</summary>
-    private sealed class PauseBeforeMembershipInsert : DbCommandInterceptor
+    /// <summary>Holds the first command containing <paramref name="sql"/> until released.</summary>
+    private sealed class PauseBeforeCommand(string sql) : DbCommandInterceptor
     {
         private readonly TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -210,7 +263,7 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
             CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
-            if (command.CommandText.Contains("INSERT INTO [Memberships]") && reached.TrySetResult())
+            if (command.CommandText.Contains(sql) && reached.TrySetResult())
                 await released.Task;
 
             return result;
@@ -228,14 +281,33 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
     private async Task HardDeleteAsync(Guid userId)
     {
         using var scope = services.CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        // Admin everywhere the target is, so the account-action check passes and the last-Admin guard decides.
+        var organizationIds = await context.Memberships.Where(m => m.UserId == userId).Select(m => m.OrganizationId).ToListAsync();
+        using var authorization = BuildAccess(context, [TenantSeed.StavangerBrassBandOrganizationId, .. organizationIds], out var access);
         IRequestHandler<DeleteUser> handler = new DeleteUser.Handler(
             scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(),
-            scope.ServiceProvider.GetRequiredService<SheetMusicContext>(),
+            context,
+            access,
             blobClient.Object,
             NullLogger<DeleteUser.Handler>.Instance);
 
-        await handler.Handle(new DeleteUser(userId, hardDelete: true), CancellationToken.None);
+        await handler.Handle(new DeleteUser(userId, Caller(), hardDelete: true), CancellationToken.None);
     }
+
+    private static ServiceProvider BuildAccess(SheetMusicContext context, Guid[] adminOrganizationIds, out UserAdministrationAccess access)
+    {
+        var tenant = TestTenant.For([.. adminOrganizationIds.Distinct()]);
+        var provider = new ServiceCollection()
+            .AddLogging()
+            .AddAuthorizationCore()
+            .AddSingleton<IAuthorizationHandler>(new OrganizationRoleAuthorizationHandler(tenant))
+            .BuildServiceProvider();
+        access = new UserAdministrationAccess(context, tenant, provider.GetRequiredService<IAuthorizationService>());
+        return provider;
+    }
+
+    private static ClaimsPrincipal Caller() => new(new ClaimsIdentity([new Claim(ClaimTypes.Name, Guid.NewGuid().ToString())], "Test"));
 
     private static Organization NewOrganization(string slug) => new() { Id = Guid.NewGuid(), Name = slug, ShortName = "O", Slug = slug };
 

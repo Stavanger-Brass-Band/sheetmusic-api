@@ -126,6 +126,13 @@ public sealed class UserAdministrationAccess(SheetMusicContext db, ITenantContex
         }
     }
 
+    /// <summary>
+    /// Guards activating, deactivating and deleting an account. Call it inside the serializable transaction that
+    /// writes, so the target cannot join another organization between the check and the write (#650).
+    /// </summary>
+    public Task EnsureAccountActionAllowedAsync(ClaimsPrincipal caller, Guid targetUserId, CancellationToken cancellationToken = default) =>
+        EnsureAllowedAsync(caller, targetUserId, UserAccessLevel.ManageAccount, () => new AccountActionForbiddenError(), cancellationToken);
+
     /// <summary>Users may change their own picture; otherwise this is an account-level action.</summary>
     public async Task EnsureProfilePictureChangeAllowedAsync(ClaimsPrincipal caller, Guid targetUserId, CancellationToken cancellationToken = default)
     {
