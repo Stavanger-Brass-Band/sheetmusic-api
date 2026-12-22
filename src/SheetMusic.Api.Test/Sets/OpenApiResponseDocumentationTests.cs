@@ -53,6 +53,7 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
         ["DELETE /sheetmusic/sets/{setIdentifier}/categories/{categoryIdentifier}"] = 204,
         ["DELETE /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}"] = 204,
         ["POST /sheetmusic/sets/{setId}/parts/pdf"] = 204,
+        ["DELETE /sheetmusic/invalid-part-files/{id}"] = 204,
     };
 
     /// <summary>Anonymous operations that cannot fail.</summary>
@@ -133,6 +134,9 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
         [
             "POST /sheetmusic/sets/{identifier}",
             "POST /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}/content",
+            "GET /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}/pdf",
+            "GET /sheetmusic/sets/{setIdentifier}/zip",
+            "GET /sheetmusic/sets/withoutFiles",
         ];
         string[] version2Only =
         [
@@ -144,6 +148,7 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
             "PUT /organizations/{organizationId}/logo",
             "GET /organizations/{organizationId}/logo",
             "GET /organizations/by-slug/{slug}/logo",
+            "DELETE /sheetmusic/invalid-part-files/{id}",
         ];
 
         foreach (var key in apiVersion == "2.0" ? [.. allVersions, .. version2Only] : allVersions)
@@ -156,7 +161,8 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
     [Theory]
     [InlineData("POST /sheetmusic/sets/pdf")]
     [InlineData("POST /sheetmusic/sets/{setId}/parts/pdf")]
-    public async Task OpenApiDocument_ShouldDocumentBothBadRequestBodiesOfPdfImports(string key)
+    [InlineData("POST /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}/content")]
+    public async Task OpenApiDocument_ShouldDocumentBothBadRequestBodiesOfPdfUploads(string key)
     {
         var operations = await ReadOperationsAsync("2.0");
 

@@ -199,6 +199,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="200">The PDF file content</response>
     /// <response code="400">If the download token is missing or invalid. Anonymous callers with a missing or unknown token always get this, whether or not the set and part exist</response>
     /// <response code="404">Set, part, or the relationship between them was not found among those the caller, or the token's owner, can reach</response>
+    /// <response code="424">A blob storage operation failed</response>
     [AllowAnonymous]
     [Produces("application/pdf")]
     [ProducesFile("application/pdf")]
@@ -207,6 +208,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
     // A missing set or part is thrown as NotFoundError, which the error middleware sends as application/json.
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json", "application/json")]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> GetSinglePartFile(string setIdentifier, string partIdentifier, string downloadToken, CancellationToken cancellationToken)
     {
         if (!await TryResolveDownloadCallerAsync(downloadToken))
@@ -225,7 +227,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
             return InvalidDownloadToken();
         }
 
-        var pdf = await blobClient.GetMusicPartContentAsync(PartRelatedToSet.For(partOnSet));
+        var pdf = await blobClient.GetMusicPartContentAsync(PartRelatedToSet.For(partOnSet), cancellationToken);
 
         return File(pdf, "application/pdf", $"{partOnSet.Part.Name}.pdf");
     }
@@ -459,6 +461,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="200">The zipped collection of parts</response>
     /// <response code="400">If the download token is missing or invalid. Anonymous callers with a missing or unknown token always get this, whether or not the set exists</response>
     /// <response code="404">Set not found among those the caller, or the token's owner, can reach, or the set has parts but no part file was found for any of them</response>
+    /// <response code="424">A blob storage operation failed</response>
     [AllowAnonymous]
     [Produces("application/zip")]
     [ProducesFile("application/zip")]
@@ -467,6 +470,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
     // Missing part files are thrown as NotFoundError, which the error middleware sends as application/json.
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound, "application/problem+json", "application/json")]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> GetPartsForSetAzZip(string setIdentifier, string downloadToken, CancellationToken cancellationToken)
     {
         if (!await TryResolveDownloadCallerAsync(downloadToken))
@@ -497,11 +501,13 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <returns>The sets with parts that are assigned, but a file is not present</returns>
     /// <response code="200">The sets with parts that are assigned, but a file is not present</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
+    /// <response code="424">A blob storage operation failed</response>
     [Produces("application/json")]
     [HttpGet("sets/withoutFiles")]
     [ActiveBandHeader(ActiveBandHeaderEffect.NarrowsToOrganization)]
     [ProducesResponseType<List<ApiSet>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> GetSetsThatHasPartsButNoFiles(CancellationToken cancellationToken)
     {
         var queryParams = new ODataQueryParams();
@@ -517,7 +523,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
 
             foreach (var part in setWithParts.Parts.Where(part => accessiblePartIds.Contains(part.Id)))
             {
-                if (await blobClient.HasPdfFileAsync(new PartRelatedToSet(setWithParts.Id, part.MusicPartId, setWithParts.OrganizationId)) == false)
+                if (await blobClient.HasPdfFileAsync(new PartRelatedToSet(setWithParts.Id, part.MusicPartId, setWithParts.OrganizationId), cancellationToken) == false)
                 {
                     apiSet?.Parts?.Add(new ApiSheetMusicPart(part));
                 }
@@ -540,9 +546,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="cancellationToken">Cancellation token for the upload operation.</param>
     /// <returns>200 if successfull, 404 if not found, 500 if something bad happens</returns>
     /// <response code="200">Parts were uploaded successfully</response>
-    /// <response code="400">The file is missing</response>
+    /// <response code="400">The file is missing, is not a readable zip archive, or a file in it is empty or not a PDF. Nothing is stored.</response>
     /// <response code="404">Set not found</response>
-    /// <response code="409">A part in the zip file is already assigned to the set</response>
+    /// <response code="409">A part in the zip file is already assigned to the set, or two files in it match the same part. Nothing is stored.</response>
     /// <response code="424">A blob storage operation failed</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
@@ -580,7 +586,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="file">The PDF file for the part</param>
     /// <returns>200 if successfull, 404 if not found, 500 if something bad happens</returns>
     /// <response code="200">Part content was added successfully</response>
-    /// <response code="400">The file is missing</response>
+    /// <response code="400">The file is missing, empty or not a PDF</response>
     /// <response code="404">Set or part not found</response>
     /// <response code="409">The part is already added to the set</response>
     /// <response code="424">A blob storage operation failed</response>
@@ -617,7 +623,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="partIdentifier">Name of the part to add</param>
     /// <returns>200 if successfull, 404 if not found, 500 if something bad happens</returns>
     /// <response code="200">Part content was added successfully</response>
-    /// <response code="400">If the uploaded file is missing or invalid</response>
+    /// <response code="400">The uploaded file is missing, empty or not a PDF</response>
     /// <response code="404">Set or part not found</response>
     /// <response code="409">The part is already added to the set</response>
     /// <response code="424">A blob storage operation failed</response>
@@ -632,9 +638,11 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [HttpPost("sets/{setIdentifier}/parts/{partIdentifier}/content")]
     [MapToApiVersion("2.0")]
     [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
-    [ProducesResponseType(typeof(string), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [AlsoProducesPlainText(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     public async Task<IActionResult> AddPartContent(string setIdentifier, string partIdentifier)
     {
@@ -660,6 +668,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <param name="setIdentifier">A value uniquely identifying set. Either guid, archive number or title.</param>
     /// <param name="partIdentifier">A value uniquely identifying the currently assigned part. Either guid or part name.</param>
     /// <param name="request">The selected replacement part.</param>
+    /// <param name="cancellationToken">The request cancellation token.</param>
     /// <returns>The updated set-part assignment.</returns>
     /// <response code="200">The part assignment was changed successfully.</response>
     /// <response code="400">The replacement part identifier is missing or invalid.</response>
@@ -676,12 +685,12 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
-    public async Task<ActionResult<ApiSheetMusicPart>> ChangePart(string setIdentifier, string partIdentifier, ChangePartRequest request)
+    public async Task<ActionResult<ApiSheetMusicPart>> ChangePart(string setIdentifier, string partIdentifier, ChangePartRequest request, CancellationToken cancellationToken)
     {
         if (await AuthorizeManageSetAsync(setIdentifier) is { } denied)
             return denied;
 
-        await mediator.Send(new ChangePartOnSet(setIdentifier, partIdentifier, request.PartIdentifier));
+        await mediator.Send(new ChangePartOnSet(setIdentifier, partIdentifier, request.PartIdentifier), cancellationToken);
         var changedPart = await mediator.Send(new GetPartOnSet(setIdentifier, request.PartIdentifier));
 
         if (changedPart is null)
@@ -697,6 +706,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="400">The uploaded file is missing or invalid, or required input is missing.</response>
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization.</response>
+    /// <response code="413">The request body is too large.</response>
     /// <response code="422">A set title could not be extracted from the PDF.</response>
     /// <response code="424">A blob storage operation failed.</response>
     /// <response code="503">Document Intelligence OCR is not configured or unavailable.</response>
@@ -714,6 +724,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [AlsoProducesPlainText(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
     [ProducesResponseType(StatusCodes.Status422UnprocessableEntity)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
@@ -743,6 +754,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="401">Authorization header is invalid or missing.</response>
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization.</response>
     /// <response code="404">The set was not found.</response>
+    /// <response code="413">The request body is too large.</response>
     /// <response code="424">A blob storage operation failed.</response>
     /// <response code="503">Document Intelligence OCR is not configured or unavailable.</response>
     [Authorize(AuthPolicy.ManageMusic)]
@@ -757,6 +769,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [AlsoProducesPlainText(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status413PayloadTooLarge)]
     [ProducesResponseType(StatusCodes.Status424FailedDependency)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult> AddPartsFromPdf(Guid setId, CancellationToken cancellationToken)
@@ -826,9 +839,9 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
         if (await AuthorizeCreateSetAsync() is { } denied)
             return denied;
 
-        await mediator.Send(new AddSet(request));
+        var setId = await mediator.Send(new AddSet(request));
 
-        var set = await mediator.Send(new GetSet(request.Title));
+        var set = await mediator.Send(new GetSet(setId.ToString()));
 
         if (set is null)
             throw new Exception("Newly added set was not found");

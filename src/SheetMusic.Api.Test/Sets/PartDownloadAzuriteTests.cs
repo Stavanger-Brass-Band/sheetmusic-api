@@ -23,6 +23,9 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Threading.Tasks;
 using Xunit;
+using Azure;
+using Azure.Core;
+using Azure.Core.Pipeline;
 using Azure.Storage.Blobs;
 using BlobClient = SheetMusic.Api.BlobStorage.BlobClient;
 
@@ -35,6 +38,7 @@ namespace SheetMusic.Api.Test.Sets;
 [Collection(Collections.Azurite)]
 public class PartDownloadAzuriteTests(AzuriteFixture azurite)
 {
+    private static readonly byte[] PartFile = TestPdf.Create();
     private readonly string containerName = $"sheet-music-{Guid.NewGuid():N}";
     private readonly BlobServiceClient blobServiceClient = azurite.CreateClientFromConnectionString();
 
@@ -75,8 +79,10 @@ public class PartDownloadAzuriteTests(AzuriteFixture azurite)
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         using var zip = new ZipArchive(await response.Content.ReadAsStreamAsync(), ZipArchiveMode.Read);
         zip.Entries.Select(entry => entry.Name).Should().BeEquivalentTo([$"{present.Name}.pdf"]);
-        using var reader = new StreamReader(zip.Entries.Single().Open());
-        (await reader.ReadToEndAsync()).Should().Be("pdf content");
+        await using var entryStream = zip.Entries.Single().Open();
+        using var downloaded = new MemoryStream();
+        await entryStream.CopyToAsync(downloaded);
+        downloaded.ToArray().Should().Equal(PartFile);
     }
 
     [Fact]
@@ -96,7 +102,90 @@ public class PartDownloadAzuriteTests(AzuriteFixture azurite)
         response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
     }
 
-    private WebApplicationFactory<Program> CreateFactory()
+    // Failing only GET lets the property lookup that opens a stream succeed, so the failure happens mid-read.
+    [Theory]
+    [InlineData("parts/{0}/pdf", null)]
+    [InlineData("zip", null)]
+    [InlineData("zip", "GET")]
+    public async Task Download_ShouldReturnFailedDependency_WhenStorageFails(string path, string? failingMethod)
+    {
+        var storage = new FailingStoragePolicy();
+        var options = new BlobClientOptions();
+        options.AddPolicy(storage, HttpPipelinePosition.PerCall);
+        using var factory = CreateFactory(azurite.CreateClientFromConnectionString(options));
+        var adminClient = CreateAdminClient(factory);
+        var set = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        await UploadPartFileAsync(adminClient, set.Id, part);
+        var token = await GetDownloadTokenAsync(adminClient, set.Id);
+        storage.Fails = request => failingMethod is null || request.Method.Method == failingMethod;
+
+        var response = await factory.CreateClient().GetAsync($"sheetmusic/sets/{set.Id}/{string.Format(path, part.Id)}?downloadToken={token}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.FailedDependency);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        problem!.Type.Should().Be("BlobInteractionError");
+    }
+
+    [Fact]
+    public async Task ChangePart_ShouldReturnFailedDependencyAndKeepAssignment_WhenReadingCurrentFileFails()
+    {
+        var storage = new FailingStoragePolicy();
+        var options = new BlobClientOptions();
+        options.AddPolicy(storage, HttpPipelinePosition.PerCall);
+        using var factory = CreateFactory(azurite.CreateClientFromConnectionString(options));
+        var adminClient = CreateAdminClient(factory);
+        var set = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var parts = await new PartDataBuilder(adminClient).WithParts(2).ProvisionAsync();
+        await UploadPartFileAsync(adminClient, set.Id, parts[0]);
+        storage.Fails = request => request.Method.Method == "GET";
+
+        var response = await adminClient.PutAsJsonAsync($"sheetmusic/sets/{set.Id}/parts/{parts[0].Id}?api-version=2.0", new { PartIdentifier = parts[1].Id });
+
+        response.StatusCode.Should().Be(HttpStatusCode.FailedDependency);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        problem!.Type.Should().Be("BlobInteractionError");
+        (await adminClient.GetAsync($"sheetmusic/sets/{set.Id}/parts/{parts[0].Id}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await adminClient.GetAsync($"sheetmusic/sets/{set.Id}/parts/{parts[1].Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetSetsWithoutFiles_ShouldReturnFailedDependency_WhenStorageFails(bool failOnlyLegacyPath)
+    {
+        var storage = new FailingStoragePolicy();
+        var options = new BlobClientOptions();
+        options.AddPolicy(storage, HttpPipelinePosition.PerCall);
+        using var factory = CreateFactory(azurite.CreateClientFromConnectionString(options));
+        var adminClient = CreateAdminClient(factory);
+        var set = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        await UploadPartFileAsync(adminClient, set.Id, part);
+        await DeletePartFileAtBothPathsAsync(set.Id, part.Id);
+        var legacyPath = new PartRelatedToSet(set.Id, part.Id, TenantSeed.StavangerBrassBandOrganizationId).LegacyBlobPath;
+        storage.Fails = request => !failOnlyLegacyPath
+            || Uri.UnescapeDataString(request.Uri.Path).EndsWith($"{containerName}/{legacyPath}");
+
+        var response = await adminClient.GetAsync("sheetmusic/sets/withoutFiles");
+
+        response.StatusCode.Should().Be(HttpStatusCode.FailedDependency);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        problem!.Type.Should().Be("BlobInteractionError");
+    }
+
+    private sealed class FailingStoragePolicy : HttpPipelineSynchronousPolicy
+    {
+        public Func<Request, bool> Fails { get; set; } = _ => false;
+
+        public override void OnSendingRequest(HttpMessage message)
+        {
+            if (Fails(message.Request))
+                throw new RequestFailedException(503, "Storage is unavailable");
+        }
+    }
+
+    private WebApplicationFactory<Program> CreateFactory(BlobServiceClient? serviceClient = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["BlobStorage:ContainerName"] = containerName })
@@ -104,7 +193,7 @@ public class PartDownloadAzuriteTests(AzuriteFixture azurite)
         return new SheetMusicWebAppFactory().WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.TryRemoveService<IBlobClient>();
-            services.AddSingleton<IBlobClient>(new BlobClient(blobServiceClient, configuration, NullLogger<BlobClient>.Instance));
+            services.AddSingleton<IBlobClient>(new BlobClient(serviceClient ?? blobServiceClient, configuration, NullLogger<BlobClient>.Instance));
         }));
     }
 
@@ -117,7 +206,7 @@ public class PartDownloadAzuriteTests(AzuriteFixture azurite)
 
     private static async Task UploadPartFileAsync(HttpClient adminClient, Guid setId, ApiPart part)
     {
-        (await FileUploader.UploadOneFile($"{part.Name}.pdf", "pdf content", adminClient, $"sheetmusic/sets/{setId}/parts/{part.Name}/content?api-version=2.0")).Should().BeTrue();
+        (await FileUploader.UploadOneFile($"{part.Name}.pdf", PartFile, adminClient, $"sheetmusic/sets/{setId}/parts/{part.Name}/content?api-version=2.0")).Should().BeTrue();
     }
 
     private async Task DeletePartFileAtBothPathsAsync(Guid setId, Guid partId)

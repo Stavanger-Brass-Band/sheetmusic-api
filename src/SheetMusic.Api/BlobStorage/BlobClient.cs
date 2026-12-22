@@ -38,15 +38,16 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
         await EnsureContainerExistsAsync(CancellationToken.None);
     }
 
-    public async Task<byte[]> GetMusicPartContentAsync(PartRelatedToSet identifier)
+    public async Task<byte[]> GetMusicPartContentAsync(PartRelatedToSet identifier, CancellationToken cancellationToken = default)
     {
-        var content = await ReadWithLegacyFallbackAsync(identifier, blob => blob.DownloadContentAsync(), CancellationToken.None);
+        var content = await ReadWithLegacyFallbackAsync(identifier, blob => blob.DownloadContentAsync(cancellationToken), cancellationToken);
         return content.Value.Content.ToArray();
     }
 
     public async Task<Stream> GetMusicPartContentStreamAsync(PartRelatedToSet identifier, CancellationToken cancellationToken = default)
     {
-        return await ReadWithLegacyFallbackAsync(identifier, blob => blob.OpenReadAsync(cancellationToken: cancellationToken), cancellationToken);
+        var content = await ReadWithLegacyFallbackAsync(identifier, blob => blob.OpenReadAsync(cancellationToken: cancellationToken), cancellationToken);
+        return new PartFileReadStream(content);
     }
 
     private async Task<T> ReadWithLegacyFallbackAsync<T>(PartRelatedToSet identifier, Func<Azure.Storage.Blobs.BlobClient, Task<T>> read, CancellationToken cancellationToken)
@@ -80,6 +81,14 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
                 identifier.SetId, identifier.PartId, containerName, triedPaths, error.Status, error.ErrorCode,
                 primaryError?.Status, primaryError?.ErrorCode, primaryError?.Message);
             throw new NotFoundError($"sets/{identifier.SetId}/parts/{identifier.PartId}", "Part file was not found");
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new BlobInteractionError("Error occurred when reading part file", ex);
         }
     }
 
@@ -190,24 +199,35 @@ public class BlobClient(BlobServiceClient blobServiceClient, IConfiguration conf
         }
     }
 
-    public async Task<bool> HasPdfFileAsync(PartRelatedToSet identifier)
-    {
-        var length = await GetContentLengthAsync(GetBlob(identifier));
-        if (length is null && identifier.HasLegacyFallback)
-        {
-            length = await GetContentLengthAsync(GetContainer().GetBlobClient(identifier.LegacyBlobPath));
-            if (length is not null)
-                LogLegacyFallback(identifier);
-        }
-
-        return length > 0;
-    }
-
-    private static async Task<long?> GetContentLengthAsync(Azure.Storage.Blobs.BlobClient blob)
+    public async Task<bool> HasPdfFileAsync(PartRelatedToSet identifier, CancellationToken cancellationToken = default)
     {
         try
         {
-            var properties = await blob.GetPropertiesAsync();
+            var length = await GetContentLengthAsync(GetBlob(identifier), cancellationToken);
+            if (length is null && identifier.HasLegacyFallback)
+            {
+                length = await GetContentLengthAsync(GetContainer().GetBlobClient(identifier.LegacyBlobPath), cancellationToken);
+                if (length is not null)
+                    LogLegacyFallback(identifier);
+            }
+
+            return length > 0;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new BlobInteractionError("Error occurred when checking for part file", ex);
+        }
+    }
+
+    private static async Task<long?> GetContentLengthAsync(Azure.Storage.Blobs.BlobClient blob, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var properties = await blob.GetPropertiesAsync(cancellationToken: cancellationToken);
             return properties.Value.ContentLength;
         }
         catch (RequestFailedException error) when (error.Status == 404)

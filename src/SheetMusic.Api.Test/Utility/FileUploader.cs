@@ -12,9 +12,9 @@ public static class FileUploader
     // The API only requires a non-empty file name; content is never staged on disk.
     private const string StreamUploadFileName = "upload.pdf";
 
-    public static async Task<bool> UploadOneFile(string fileName, string fileContent, HttpClient client, string endpoint)
+    public static async Task<bool> UploadOneFile(string fileName, byte[] fileContent, HttpClient client, string endpoint)
     {
-        using var fileStream = new MemoryStream(Encoding.UTF8.GetBytes(fileContent));
+        using var fileStream = new MemoryStream(fileContent);
         var content = new StreamContent(fileStream);
         content.Headers.ContentDisposition = new ContentDispositionHeaderValue("form-data") { Name = "file", FileName = fileName };
         content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
