@@ -16,7 +16,7 @@ users and organizations they describe.
 | `Outcome` | `Succeeded`, `Refused` or `Failed`, set by the writer method you call |
 | `ReasonCode` | Why it was refused or failed, e.g. `last-admin` |
 | `RoleName` | The role assigned or removed |
-| `RouteIds` | Id route values of a request refused with 403 |
+| `RouteIds` | Ids beside the target, as `name=id;…`: the route values of a 403, or the part (`partId`, `replacementPartId`) of a set's part file event |
 | `TraceId` | Ties the event to the request's logs and traces, set by the writer |
 
 **Only ids, role names and codes.** Never names, e-mail addresses, titles, file names, IP addresses, passwords

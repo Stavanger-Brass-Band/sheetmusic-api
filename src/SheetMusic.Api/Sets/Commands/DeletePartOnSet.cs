@@ -1,4 +1,5 @@
 ﻿using MediatR;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
@@ -15,7 +16,7 @@ public class DeletePartOnSet(string setIdentifier, string partIdentifier) : IReq
     public string SetIdentifier { get; } = setIdentifier;
     public string PartIdentifier { get; } = partIdentifier;
 
-    public class Handler(IBlobClient blobClient, SheetMusicContext db, IMediator mediator, ILogger<Handler> logger) : IRequestHandler<DeletePartOnSet>
+    public class Handler(IBlobClient blobClient, SheetMusicContext db, IMediator mediator, AuditLog auditLog, ILogger<Handler> logger) : IRequestHandler<DeletePartOnSet>
     {
         public async Task Handle(DeletePartOnSet request, CancellationToken cancellationToken)
         {
@@ -25,6 +26,7 @@ public class DeletePartOnSet(string setIdentifier, string partIdentifier) : IReq
             var blobIdentifier = PartRelatedToSet.For(partOnSet);
 
             db.Remove(partOnSet);
+            auditLog.Add(SetAudit.PartFile(SetAudit.PartFileDeleted, partOnSet.SetId, partOnSet.Set.OrganizationId, partOnSet.MusicPartId));
             await db.SaveChangesAsync(cancellationToken);
 
             // The part is already committed as deleted; leftover blobs are orphans, not data loss.

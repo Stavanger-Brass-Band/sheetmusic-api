@@ -1,4 +1,5 @@
 ﻿using MediatR;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
@@ -30,7 +31,7 @@ public class AddPartOnSet(
     public string? ModelVersion { get; } = modelVersion;
     public string? PromptVersion { get; } = promptVersion;
 
-    public class Handler(SheetMusicContext db, IMediator mediator, IBlobClient blobClient) : IRequestHandler<AddPartOnSet>
+    public class Handler(SheetMusicContext db, IMediator mediator, IBlobClient blobClient, AuditLog auditLog) : IRequestHandler<AddPartOnSet>
     {
         public async Task Handle(AddPartOnSet request, CancellationToken cancellationToken)
         {
@@ -43,7 +44,11 @@ public class AddPartOnSet(
             var partOnSet = await mediator.Send(new GetPartOnSet(request.SetIdentifier, request.PartIdentifier), cancellationToken);
 
             if (partOnSet is not null)
+            {
+                await auditLog.RecordRefusedAsync(SetAudit.PartFile(SetAudit.PartFileAdded, set.Id, set.OrganizationId, part.Id)
+                    with { ReasonCode = SetAudit.PartAlreadyAdded });
                 throw new MusicSetPartAlreadyAddedError(set.Title, part.Name);
+            }
 
             await using var content = await PdfContent.ReadValidatedAsync(request.Content, cancellationToken);
             await blobClient.AddMusicPartContentAsync(new PartRelatedToSet(set.Id, part.Id, set.OrganizationId), content, cancellationToken);
@@ -58,6 +63,7 @@ public class AddPartOnSet(
                 PromptVersion = request.PromptVersion,
                 SuggestedAt = request.Source == "Ai" ? DateTimeOffset.UtcNow : null,
             });
+            auditLog.Add(SetAudit.PartFile(SetAudit.PartFileAdded, set.Id, set.OrganizationId, part.Id));
 
             await db.SaveChangesAsync(cancellationToken);
         }

@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
@@ -18,7 +19,7 @@ public sealed class CreateSetFromPdf(Stream pdfContent) : IRequest<SheetMusicSet
     public Stream PdfContent { get; } = pdfContent;
 
     /// <summary>Handles metadata extraction, archive allocation, and part import.</summary>
-    public sealed class Handler(SheetMusicContext db, IBlobClient blobClient, PdfPartSplitter splitter, IPdfSetMetadataExtractor metadataExtractor, PdfPartsImportService importer, ActiveBandScope bandScope, ILogger<Handler> logger) : IRequestHandler<CreateSetFromPdf, SheetMusicSet>
+    public sealed class Handler(SheetMusicContext db, IBlobClient blobClient, PdfPartSplitter splitter, IPdfSetMetadataExtractor metadataExtractor, PdfPartsImportService importer, ActiveBandScope bandScope, AuditLog auditLog, ILogger<Handler> logger) : IRequestHandler<CreateSetFromPdf, SheetMusicSet>
     {
         /// <inheritdoc />
         public async Task<SheetMusicSet> Handle(CreateSetFromPdf request, CancellationToken cancellationToken)
@@ -38,6 +39,7 @@ public sealed class CreateSetFromPdf(Stream pdfContent) : IRequest<SheetMusicSet
                 Arranger = metadata.Arranger,
                 OrganizationId = bandScope.GetWriteOrganizationId()
             };
+            auditLog.Add(SetAudit.Set(SetAudit.Created, set.Id, set.OrganizationId));
             await ArchiveNumberAllocator.AddWithNextArchiveNumberAsync(db, set, cancellationToken);
             try
             {
@@ -65,6 +67,7 @@ public sealed class CreateSetFromPdf(Stream pdfContent) : IRequest<SheetMusicSet
                     if (set is null) return;
 
                     db.SheetMusicSets.Remove(set);
+                    auditLog.Add(SetAudit.Set(SetAudit.CreationReverted, setId, organizationId));
                     await db.SaveChangesAsync(CancellationToken.None);
                 });
             }

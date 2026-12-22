@@ -149,7 +149,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
         await SaveAsync(new SheetMusicSet(50, "Other organization") { OrganizationId = otherOrganizationId }, new SheetMusicSet(1, "First") { OrganizationId = SbbOrganizationId });
         await using var racingDb = CreateContextThatRacesWith(new SheetMusicSet(2, "Concurrent") { OrganizationId = SbbOrganizationId });
 
-        await new AddSet.Handler(racingDb, SbbBandScope()).Handle(new AddSet(new SetRequest { Title = "Allocated" }), default);
+        await new AddSet.Handler(racingDb, SbbBandScope(), TestAuditLog.For(racingDb)).Handle(new AddSet(new SetRequest { Title = "Allocated" }), default);
 
         (await db.SheetMusicSets.IgnoreQueryFilters().Where(s => s.OrganizationId == SbbOrganizationId).OrderBy(s => s.ArchiveNumber).Select(s => s.ArchiveNumber).ToListAsync())
             .Should().Equal(1, 2, 3);
@@ -161,7 +161,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
     {
         await using var racingDb = CreateContextThatRacesWith(new SheetMusicSet(7, "Concurrent") { OrganizationId = SbbOrganizationId });
 
-        var act = () => new AddSet.Handler(racingDb, SbbBandScope()).Handle(new AddSet(new SetRequest { Title = "Explicit", ArchiveNumber = 7 }), default);
+        var act = () => new AddSet.Handler(racingDb, SbbBandScope(), TestAuditLog.For(racingDb)).Handle(new AddSet(new SetRequest { Title = "Explicit", ArchiveNumber = 7 }), default);
 
         await act.Should().ThrowAsync<ArchiveNumberOccupiedError>();
     }
@@ -173,7 +173,7 @@ INSERT INTO [SheetMusicSets] ([Id], [ArchiveNumber], [Title], [OrganizationId]) 
         await SaveAsync(set);
         await using var racingDb = CreateContextThatRacesWith(new SheetMusicSet(8, "Concurrent") { OrganizationId = SbbOrganizationId });
 
-        var act = () => new UpdateSetMetadata.Handler(racingDb).Handle(new UpdateSetMetadata(set.Id, new SetRequest { Title = "Existing", ArchiveNumber = 8 }), default);
+        var act = () => new UpdateSetMetadata.Handler(racingDb, TestAuditLog.For(racingDb)).Handle(new UpdateSetMetadata(set.Id, new SetRequest { Title = "Existing", ArchiveNumber = 8 }), default);
 
         await act.Should().ThrowAsync<ArchiveNumberOccupiedError>();
     }
