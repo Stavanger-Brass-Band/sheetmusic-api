@@ -24,37 +24,24 @@ public class SearchForPart(params string[] searchFragments) : IRequest<MusicPart
         {
             var filter = PartSearchFilter.ForOrganizations(tenantContext.OrganizationIds);
             if (filter is null) return null;
+            var searchText = PartSearchQuery.Build(request.SearchFragments);
+            if (searchText is null) return null;
+
+            // Search failures are deliberately not caught: ErrorHandlerMiddleware logs them and returns a server error.
             var client = indexAdminService.GetQueryClient<PartIndex>();
+            var options = new SearchOptions { QueryType = SearchQueryType.Full, SearchMode = SearchMode.All, Filter = filter };
+            var searchResult = await client.SearchAsync<PartIndex>(searchText, options, cancellationToken);
+            var foundPart = searchResult.Value.GetResults().FirstOrDefault();
 
-            try
-            {
-                var searchTerm = string.Join(" AND ", request.SearchFragments)
-                    .Replace("[", "l")
-                    .Replace("]", "l")
-                    .Replace("'", "")
-                    .Replace("`", "");
+            logger.LogInformation("Search for '{SearchTerm}' resulted in '{PartName}'", searchText, foundPart?.Document.PartName ?? string.Empty);
 
-                var options = new SearchOptions { QueryType = SearchQueryType.Full, SearchMode = SearchMode.All, Filter = filter };
-                var searchResult = await client.SearchAsync<PartIndex>($"{searchTerm}~", options, cancellationToken);
-                var foundPart = searchResult.Value.GetResults().FirstOrDefault();
+            if (foundPart == null) return null;
 
-                logger.LogInformation("Search for '{SearchTerm}' resulted in '{PartName}'", searchTerm, foundPart?.Document.PartName ?? string.Empty);
+            var foundPartId = Guid.Parse(foundPart.Document.Id);
 
-                if (foundPart == null) return null;
-
-                var foundPartId = Guid.Parse(foundPart.Document.Id);
-
-                var part = await db.MusicParts
-                    .Include(a => a.Aliases)
-                    .FirstOrDefaultAsync(p => p.Id == foundPartId, cancellationToken: cancellationToken);
-
-                return part;
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning(ex, "Search failed for terms: {Terms}", string.Join(", ", request.SearchFragments));
-                return null;
-            }
+            return await db.MusicParts
+                .Include(a => a.Aliases)
+                .FirstOrDefaultAsync(p => p.Id == foundPartId, cancellationToken: cancellationToken);
         }
     }
 }

@@ -14,10 +14,17 @@ public sealed class RecordingLogger<T> : ILogger<T>
 
     public IReadOnlyList<string> Warnings => entries.Where(entry => entry.Level == LogLevel.Warning).Select(entry => entry.Message).ToList();
 
+    public ConcurrentQueue<Exception> Exceptions { get; } = new();
+
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
     public bool IsEnabled(LogLevel logLevel) => true;
 
-    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+    {
         entries.Enqueue((logLevel, formatter(state, exception)));
+
+        if (exception is not null)
+            Exceptions.Enqueue(exception);
+    }
 }

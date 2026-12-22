@@ -8,6 +8,7 @@ using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Users.Errors;
 using System;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -24,7 +25,22 @@ public class ErrorHandlerMiddlewareTests
         { new BlobInteractionError("storage down", new IOException()), LogLevel.Error, StatusCodes.Status424FailedDependency },
         { new OcrConfigurationError(), LogLevel.Error, StatusCodes.Status503ServiceUnavailable },
         { new InvalidOperationException("boom"), LogLevel.Error, StatusCodes.Status500InternalServerError },
+        // A timeout while the caller is still waiting is a failure, unlike an aborted request.
+        { new TaskCanceledException("timeout"), LogLevel.Error, StatusCodes.Status500InternalServerError },
     };
+
+    [Fact]
+    public async Task Invoke_ShouldNotLogFailure_WhenCallerAbortedRequest()
+    {
+        var logger = new RecordingLogger<ErrorHandlerMiddleware>();
+        var middleware = new ErrorHandlerMiddleware(_ => throw new TaskCanceledException(), logger);
+        var context = new DefaultHttpContext { RequestAborted = new CancellationToken(canceled: true) };
+
+        await middleware.Invoke(context);
+
+        context.Response.StatusCode.Should().Be(StatusCodes.Status499ClientClosedRequest);
+        logger.Levels.Should().ContainSingle().Which.Should().Be(LogLevel.Information);
+    }
 
     [Theory]
     [MemberData(nameof(Cases))]
