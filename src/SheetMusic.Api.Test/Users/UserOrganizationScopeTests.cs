@@ -1,12 +1,18 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Moq;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Test.Infrastructure;
 using SheetMusic.Api.Test.Infrastructure.Authentication;
+using SheetMusic.Api.Test.Infrastructure.TestCollections;
+using SheetMusic.Api.Test.Utility;
 using SheetMusic.Api.Users.Authorization;
 using SixLabors.ImageSharp;
 using SixLabors.ImageSharp.PixelFormats;
@@ -447,5 +453,110 @@ public class UserOrganizationScopeTests(SheetMusicWebAppFactory factory) : IClas
         content.Add(new StringContent("0"), "y");
         content.Add(new StringContent("1"), "size");
         return content;
+    }
+}
+
+/// <summary>
+/// Hard delete of a user with musician records outside the caller's tenant (#634). Runs the API on SQL Server, since
+/// the in-memory provider does not enforce the foreign key from musicians to users.
+/// </summary>
+[Collection(Collections.SqlServer)]
+public class UserHardDeleteSqlServerTests(SqlServerFixture sqlServer) : IAsyncLifetime
+{
+    private readonly SheetMusicContext db = sqlServer.CreateContextForNewDatabase();
+    private readonly SheetMusicWebAppFactory baseFactory = new();
+    private WebApplicationFactory<Program> factory = null!;
+
+    public async Task InitializeAsync()
+    {
+        await db.Database.MigrateAsync();
+
+        var connectionString = db.Database.GetConnectionString();
+        factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<DbContextOptions<SheetMusicContext>>();
+            services.RemoveAll<IDbContextOptionsConfiguration<SheetMusicContext>>();
+            services.AddSingleton(new DbContextOptionsBuilder<SheetMusicContext>().UseSqlServer(connectionString).Options);
+        }));
+    }
+
+    public async Task DisposeAsync()
+    {
+        await factory.DisposeAsync();
+        await baseFactory.DisposeAsync();
+        await db.Database.EnsureDeletedAsync();
+        await db.DisposeAsync();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task HardDelete_ShouldDetachMusiciansInEveryOrganization(bool callerIsPlatformAdmin)
+    {
+        var formerOrganization = NewOrganization("former");
+        var callerOrganization = NewOrganization("caller");
+        var caller = NewUser();
+        var target = NewUser();
+        var formerMusician = NewMusician(formerOrganization, target);
+        db.AddRange(formerOrganization, callerOrganization, caller, target, formerMusician);
+        List<Musician> musicians = [formerMusician];
+
+        if (callerIsPlatformAdmin)
+        {
+            var role = await db.Roles.SingleAsync(r => r.Name == Roles.PlatformAdmin);
+            db.Add(new IdentityUserRole<Guid> { UserId = caller.Id, RoleId = role.Id });
+        }
+        else
+        {
+            var callerOrganizationMusician = NewMusician(callerOrganization, target);
+            musicians.Add(callerOrganizationMusician);
+            db.AddRange(callerOrganizationMusician,
+                NewMembership(callerOrganization, caller, Roles.Admin),
+                NewMembership(callerOrganization, target, Roles.Musikant));
+        }
+
+        await db.SaveChangesAsync();
+
+        var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("Authorization", AuthTokenUtilities.WrapAuthToken(new TestUser { Identifier = caller.Id }));
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+
+        var response = await client.DeleteAsync($"users/{target.Id}?hardDelete=true");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await db.Users.AnyAsync(u => u.Id == target.Id)).Should().BeFalse();
+
+        var musicianIds = musicians.Select(m => m.Id).ToList();
+        var kept = await db.Musicians.IgnoreQueryFilters().AsNoTracking()
+            .Where(m => musicianIds.Contains(m.Id)).ToListAsync();
+        kept.Should().HaveCount(musicians.Count).And.OnlyContain(m => m.ApplicationUserId == null);
+        (await db.Set<MusicianMusicPart>().IgnoreQueryFilters().CountAsync(a => musicianIds.Contains(a.MusicianId)))
+            .Should().Be(musicians.Count);
+    }
+
+    private static Organization NewOrganization(string slug) => new()
+    {
+        Id = Guid.NewGuid(),
+        Name = slug,
+        ShortName = "O",
+        Slug = slug,
+        Bands = [new Band { Id = Guid.NewGuid(), Name = slug, ShortName = "B" }]
+    };
+
+    private static Musician NewMusician(Organization organization, ApplicationUser user) => new()
+    {
+        Id = Guid.NewGuid(),
+        BandId = organization.Bands.Single().Id,
+        ApplicationUserId = user.Id,
+        MusicianMusicParts = [new MusicianMusicPart { Id = Guid.NewGuid(), MusicPart = new MusicPart { Id = Guid.NewGuid(), Name = "Cornet", OrganizationId = organization.Id } }]
+    };
+
+    private static Membership NewMembership(Organization organization, ApplicationUser user, string role) =>
+        new() { Id = Guid.NewGuid(), OrganizationId = organization.Id, UserId = user.Id, Role = role };
+
+    private static ApplicationUser NewUser()
+    {
+        var id = Guid.NewGuid();
+        return new ApplicationUser { Id = id, UserName = $"{id:N}@user.com", Email = $"{id:N}@user.com", DisplayName = "User", Inactive = false };
     }
 }
