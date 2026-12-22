@@ -187,16 +187,18 @@ public class ODataOpenApiDocumentationTests(SheetMusicWebAppFactory factory) : I
     }
 
     [Theory]
-    [InlineData("1.0")]
-    [InlineData("2.0")]
-    public async Task OpenApiDocument_ShouldRequireTheAliasParameter(string apiVersion)
+    [InlineData("1.0", "/parts/{partIdentifier}/aliases", "post", "alias")]
+    [InlineData("2.0", "/parts/{partIdentifier}/aliases", "post", "alias")]
+    [InlineData("1.0", "/parts/index", "get", "searchTerm")]
+    [InlineData("2.0", "/parts/index", "get", "searchTerm")]
+    public async Task OpenApiDocument_ShouldRequireTheQueryParameter(string apiVersion, string path, string method, string name)
     {
         using var document = await GetOpenApiDocumentAsync(apiVersion);
 
-        var alias = document.RootElement.GetProperty("paths").GetProperty("/parts/{partIdentifier}/aliases").GetProperty("post")
-            .GetProperty("parameters").EnumerateArray().Single(p => p.GetProperty("name").GetString() == "alias");
+        var parameter = document.RootElement.GetProperty("paths").GetProperty(path).GetProperty(method)
+            .GetProperty("parameters").EnumerateArray().Single(p => p.GetProperty("name").GetString() == name);
 
-        alias.GetProperty("required").GetBoolean().Should().BeTrue();
+        parameter.GetProperty("required").GetBoolean().Should().BeTrue();
     }
 
     [Theory]
