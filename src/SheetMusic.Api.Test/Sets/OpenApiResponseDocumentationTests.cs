@@ -156,7 +156,8 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
     [Theory]
     [InlineData("POST /sheetmusic/sets/pdf")]
     [InlineData("POST /sheetmusic/sets/{setId}/parts/pdf")]
-    public async Task OpenApiDocument_ShouldDocumentBothBadRequestBodiesOfPdfImports(string key)
+    [InlineData("POST /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}/content")]
+    public async Task OpenApiDocument_ShouldDocumentBothBadRequestBodiesOfPdfUploads(string key)
     {
         var operations = await ReadOperationsAsync("2.0");
 
