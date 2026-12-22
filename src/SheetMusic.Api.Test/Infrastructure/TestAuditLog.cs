@@ -9,10 +9,7 @@ namespace SheetMusic.Api.Test.Infrastructure;
 
 public static class TestAuditLog
 {
-    /// <summary>
-    /// An audit log for handlers constructed directly in a test. Success events are saved to <paramref name="db"/>;
-    /// refused and failed ones are dropped.
-    /// </summary>
+    /// <summary>For handlers built without a host. Success events are saved on <paramref name="db"/>; refusals are dropped.</summary>
     public static AuditLog For(SheetMusicContext db) =>
         new(db, new HttpContextAccessor(), Mock.Of<IServiceScopeFactory>(), NullLogger<AuditLog>.Instance);
 }

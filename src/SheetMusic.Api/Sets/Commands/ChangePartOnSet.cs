@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
@@ -18,7 +19,7 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
     public string CurrentPartIdentifier { get; } = currentPartIdentifier;
     public string ReplacementPartIdentifier { get; } = replacementPartIdentifier;
 
-    public class Handler(SheetMusicContext db, IMediator mediator, IBlobClient blobClient, ILogger<Handler> logger) : IRequestHandler<ChangePartOnSet>
+    public class Handler(SheetMusicContext db, IMediator mediator, IBlobClient blobClient, AuditLog auditLog, ILogger<Handler> logger) : IRequestHandler<ChangePartOnSet>
     {
         public async Task Handle(ChangePartOnSet request, CancellationToken cancellationToken)
         {
@@ -32,6 +33,8 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
             {
                 var set = await mediator.Send(new GetSet(request.SetIdentifier), cancellationToken)
                     ?? throw new NotFoundError(request.SetIdentifier, "Set was not found");
+                await auditLog.RecordRefusedAsync(SetAudit.PartFile(SetAudit.PartFileMoved, set.Id, set.OrganizationId, partOnSet.MusicPartId, replacementPart.Id)
+                    with { ReasonCode = SetAudit.PartAlreadyAdded });
                 throw new MusicSetPartAlreadyAddedError(set.Title, replacementPart.Name);
             }
 
@@ -46,6 +49,7 @@ public class ChangePartOnSet(string setIdentifier, string currentPartIdentifier,
 
             try
             {
+                auditLog.Add(SetAudit.PartFile(SetAudit.PartFileMoved, partOnSet.SetId, partOnSet.Set.OrganizationId, currentBlob.PartId, replacementPart.Id));
                 partOnSet.MusicPartId = replacementPart.Id;
                 await db.SaveChangesAsync(CancellationToken.None);
             }

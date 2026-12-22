@@ -1,6 +1,7 @@
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
@@ -11,7 +12,7 @@ namespace SheetMusic.Api.Sets.Services;
 /// <summary>
 /// Resolves split PDF parts against the catalog and persists recognized parts on a set.
 /// </summary>
-public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blobClient, SheetMusicAgent agent, PartIndexUpdater indexUpdater)
+public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blobClient, SheetMusicAgent agent, PartIndexUpdater indexUpdater, AuditLog auditLog)
 {
     /// <summary>
     /// Imports recognized PDF part groups into <paramref name="set"/>.
@@ -88,12 +89,19 @@ public sealed class PdfPartsImportService(SheetMusicContext db, IBlobClient blob
             };
             db.SheetMusicParts.Add(setPart);
             set.Parts.Add(setPart);
+            auditLog.Add(SetAudit.PartFile(SetAudit.PartFileAdded, set.Id, set.OrganizationId, pendingPart.Part.Id));
         }
 
         var existingUnresolved = (set.MissingParts ?? string.Empty)
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         var allUnresolved = existingUnresolved.Concat(unresolved).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        set.MissingParts = allUnresolved.Count == 0 ? null : string.Join(", ", allUnresolved);
+        var missingParts = allUnresolved.Count == 0 ? null : string.Join(", ", allUnresolved);
+        if (set.MissingParts != missingParts)
+        {
+            set.MissingParts = missingParts;
+            auditLog.Add(SetAudit.Set(SetAudit.Updated, set.Id, set.OrganizationId));
+        }
+
         await db.SaveChangesAsync(cancellationToken);
         await indexUpdater.UpdateAsync(aliasedPartIds);
     }

@@ -1,5 +1,6 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Sets.Errors;
@@ -19,7 +20,7 @@ public class AddSet(SetRequest input) : IRequest<Guid>
 {
     public SetRequest Input { get; } = input;
 
-    public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<AddSet, Guid>
+    public class Handler(SheetMusicContext db, ActiveBandScope bandScope, AuditLog auditLog) : IRequestHandler<AddSet, Guid>
     {
         public async Task<Guid> Handle(AddSet request, CancellationToken cancellationToken)
         {
@@ -37,6 +38,9 @@ public class AddSet(SetRequest input) : IRequest<Guid>
                 BorrowedDateTime = string.IsNullOrEmpty(input.BorrowedFrom) ? null : (DateTimeOffset?)DateTimeOffset.Now,
                 OrganizationId = organizationId
             };
+
+            // Saved by whichever SaveChanges below stores the set.
+            auditLog.Add(SetAudit.Set(SetAudit.Created, set.Id, organizationId));
 
             if (input.ArchiveNumber is null)
             {
