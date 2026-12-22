@@ -79,6 +79,23 @@ public class PartDownloadAzuriteTests(AzuriteFixture azurite)
         (await reader.ReadToEndAsync()).Should().Be("pdf content");
     }
 
+    [Fact]
+    public async Task GetZip_ShouldReturnNotFoundAsJson_WhenNoPartHasAFile()
+    {
+        using var factory = CreateFactory();
+        var adminClient = CreateAdminClient(factory);
+        var set = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        await UploadPartFileAsync(adminClient, set.Id, part);
+        await DeletePartFileAtBothPathsAsync(set.Id, part.Id);
+        var token = await GetDownloadTokenAsync(adminClient, set.Id);
+
+        var response = await factory.CreateClient().GetAsync($"sheetmusic/sets/{set.Id}/zip?downloadToken={token}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        response.Content.Headers.ContentType?.MediaType.Should().Be("application/json");
+    }
+
     private WebApplicationFactory<Program> CreateFactory()
     {
         var configuration = new ConfigurationBuilder()

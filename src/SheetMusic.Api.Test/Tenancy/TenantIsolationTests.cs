@@ -13,6 +13,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Text.Json.Nodes;
 using System.Threading.Tasks;
 using Xunit;
 
@@ -554,7 +555,38 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
         (await anonymousClient.GetAsync($"sheetmusic/sets/{orgA.SetId}/zip?downloadToken={token}"))
             .StatusCode.Should().Be(HttpStatusCode.NotFound);
         (await anonymousClient.GetAsync($"sheetmusic/sets/{orgB.SetId}/zip"))
-            .StatusCode.Should().Be(HttpStatusCode.NotFound, "without a token there is no tenant, so nothing is visible");
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "without a token there is no tenant, so nothing is looked up");
+
+        // A signed-in caller gets 404 outside the tenant, whatever the token says.
+        (await orgBClient.GetAsync($"sheetmusic/sets/{orgA.SetId}/zip?downloadToken=invalid"))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await orgBClient.GetAsync($"sheetmusic/sets/{orgA.SetId}/parts/{orgA.PartId}/pdf?downloadToken=invalid"))
+            .StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("zip")]
+    [InlineData("zip?downloadToken=invalid")]
+    [InlineData("parts/{part}/pdf")]
+    [InlineData("parts/{part}/pdf?downloadToken=invalid")]
+    public async Task AnonymousDownload_ShouldNotRevealWhetherResourceExists_WhenTokenIsBad(string download)
+    {
+        var anonymousClient = factory.CreateClient();
+
+        async Task<string> GetAsync(Guid setId, Guid partId)
+        {
+            var response = await anonymousClient.GetAsync($"sheetmusic/sets/{setId}/{download.Replace("{part}", partId.ToString())}");
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+            response.Content.Headers.ContentType?.MediaType.Should().Be("application/problem+json");
+            var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject();
+            body["detail"]!.GetValue<string>().Should().Be("Download token must be provided and valid");
+            body.Remove("traceId"); // Unique per request.
+            return body.ToJsonString();
+        }
+
+        var existing = await GetAsync(orgB.SetId, orgB.PartId);
+
+        (await GetAsync(Guid.NewGuid(), Guid.NewGuid())).Should().Be(existing);
     }
 
     [Fact]

@@ -166,6 +166,21 @@ public partial class OpenApiResponseDocumentationTests(SheetMusicWebAppFactory f
     [Theory]
     [InlineData("1.0")]
     [InlineData("2.0")]
+    public async Task OpenApiDocument_ShouldDeclareDownloadErrorsWithTheirActualMediaTypes(string apiVersion)
+    {
+        var operations = await ReadOperationsAsync(apiVersion);
+        var zip = operations["GET /sheetmusic/sets/{setIdentifier}/zip"];
+        var pdf = operations["GET /sheetmusic/sets/{setIdentifier}/parts/{partIdentifier}/pdf"];
+
+        MediaTypes(zip[400]).Should().Equal("application/problem+json");
+        MediaTypes(zip[404]).Should().BeEquivalentTo(["application/problem+json", "application/json"]);
+        MediaTypes(pdf[400]).Should().Equal("application/problem+json");
+        MediaTypes(pdf[404]).Should().BeEquivalentTo(["application/problem+json", "application/json"]);
+    }
+
+    [Theory]
+    [InlineData("1.0")]
+    [InlineData("2.0")]
     public async Task OpenApiDocument_ShouldNotRepeatErrorBodiesUnderExtraMediaTypes(string apiVersion)
     {
         var operations = await ReadOperationsAsync(apiVersion);
