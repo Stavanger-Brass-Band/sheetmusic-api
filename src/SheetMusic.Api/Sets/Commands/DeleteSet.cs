@@ -24,6 +24,8 @@ public class DeleteSet(string setIdentifier) : IRequest
             var setId = set.Id;
             var organizationId = set.OrganizationId;
 
+            // The relationship is Restrict, so the links (not the categories) must be removed with the set.
+            db.SheetMusicCategories.RemoveRange(set.Categories);
             db.SheetMusicSets.Remove(set);
             await db.SaveChangesAsync(cancellationToken);
 
