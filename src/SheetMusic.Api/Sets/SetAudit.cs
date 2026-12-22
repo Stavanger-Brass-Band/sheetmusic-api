@@ -17,6 +17,9 @@ internal static class SetAudit
     public const string PartFileMoved = "set.part-file.moved";
     public const string PartFileDeleted = "set.part-file.deleted";
 
+    /// <summary>A platform admin removed an empty or non-PDF part file (#637).</summary>
+    public const string InvalidPartFileDeleted = "set.invalid-part-file.deleted";
+
     public const string PartAlreadyAdded = "part-already-added";
 
     public static AuditEntry Set(string action, Guid setId, Guid organizationId) =>

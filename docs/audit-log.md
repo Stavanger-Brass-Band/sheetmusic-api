@@ -22,9 +22,27 @@ users and organizations they describe.
 **Only ids, role names and codes.** Never names, e-mail addresses, titles, file names, IP addresses, passwords
 or tokens, in any field.
 
-Admins of an organization may read its events. The tenant query filter hides every event without an
-`OrganizationId`; platform-level reading has to bypass it on an approved path
-(see `SheetMusicContext`).
+Admins of an organization may read its events. Platform admins read platform-level events and platform-admin
+actions; see [Reading the log](#reading-the-log).
+
+## Reading the log
+
+Both endpoints are API version 2.0, read-only and return ids, role names and codes only.
+
+| Endpoint | Who | Returns |
+| --- | --- | --- |
+| `GET organizations/{organizationId}/audit-events` | Admin of the organization (other members get 403, everyone else 404) | That organization's events |
+| `GET platform/audit-events` | `PlatformAdmin` | Events without an organization, and platform-admin actions |
+
+Platform-admin actions are `organization.created`, `.deleted`, `.activated`, `.deactivated`,
+`organization.admin.appointed`, `.activated`, `.replaced` and `set.invalid-part-file.deleted`. A new action that
+only a platform admin can perform, on an organization, must be added to `GetPlatformAuditEvents`. Never add one that
+an organization's members can perform: that would show their activity to platform admins.
+
+Events come newest first. Query parameters, all optional: `from` (inclusive) and `to` (exclusive) with a time zone,
+e.g. `2026-01-31T12:00:00Z` (encode a `+` offset as `%2B`); `actorUserId`; `action`; `targetType`; `targetId`;
+`outcome`; `limit` (1–200, default 50). For older events, repeat the request with `after` set to `nextCursor`, until
+it is null.
 
 ## Authentication and password reset
 

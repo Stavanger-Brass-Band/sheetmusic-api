@@ -23,7 +23,7 @@ public class RemoveInvalidPartFile(Guid partOnSetId) : IRequest
     public class Handler(IBlobClient blobClient, SheetMusicContext db, AuditLog auditLog, ILogger<Handler> logger)
         : IRequestHandler<RemoveInvalidPartFile>
     {
-        private const string Action = "set.invalid-part-file.deleted";
+        private const string Action = SetAudit.InvalidPartFileDeleted;
         private const string TargetType = "set-part";
 
         public async Task Handle(RemoveInvalidPartFile request, CancellationToken cancellationToken)

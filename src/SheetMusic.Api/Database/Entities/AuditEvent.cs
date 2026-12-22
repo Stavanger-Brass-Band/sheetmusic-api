@@ -1,8 +1,10 @@
 using System;
+using System.Text.Json.Serialization;
 
 namespace SheetMusic.Api.Database.Entities;
 
 /// <summary>Who performed the audited operation.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<AuditActorKind>))]
 public enum AuditActorKind
 {
     User,
@@ -10,6 +12,7 @@ public enum AuditActorKind
 }
 
 /// <summary>How the audited operation ended.</summary>
+[JsonConverter(typeof(JsonStringEnumConverter<AuditOutcome>))]
 public enum AuditOutcome
 {
     Succeeded,

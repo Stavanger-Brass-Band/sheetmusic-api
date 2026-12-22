@@ -104,6 +104,17 @@ public static class IsolationCatalog
         new ForeignIdCase("PUT organizations/{organizationId:guid}/activate", "other organization",
             c => Send(HttpMethod.Put, $"organizations/{c.Target.OrganizationId}/activate")),
 
+        // --- Audit log ---
+        new ForeignIdCase("GET organizations/{organizationId:guid}/audit-events", "other organization",
+            c => Get($"organizations/{c.Target.OrganizationId}/audit-events")),
+        // Filtered to set.created: other cases leave refused requests in the caller's own log, with the foreign ids
+        // the caller sent.
+        new ListCase("GET organizations/{organizationId:guid}/audit-events", "own organization",
+            c => Get($"organizations/{c.Caller.OrganizationId}/audit-events?action=set.created"), w => w.SetId.ToString()),
+        new ListCase("GET organizations/{organizationId:guid}/audit-events", "own organization filtered on other organization's set",
+            c => Get($"organizations/{c.Caller.OrganizationId}/audit-events?action=set.created&targetId={c.Target.SetId}")),
+        new ListCase("GET platform/audit-events", "as organization user", c => Get("platform/audit-events")),
+
         // --- Parts ---
         new ListCase("GET parts", "all", c => Get("parts"), w => w.PartId.ToString()),
         new ListCase("GET parts", "expand aliases", c => Get("parts?$expand=aliases"), w => w.AliasName),
