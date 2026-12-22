@@ -2,7 +2,6 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using SheetMusic.Api.Audit;
@@ -42,10 +41,7 @@ public class AuditEventTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
             .UseSqlServer(db.Database.GetConnectionString(),
                 sql => sql.EnableRetryOnFailure(maxRetryCount: 5, maxRetryDelay: TimeSpan.FromSeconds(1), errorNumbersToAdd: null))
             .AddInterceptors(failure));
-        collection.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
-        collection.AddSingleton(TimeProvider.System);
-        collection.AddSingleton<AuditThrottle>();
-        collection.AddScoped<AuditLog>();
+        collection.AddTestAuditLog();
         services = collection.BuildServiceProvider();
         scope = services.CreateScope();
     }

@@ -289,11 +289,11 @@ public class PasswordChangeRevocationTests(SqlServerFixture sqlServer) : IAsyncL
         collection.AddDataProtection();
         collection.AddAuthorizationCore();
         collection.AddHttpContextAccessor();
-        collection.AddScoped<AuditLog>();
         collection.AddAuthentication();
         collection.AddSingleton<IConfiguration>(new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { [ConfigKeys.JwtSigningKey] = new string('k', 64) })
             .Build());
+        collection.AddTestAuditLog();
         collection.AddDbContext<SheetMusicContext>(options =>
         {
             options.UseSqlServer(db.Database.GetConnectionString(),

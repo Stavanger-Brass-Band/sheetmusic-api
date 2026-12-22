@@ -37,7 +37,7 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         var collection = new ServiceCollection();
         collection.AddLogging();
         collection.AddSingleton<IHttpContextAccessor>(new HttpContextAccessor());
-        collection.AddScoped<AuditLog>();
+        collection.AddTestAuditLog();
         collection.AddDbContext<SheetMusicContext>(options => options.UseSqlServer(db.Database.GetConnectionString(),
             sql => sql.EnableRetryOnFailure(maxRetryCount: 5, maxRetryDelay: TimeSpan.FromSeconds(1), errorNumbersToAdd: null)));
         collection.AddDataProtection();
