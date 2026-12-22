@@ -13,8 +13,9 @@ namespace SheetMusic.Api.Configuration;
 /// <summary>
 /// Documents the responses produced by the request pipeline rather than the action: 401 and 403 from authorization
 /// and 429 from rate limiting. All of these have an empty body. A response declared on the action is left as it is,
-/// apart from removing bodies from 204/304, correcting media types that <c>[Produces]</c> gets wrong and adding the
-/// plain text body asked for by <see cref="AlsoProducesPlainTextAttribute"/>.
+/// apart from removing bodies from 204/304, correcting media types that <c>[Produces]</c> gets wrong, dropping the
+/// duplicate <c>text/json</c> and non-string <c>text/plain</c> entries of 4xx/5xx responses and adding the plain text
+/// body asked for by <see cref="AlsoProducesPlainTextAttribute"/>.
 /// </summary>
 public class PipelineResponsesOperationTransformer : IOpenApiOperationTransformer
 {
@@ -71,11 +72,30 @@ public class PipelineResponsesOperationTransformer : IOpenApiOperationTransforme
                 if (content.Remove(mediaType, out var body))
                     content["application/json"] = body;
             }
+
+            RemoveRedundantErrorMediaTypes(content);
         }
         else if (context.Description.SupportedResponseTypes.Any(type => type.StatusCode.ToString() == status && type.Type == typeof(Stream))
             && content.Remove("application/json", out var file))
         {
             content["image/*"] = file;
+        }
+    }
+
+    // MVC lists an error body once per output formatter. A schema-less or string text/plain body is kept.
+    private static void RemoveRedundantErrorMediaTypes(IDictionary<string, IOpenApiMediaType> content)
+    {
+        foreach (var mediaType in new[] { "text/json", "text/plain" })
+        {
+            if (!content.TryGetValue(mediaType, out var body))
+                continue;
+
+            // The schema may be a reference here, so compare its type rather than the schema class.
+            if (mediaType == "text/plain" && (body.Schema is null || body.Schema.Type?.HasFlag(JsonSchemaType.String) == true))
+                continue;
+
+            content.Remove(mediaType);
+            content.TryAdd("application/json", body);
         }
     }
 }
