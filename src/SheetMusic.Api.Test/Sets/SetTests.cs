@@ -1,5 +1,6 @@
 using FluentAssertions;
 using MediatR;
+using Microsoft.Extensions.AI;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -1043,6 +1044,81 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         set!.Parts.Should().ContainSingle(setPart => setPart.MusicPartId == part.Id);
     }
 
+    [Theory]
+    [InlineData("part-already-on-set")]
+    [InlineData("same-part-twice")]
+    [InlineData("same-unknown-name-matched-by-ai-twice")]
+    [InlineData("ai-match-and-exact-name")]
+    public async Task UploadPartsForSet_ShouldReturn409AndStoreNothing_WhenAPartWouldBeAddedTwice(string conflict)
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var parts = await new PartDataBuilder(adminClient).WithParts(3).ProvisionAsync();
+        var aiName = $"ai-{Guid.NewGuid():N}";
+        SetupAiPartMatch(aiName, parts[0].Name!);
+        if (conflict == "part-already-on-set")
+            await AddPartToSetAsync(testSet, parts[2]);
+        var conflictingEntry = conflict switch
+        {
+            "part-already-on-set" => $"{parts[2].Name}.pdf",
+            "same-part-twice" => $"copy/{parts[1].Name}.pdf",
+            "same-unknown-name-matched-by-ai-twice" => $"copy/{aiName}.pdf",
+            _ => $"{parts[0].Name}.pdf"
+        };
+        factory.BlobMock.Invocations.Clear();
+        using var zipStream = CreateZip(
+            ($"{aiName}.pdf", TestPdf.Create()),
+            ($"unknown-{Guid.NewGuid():N}.pdf", TestPdf.Create()),
+            ($"{parts[1].Name}.pdf", TestPdf.Create()),
+            (conflictingEntry, TestPdf.Create()));
+
+        var response = await FileUploader.UploadOneFileAndGetResponseFromStream(zipStream, adminClient, $"sheetmusic/sets/{testSet.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
+        problem!.Type.Should().Be(nameof(MusicSetPartAlreadyAddedError));
+        factory.BlobMock.Verify(blob => blob.AddMusicPartContentAsync(It.Is<PartRelatedToSet>(relation => relation.SetId == testSet.Id), It.IsAny<Stream>(), It.IsAny<CancellationToken>()), Times.Never);
+        var set = await adminClient.GetFromJsonAsync<ApiSet>($"sheetmusic/sets/{testSet.Id}/parts");
+        set!.Parts!.Select(setPart => setPart.MusicPartId).Should().Equal(conflict == "part-already-on-set" ? [parts[2].Id] : Array.Empty<Guid>());
+        set.MissingParts.Should().BeNullOrEmpty();
+        (await GetAliasesAsync(aiName)).Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task UploadPartsForSet_ShouldAddPartAndAlias_WhenEntryIsMatchedByAi()
+    {
+        var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
+        var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
+        var aiName = $"ai-{Guid.NewGuid():N}";
+        SetupAiPartMatch(aiName, part.Name!);
+        using var zipStream = CreateZip(($"{aiName}.pdf", TestPdf.Create()));
+
+        var response = await FileUploader.UploadOneFileAndGetResponseFromStream(zipStream, adminClient, $"sheetmusic/sets/{testSet.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        var set = await adminClient.GetFromJsonAsync<ApiSet>($"sheetmusic/sets/{testSet.Id}/parts");
+        set!.Parts.Should().ContainSingle(setPart => setPart.MusicPartId == part.Id);
+        (await GetAliasesAsync(aiName)).Should().ContainSingle(alias => alias.MusicPartId == part.Id && alias.Enabled);
+    }
+
+    private void SetupAiPartMatch(string fileName, string partName)
+    {
+        var chatClient = Mock.Get(factory.Services.GetRequiredService<IChatClient>());
+        chatClient.Setup(client => client.GetResponseAsync(
+                It.Is<IEnumerable<ChatMessage>>(messages => messages.Any(message => message.Text.Contains(fileName))),
+                It.IsAny<ChatOptions?>(),
+                It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ChatResponse(new ChatMessage(ChatRole.Assistant, JsonSerializer.Serialize(new { match = partName }))));
+    }
+
+    private async Task<List<MusicPartAlias>> GetAliasesAsync(string aliasName)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        return await db.MusicPartAliases.Where(alias => alias.Alias == aliasName).ToListAsync();
+    }
+
     private static MemoryStream CreateZip(params (string Name, byte[] Content)[] entries)
     {
         var stream = new MemoryStream();
@@ -1674,7 +1750,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var adminClient = factory.CreateClientWithTestToken(TestUser.Administrator);
         var testSet = await new SetDataBuilder(adminClient).ProvisionSingleSetAsync();
         var part = await new PartDataBuilder(adminClient).ProvisionSinglePartAsync();
-        (await FileUploader.UploadOneFile($"{part.Name}.pdf", "pdf content", adminClient, $"sheetmusic/sets/{testSet.Id}/parts/{part.Name}/content?api-version=2.0")).Should().BeTrue();
+        (await FileUploader.UploadOneFile($"{part.Name}.pdf", TestPdf.Create(), adminClient, $"sheetmusic/sets/{testSet.Id}/parts/{part.Name}/content?api-version=2.0")).Should().BeTrue();
 
         var response = await adminClient.GetAsync("sheetmusic/sets/withoutFiles");
 
