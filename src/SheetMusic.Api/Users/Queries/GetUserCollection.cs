@@ -11,14 +11,18 @@ using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Users.Queries;
 
-/// <summary>Users with a membership in <paramref name="organizationIds"/>, with roles limited to those organizations (#517).</summary>
+/// <summary>
+/// Users with a membership in <paramref name="organizationIds"/>, with roles limited to those organizations (#517).
+/// The active band (#502) narrows which users are listed to those with a role in that band or an organization-wide
+/// role in its organization; it never narrows the returned roles.
+/// </summary>
 public class GetUserCollection(IReadOnlyCollection<Guid> organizationIds) : IRequest<IReadOnlyList<GetUserCollection.Result>>
 {
     public IReadOnlyCollection<Guid> OrganizationIds { get; } = organizationIds;
 
     public record Result(ApplicationUser User, IReadOnlyList<string> Roles, IReadOnlyList<MusicPart> Parts);
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<GetUserCollection, IReadOnlyList<Result>>
+    public class Handler(SheetMusicContext db, ActiveBandScope bandScope) : IRequestHandler<GetUserCollection, IReadOnlyList<Result>>
     {
         public async Task<IReadOnlyList<Result>> Handle(GetUserCollection request, CancellationToken cancellationToken)
         {
@@ -26,11 +30,24 @@ public class GetUserCollection(IReadOnlyCollection<Guid> organizationIds) : IReq
             // Users without Membership rows are placed by their Identity roles, as in AuthResolver.
             var fallbackRoleNames = RoleMembershipMapping.RoleNamesIn(organizationIds).ToList();
 
+            var scope = bandScope.GetListScope();
+            var bandId = scope.BandId;
+            // A band outside the given organizations leaves nothing to list.
+            var listedOrganizationIds = organizationIds
+                .Where(id => scope.OrganizationId == null || id == scope.OrganizationId)
+                .ToList();
+            var listedFallbackRoleNames = RoleMembershipMapping.RoleNamesIn(listedOrganizationIds)
+                .Where(roleName => bandId == null
+                    || RoleMembershipMapping.GetScope(roleName).BandId is not { } roleBandId
+                    || roleBandId == bandId)
+                .ToList();
+
             var users = await db.Users
-                .Where(user => db.Memberships.Any(m => m.UserId == user.Id && organizationIds.Contains(m.OrganizationId))
+                .Where(user => db.Memberships.Any(m => m.UserId == user.Id && listedOrganizationIds.Contains(m.OrganizationId)
+                        && (bandId == null || m.BandId == null || m.BandId == bandId))
                     || (!db.Memberships.Any(m => m.UserId == user.Id)
                         && db.UserRoles.Any(userRole => userRole.UserId == user.Id
-                            && db.Roles.Any(role => role.Id == userRole.RoleId && fallbackRoleNames.Contains(role.Name!)))))
+                            && db.Roles.Any(role => role.Id == userRole.RoleId && listedFallbackRoleNames.Contains(role.Name!)))))
                 .Select(user => new
                 {
                     User = user,

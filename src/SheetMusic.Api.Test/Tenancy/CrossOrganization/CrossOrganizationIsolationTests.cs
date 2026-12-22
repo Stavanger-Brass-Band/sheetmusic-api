@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SheetMusic.Api.Test.Infrastructure;
+using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -146,6 +147,8 @@ public class CrossOrganizationIsolationTests(CrossOrganizationFixture fixture) :
     {
         using var request = IsolationCatalog.WithApiVersion(await build(context));
         var requestText = request.RequestUri + (request.Content is null ? string.Empty : await request.Content.ReadAsStringAsync());
+        if (request.Headers.TryGetValues(ActiveBandScope.HeaderName, out var bandIds))
+            requestText += string.Join(',', bandIds);
         using var response = await context.Client.SendAsync(request);
         return new Outcome(response.StatusCode, await response.Content.ReadAsStringAsync(), requestText);
     }

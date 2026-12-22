@@ -33,6 +33,7 @@ public class UserOrganizationScopeTests(SheetMusicWebAppFactory factory) : IClas
 {
     private const string OrgA = "orgA";
     private const string BandA = "bandA";
+    private const string BandAUng = "bandAUng";
     private const string OrgB = "orgB";
     private const string BandB = "bandB";
 
@@ -109,6 +110,83 @@ public class UserOrganizationScopeTests(SheetMusicWebAppFactory factory) : IClas
 
         using var single = JsonDocument.Parse(await admin.GetStringAsync($"users/{both.Identifier}"));
         RolesOf(single.RootElement).Should().BeEquivalentTo([Roles.Musikant]);
+    }
+
+    // X-Band-Id narrows GET users (#591).
+
+    [Fact]
+    public async Task UserList_ShouldBeNarrowedToHeaderBand_WithoutNarrowingRoles()
+    {
+        var admin = await CreateClientAsync((Roles.Admin, OrgA), (Roles.Admin, OrgB));
+        var sbb = await CreateUserAsync((Roles.Musikant, BandA));
+        var ung = await CreateUserAsync((Roles.Musikant, BandAUng));
+        var bothBands = await CreateUserAsync((Roles.Musikant, BandA), (Roles.Prosjektleder, BandAUng));
+        var organizationWide = await CreateUserAsync((Roles.Arkivleser, OrgA));
+        var otherOrganization = await CreateUserAsync((Roles.Musikant, BandB));
+        // Legacy users have only Identity roles; Musikant maps to the SBB band, Arkivleser to the organization.
+        var legacyMusikant = await CreateLegacyUserAsync(Roles.Musikant);
+        var legacyArkivleser = await CreateLegacyUserAsync(Roles.Arkivleser);
+
+        var sbbList = await ListUsersAsync(admin, TenantSeed.SbbBandId);
+        sbbList.Keys.Should().Contain([sbb.Identifier, bothBands.Identifier, organizationWide.Identifier, legacyMusikant.Identifier, legacyArkivleser.Identifier])
+            .And.NotContain([ung.Identifier, otherOrganization.Identifier]);
+
+        var ungList = await ListUsersAsync(admin, TenantSeed.SbbUngBandId);
+        ungList.Keys.Should().Contain([ung.Identifier, bothBands.Identifier, organizationWide.Identifier, legacyArkivleser.Identifier])
+            .And.NotContain([sbb.Identifier, legacyMusikant.Identifier, otherOrganization.Identifier]);
+        ungList[bothBands.Identifier].Should().BeEquivalentTo([Roles.Musikant, Roles.Prosjektleder]);
+
+        var orgBList = await ListUsersAsync(admin, organizationB.Bands.Single().Id);
+        orgBList.Keys.Should().Contain(otherOrganization.Identifier)
+            .And.NotContain([sbb.Identifier, organizationWide.Identifier, legacyMusikant.Identifier, legacyArkivleser.Identifier]);
+    }
+
+    [Fact]
+    public async Task UserList_ShouldBeNotFound_WhenHeaderBandIsUnreachableUnknownOrMalformed()
+    {
+        var admin = await CreateClientAsync((Roles.Admin, OrgA));
+
+        foreach (var header in new[] { organizationB.Bands.Single().Id.ToString(), Guid.NewGuid().ToString(), "not-a-guid" })
+        {
+            var request = new HttpRequestMessage(HttpMethod.Get, "users");
+            request.Headers.Add(ActiveBandScope.HeaderName, header);
+            (await admin.SendAsync(request)).StatusCode.Should().Be(HttpStatusCode.NotFound, header);
+        }
+    }
+
+    [Fact]
+    public async Task UserList_WithoutHeader_ShouldBeNarrowedToTheCallersOnlyBand()
+    {
+        // The caller also administers an organization without bands, so org B's band is the only one reachable.
+        var suffix = Guid.NewGuid().ToString("N");
+        var bandless = new Organization { Id = Guid.NewGuid(), Name = $"Bandless {suffix}", ShortName = suffix[..8], Slug = $"bandless-{suffix}" };
+        var caller = await CreateUserAsync((Roles.Admin, OrgB));
+        var bandlessMember = await CreateUserAsync();
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Organizations.Add(bandless);
+            db.Memberships.AddRange(
+                new Membership { Id = Guid.NewGuid(), UserId = caller.Identifier, OrganizationId = bandless.Id, Role = Roles.Admin },
+                new Membership { Id = Guid.NewGuid(), UserId = bandlessMember.Identifier, OrganizationId = bandless.Id, Role = Roles.Arkivleser });
+            await db.SaveChangesAsync();
+        }
+
+        var client = factory.CreateClientWithTestToken(caller);
+        client.DefaultRequestHeaders.Add("x-api-version", "2.0");
+        var users = await ListUsersAsync(client);
+
+        users.Keys.Should().Contain(caller.Identifier).And.NotContain(bandlessMember.Identifier);
+    }
+
+    [Fact]
+    public async Task UserList_WithoutHeader_ShouldNotBeNarrowed_WhenCallerReachesSeveralBands()
+    {
+        var admin = await CreateClientAsync((Roles.Admin, OrgA));
+        var sbb = await CreateUserAsync((Roles.Musikant, BandA));
+        var ung = await CreateUserAsync((Roles.Musikant, BandAUng));
+
+        (await ListUsersAsync(admin)).Keys.Should().Contain([sbb.Identifier, ung.Identifier]);
     }
 
     [Fact]
@@ -243,6 +321,28 @@ public class UserOrganizationScopeTests(SheetMusicWebAppFactory factory) : IClas
     private static IReadOnlyList<string> RolesOf(JsonElement user) =>
         [.. user.GetProperty("roles").EnumerateArray().Select(role => role.GetString()!)];
 
+    private static async Task<Dictionary<Guid, IReadOnlyList<string>>> ListUsersAsync(HttpClient client, Guid? bandId = null)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Get, "users");
+        if (bandId is not null)
+            request.Headers.Add(ActiveBandScope.HeaderName, bandId.ToString());
+        var response = await client.SendAsync(request);
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+
+        using var list = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return list.RootElement.EnumerateArray().ToDictionary(u => u.GetProperty("id").GetGuid(), u => RolesOf(u));
+    }
+
+    private async Task<TestUser> CreateLegacyUserAsync(string role)
+    {
+        var user = await CreateUserAsync();
+        using var scope = factory.Services.CreateScope();
+        var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
+        var applicationUser = await userManager.FindByIdAsync(user.Identifier.ToString());
+        (await userManager.AddToRoleAsync(applicationUser!, role)).Succeeded.Should().BeTrue();
+        return user;
+    }
+
     private async Task AccountShouldBeUnchangedAsync(TestUser target, int expectedMembershipCount, bool expectPicture = true)
     {
         var user = await FindUserAsync(target.Identifier);
@@ -329,6 +429,7 @@ public class UserOrganizationScopeTests(SheetMusicWebAppFactory factory) : IClas
     {
         OrgA => (TenantSeed.StavangerBrassBandOrganizationId, null),
         BandA => (TenantSeed.StavangerBrassBandOrganizationId, TenantSeed.SbbBandId),
+        BandAUng => (TenantSeed.StavangerBrassBandOrganizationId, TenantSeed.SbbUngBandId),
         OrgB => (organizationB.Id, null),
         BandB => (organizationB.Id, organizationB.Bands.Single().Id),
         _ => throw new ArgumentOutOfRangeException(nameof(scope), scope, null)
