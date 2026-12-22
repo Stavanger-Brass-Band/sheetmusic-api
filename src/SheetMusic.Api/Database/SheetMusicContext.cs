@@ -4,6 +4,10 @@ using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Parts;
 using SheetMusic.Api.Users.Authorization;
+using System;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace SheetMusic.Api.Database;
 
@@ -14,8 +18,8 @@ namespace SheetMusic.Api.Database;
 /// <para>
 /// <b>Tenant isolation (#498).</b> Global query filters restrict every archive query to the organizations in the
 /// request's <see cref="ITenantContext"/>: <see cref="SheetMusicSet"/>, <see cref="MusicPart"/> and
-/// <see cref="Category"/> by <c>OrganizationId</c>, <see cref="Project"/> and <see cref="Musician"/> by their band's
-/// organization, and the join/child entities through their parents. An id from another organization is simply not
+/// <see cref="Category"/> and <see cref="AuditEvent"/> by <c>OrganizationId</c>, <see cref="Project"/> and
+/// <see cref="Musician"/> by their band's organization, and the join/child entities through their parents. An id from another organization is simply not
 /// found (404). Membership is the security boundary; band-level narrowing is done by handlers, not by the filter.
 /// Identity, roles, memberships, organizations, bands and refresh tokens are not filtered.
 /// </para>
@@ -73,6 +77,26 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options, ITen
     public DbSet<Organization> Organizations { get; set; } = null!;
     public DbSet<Band> Bands { get; set; } = null!;
     public DbSet<Membership> Memberships { get; set; } = null!;
+    public DbSet<AuditEvent> AuditEvents { get; set; } = null!;
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        EnsureAuditEventsAreOnlyAdded();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        EnsureAuditEventsAreOnlyAdded();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    // The audit log is append-only (#601). Bulk and raw SQL bypass this; AuditEventAppendOnlyTests guards those.
+    private void EnsureAuditEventsAreOnlyAdded()
+    {
+        if (ChangeTracker.Entries<AuditEvent>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
+            throw new InvalidOperationException("Audit events cannot be updated or deleted.");
+    }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -205,6 +229,21 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options, ITen
             musician.HasIndex(m => new { m.BandId, m.ApplicationUserId }).IsUnique();
         });
 
+        // Audit log (#683). No relationships: events must survive the deletion of what they describe and never block it.
+        modelBuilder.Entity<AuditEvent>(auditEvent =>
+        {
+            auditEvent.Property(e => e.ActorKind).HasConversion<string>().HasMaxLength(20);
+            auditEvent.Property(e => e.Outcome).HasConversion<string>().HasMaxLength(20);
+            auditEvent.Property(e => e.Action).HasMaxLength(AuditEvent.ActionMaxLength);
+            auditEvent.Property(e => e.TargetType).HasMaxLength(AuditEvent.TargetTypeMaxLength);
+            auditEvent.Property(e => e.ReasonCode).HasMaxLength(AuditEvent.ReasonCodeMaxLength);
+            auditEvent.Property(e => e.RoleName).HasMaxLength(AuditEvent.RoleNameMaxLength);
+            auditEvent.Property(e => e.RouteIds).HasMaxLength(AuditEvent.RouteIdsMaxLength);
+            auditEvent.Property(e => e.TraceId).HasMaxLength(AuditEvent.TraceIdMaxLength);
+            auditEvent.HasIndex(e => new { e.OrganizationId, e.OccurredAt });
+            auditEvent.HasIndex(e => e.OccurredAt);
+        });
+
         ConfigureTenantQueryFilters(modelBuilder);
     }
 
@@ -217,6 +256,10 @@ public class SheetMusicContext(DbContextOptions<SheetMusicContext> options, ITen
         modelBuilder.Entity<SheetMusicSet>().HasQueryFilter(s => TenantOrganizationIds.Contains(s.OrganizationId));
         modelBuilder.Entity<MusicPart>().HasQueryFilter(p => TenantOrganizationIds.Contains(p.OrganizationId));
         modelBuilder.Entity<Category>().HasQueryFilter(c => TenantOrganizationIds.Contains(c.OrganizationId));
+
+        // Platform- and account-level events (no organization) are invisible through the filter.
+        modelBuilder.Entity<AuditEvent>().HasQueryFilter(e =>
+            e.OrganizationId != null && TenantOrganizationIds.Contains(e.OrganizationId.Value));
 
         // Projects and musicians belong to a band; Band itself is unfiltered.
         modelBuilder.Entity<Project>().HasQueryFilter(p =>

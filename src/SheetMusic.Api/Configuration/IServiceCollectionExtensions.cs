@@ -16,6 +16,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using Resend;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Email;
@@ -214,6 +215,7 @@ public static class IServiceCollectionExtensions
         services.AddScoped<CatalogAccessService>();
         services.AddScoped<ActiveBandScope>();
         services.AddScoped<UserAdministrationAccess>();
+        services.AddScoped<AuditLog>();
 
         return services;
     }

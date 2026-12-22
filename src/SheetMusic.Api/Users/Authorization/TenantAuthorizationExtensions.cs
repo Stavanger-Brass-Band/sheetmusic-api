@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Errors;
 using System.Linq;
 using System.Threading.Tasks;
@@ -37,6 +38,7 @@ public static class TenantAuthorizationExtensions
         if (result.Failure?.FailureReasons.OfType<NotInTenantFailureReason>().Any() == true)
             throw new NotFoundError(resourcePath);
 
+        RefusedRequestAuditMiddleware.SetRefusedResource(controller.HttpContext, resource);
         return controller.Forbid();
     }
 }
