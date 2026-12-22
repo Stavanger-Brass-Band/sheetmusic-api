@@ -1,5 +1,6 @@
 ﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.Sets.Errors;
@@ -15,7 +16,7 @@ public class UpdateSetMetadata(Guid setId, SetRequest setMetadta) : IRequest
     public Guid SetId { get; } = setId;
     public SetRequest SetMetadata { get; } = setMetadta;
 
-    public class Handler(SheetMusicContext db) : IRequestHandler<UpdateSetMetadata>
+    public class Handler(SheetMusicContext db, AuditLog auditLog) : IRequestHandler<UpdateSetMetadata>
     {
         public async Task Handle(UpdateSetMetadata request, CancellationToken cancellationToken)
         {
@@ -43,6 +44,9 @@ public class UpdateSetMetadata(Guid setId, SetRequest setMetadta) : IRequest
                 set.BorrowedFrom = request.SetMetadata.BorrowedFrom;
                 set.BorrowedDateTime = DateTimeOffset.Now;
             }
+
+            if (db.Entry(set).State == EntityState.Modified)
+                auditLog.Add(SetAudit.Set(SetAudit.Updated, set.Id, set.OrganizationId));
 
             try
             {

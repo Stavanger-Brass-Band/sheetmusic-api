@@ -1643,7 +1643,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
             .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("original PDF content")));
         blobClient.Setup(instance => instance.AddMusicPartContentAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
             .Returns(Task.CompletedTask);
-        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object, NullLogger<ChangePartOnSet.Handler>.Instance);
+        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object, TestAuditLog.For(db), NullLogger<ChangePartOnSet.Handler>.Instance);
 
         var action = () => handler.Handle(new ChangePartOnSet(set.Id.ToString(), currentPart.Id.ToString(), replacementPart.Id.ToString()), CancellationToken.None);
 
@@ -1720,7 +1720,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
             .ReturnsAsync(replacementPart);
         blobClient.Setup(instance => instance.GetMusicPartContentStreamAsync(It.IsAny<PartRelatedToSet>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new MemoryStream(Encoding.UTF8.GetBytes("original PDF content")));
-        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object, NullLogger<ChangePartOnSet.Handler>.Instance);
+        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object, TestAuditLog.For(db), NullLogger<ChangePartOnSet.Handler>.Instance);
 
         var action = () => handler.Handle(new ChangePartOnSet(set.Id.ToString(), currentPart.Id.ToString(), replacementPart.Id.ToString()), CancellationToken.None);
 
@@ -1789,7 +1789,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
                 token.ThrowIfCancellationRequested();
                 return Task.CompletedTask;
             });
-        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object, NullLogger<ChangePartOnSet.Handler>.Instance);
+        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object, TestAuditLog.For(db), NullLogger<ChangePartOnSet.Handler>.Instance);
 
         await handler.Handle(new ChangePartOnSet(set.Id.ToString(), currentPart.Id.ToString(), replacementPart.Id.ToString()), cancellation.Token);
 
@@ -1828,7 +1828,7 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         blobClient.Setup(instance => instance.DeletePartContentAsync(
                 It.Is<PartRelatedToSet>(relation => relation.SetId == set.Id && relation.PartId == currentPart.Id)))
             .ThrowsAsync(new InvalidOperationException("Blob storage is unavailable"));
-        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object, NullLogger<ChangePartOnSet.Handler>.Instance);
+        var handler = new ChangePartOnSet.Handler(db, mediator.Object, blobClient.Object, TestAuditLog.For(db), NullLogger<ChangePartOnSet.Handler>.Instance);
 
         var action = () => handler.Handle(new ChangePartOnSet(set.Id.ToString(), currentPart.Id.ToString(), replacementPart.Id.ToString()), CancellationToken.None);
 

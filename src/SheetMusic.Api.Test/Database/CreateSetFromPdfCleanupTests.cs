@@ -18,6 +18,7 @@ using SheetMusic.Api.Test.Infrastructure.TestCollections;
 using SheetMusic.Api.Test.Utility;
 using SheetMusic.Api.Users.Authorization;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -57,6 +58,9 @@ public class CreateSetFromPdfCleanupTests(SqlServerFixture sqlServer) : IAsyncLi
         (await db.SheetMusicSets.IgnoreQueryFilters().CountAsync()).Should().Be(0);
         (await db.SheetMusicParts.IgnoreQueryFilters().CountAsync()).Should().Be(0);
         blobClient.Verify(client => client.DeleteSetContentAsync(It.IsAny<Guid>(), TenantSeed.StavangerBrassBandOrganizationId), Times.Once);
+        // The parts were saved before the failure was reported, so their events were too, and the removal undoes them.
+        (await AuditActionsAsync()).Should().Equal(
+            "set.created", "set.part-file.added", "set.part-file.added", "set.creation.reverted");
     }
 
     [Fact]
@@ -73,6 +77,8 @@ public class CreateSetFromPdfCleanupTests(SqlServerFixture sqlServer) : IAsyncLi
         (await db.SheetMusicSets.IgnoreQueryFilters().CountAsync()).Should().Be(1);
         (await db.SheetMusicParts.IgnoreQueryFilters().CountAsync()).Should().Be(2);
         blobClient.Verify(client => client.DeleteSetContentAsync(It.IsAny<Guid>(), It.IsAny<Guid?>()), Times.Never);
+        // The set is still there, so the log must not say it was removed.
+        (await AuditActionsAsync()).Should().NotContain("set.creation.reverted").And.Contain("set.created");
     }
 
     [Fact]
@@ -92,7 +98,12 @@ public class CreateSetFromPdfCleanupTests(SqlServerFixture sqlServer) : IAsyncLi
         await import.Should().ThrowAsync<OperationCanceledException>();
         (await db.SheetMusicSets.IgnoreQueryFilters().CountAsync()).Should().Be(0);
         blobClient.Verify(client => client.DeleteSetContentAsync(It.IsAny<Guid>(), TenantSeed.StavangerBrassBandOrganizationId), Times.Once);
+        // The parts never reached the database.
+        (await AuditActionsAsync()).Should().Equal("set.created", "set.creation.reverted");
     }
+
+    private Task<List<string>> AuditActionsAsync() =>
+        db.AuditEvents.IgnoreQueryFilters().OrderBy(e => e.OccurredAt).Select(e => e.Action).ToListAsync();
 
     private async Task ImportAsync(IInterceptor? interceptor = null, CancellationToken cancellationToken = default)
     {
@@ -113,10 +124,10 @@ public class CreateSetFromPdfCleanupTests(SqlServerFixture sqlServer) : IAsyncLi
         metadataExtractor.Setup(e => e.ExtractAsync(It.IsAny<System.Collections.Generic.IReadOnlyList<string>>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new PdfSetMetadata("Cleanup", null, null));
         var importer = new PdfPartsImportService(context, blobClient.Object, new SheetMusicAgent(Mock.Of<IChatClient>(), NullLogger<SheetMusicAgent>.Instance),
-            new PartIndexUpdater(context, new FakeIndexAdminService(), NullLogger<PartIndexUpdater>.Instance));
+            new PartIndexUpdater(context, new FakeIndexAdminService(), NullLogger<PartIndexUpdater>.Instance), TestAuditLog.For(context));
         IRequestHandler<CreateSetFromPdf, SheetMusicSet> handler = new CreateSetFromPdf.Handler(context, blobClient.Object,
             new PdfPartSplitter(recognizer.Object, nameExtractor.Object), metadataExtractor.Object, importer,
-            new ActiveBandScope(new HttpContextAccessor(), tenant, context), NullLogger<CreateSetFromPdf.Handler>.Instance);
+            new ActiveBandScope(new HttpContextAccessor(), tenant, context), TestAuditLog.For(context), NullLogger<CreateSetFromPdf.Handler>.Instance);
 
         await handler.Handle(new CreateSetFromPdf(new MemoryStream(TestPdf.Create(pageCount: 2))), cancellationToken);
     }

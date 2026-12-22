@@ -51,7 +51,7 @@ public sealed class PdfPartsImportServiceTests
             })
             .Returns(Task.CompletedTask);
         var service = new PdfPartsImportService(db, blobClient.Object, new SheetMusicAgent(chatClient.Object, NullLogger<SheetMusicAgent>.Instance),
-            new PartIndexUpdater(db, new FakeIndexAdminService(), NullLogger<PartIndexUpdater>.Instance));
+            new PartIndexUpdater(db, new FakeIndexAdminService(), NullLogger<PartIndexUpdater>.Instance), TestAuditLog.For(db));
         var split = new PdfPartSplitResult([
             new PdfPartGroup("Flute one OCR", 1, 1, 1, "Test") { Content = CreatePdfContent() },
             new PdfPartGroup("Flute one OCR", 2, 2, 1, "Test") { Content = CreatePdfContent() },
@@ -93,7 +93,7 @@ public sealed class PdfPartsImportServiceTests
             });
         var index = new FakeIndexAdminService();
         var service = new PdfPartsImportService(db, Mock.Of<IBlobClient>(), new SheetMusicAgent(chatClient.Object, NullLogger<SheetMusicAgent>.Instance),
-            new PartIndexUpdater(db, index, NullLogger<PartIndexUpdater>.Instance));
+            new PartIndexUpdater(db, index, NullLogger<PartIndexUpdater>.Instance), TestAuditLog.For(db));
         var split = new PdfPartSplitResult([
             new PdfPartGroup("Flute OCR", 1, 1, 1, "Test") { Content = CreatePdfContent() },
             new PdfPartGroup("Oboe OCR", 2, 2, 1, "Test") { Content = CreatePdfContent() },

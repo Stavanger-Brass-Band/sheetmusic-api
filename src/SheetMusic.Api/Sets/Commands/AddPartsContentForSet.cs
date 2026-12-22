@@ -1,6 +1,7 @@
 ﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using SheetMusic.Api.Audit;
 using SheetMusic.Api.BlobStorage;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
@@ -30,7 +31,8 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
         IMediator mediator,
         SheetMusicContext db,
         SheetMusicAgent agent,
-        PartIndexUpdater indexUpdater) : IRequestHandler<AddPartsContentForSet>
+        PartIndexUpdater indexUpdater,
+        AuditLog auditLog) : IRequestHandler<AddPartsContentForSet>
     {
         public async Task Handle(AddPartsContentForSet request, CancellationToken cancellationToken)
         {
@@ -94,7 +96,11 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
                 }
 
                 if (part is not null && !takenPartIds.Add(part.Id))
+                {
+                    await auditLog.RecordRefusedAsync(SetAudit.PartFile(SetAudit.PartFileAdded, set.Id, set.OrganizationId, part.Id)
+                        with { ReasonCode = SetAudit.PartAlreadyAdded });
                     throw new MusicSetPartAlreadyAddedError(set.Title, part.Name);
+                }
 
                 resolved.Add((entry, partName, part, matchedByAi));
             }
@@ -158,6 +164,7 @@ public class AddPartsContentForSet(string setIdentifier, Stream zipFileStream) :
                 if (unresolvedPartsChanged)
                 {
                     set.MissingParts = string.Join(", ", unresolvedParts);
+                    auditLog.Add(SetAudit.Set(SetAudit.Updated, set.Id, set.OrganizationId));
                     await db.SaveChangesAsync(cancellationToken);
                 }
             }
