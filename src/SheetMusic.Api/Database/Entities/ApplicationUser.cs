@@ -13,4 +13,10 @@ public class ApplicationUser : IdentityUser<Guid>
     public bool Inactive { get; set; } = true;
     public DateTimeOffset? LastLoginAt { get; set; }
     public List<Musician> Musicians { get; set; } = [];
+
+    /// <summary>
+    /// An invited account whose owner has not set a password yet. The login time is checked too, because the test
+    /// data anonymisation script blanks the password of accounts that have been in use.
+    /// </summary>
+    public bool NeverActivated => PasswordHash is null && LastLoginAt is null;
 }

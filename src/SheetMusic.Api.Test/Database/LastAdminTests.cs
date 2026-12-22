@@ -132,7 +132,7 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
     {
         var admin = await CreateLegacyAdminAsync();
 
-        await GiveFirstMembershipAsync(admin.Id, addMember);
+        await GiveFirstMembershipAsync(admin.Id, admin.Id, addMember);
 
         (await IsSbbAdminAsync(admin.Id)).Should().BeTrue();
         (await db.Memberships.CountAsync(m => m.UserId == admin.Id)).Should().Be(2);
@@ -155,7 +155,7 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         await db.SaveChangesAsync();
 
         var pause = new PauseBeforeCommand("INSERT INTO [Memberships]");
-        var grant = Task.Run(() => GiveFirstMembershipAsync(admin.Id, addMember, pause));
+        var grant = Task.Run(() => GiveFirstMembershipAsync(other.Id, admin.Id, addMember, pause));
         await pause.Reached.WaitAsync(TimeSpan.FromSeconds(30));
 
         // The legacy role is read but not yet written. Unprotected, the removal commits now and is then undone;
@@ -174,6 +174,7 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
     {
         var other = NewOrganization("other");
         var target = NewUser();
+        var caller = TestCaller.AddAdmin(db, TenantSeed.StavangerBrassBandOrganizationId);
         target.SecurityStamp = Guid.NewGuid().ToString();
         db.AddRange(other, target, new Membership
         {
@@ -189,10 +190,10 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         await using var paused = BuildServices(pause);
         using var scope = paused.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
-        using var authorization = BuildAccess(context, [TenantSeed.StavangerBrassBandOrganizationId], out var access);
+        using var authorization = BuildAccess(context, caller.Id, [TenantSeed.StavangerBrassBandOrganizationId], out var access);
         IRequestHandler<DeactivateUser> handler = new DeactivateUser.Handler(
             scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(), context, access);
-        var deactivation = Task.Run(() => handler.Handle(new DeactivateUser(target.Id, Caller()), CancellationToken.None));
+        var deactivation = Task.Run(() => handler.Handle(new DeactivateUser(target.Id, TestCaller.Principal(caller.Id)), CancellationToken.None));
         await Task.WhenAny(pause.Reached, deactivation).WaitAsync(TimeSpan.FromSeconds(30));
         if (deactivation.IsCompleted)
             await deactivation;
@@ -225,7 +226,7 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
     private Task<bool> IsSbbAdminAsync(Guid userId) => db.Memberships.AnyAsync(m => m.UserId == userId
         && m.OrganizationId == TenantSeed.StavangerBrassBandOrganizationId && m.BandId == null && m.Role == Roles.Admin);
 
-    private async Task GiveFirstMembershipAsync(Guid userId, bool addMember, IInterceptor? interceptor = null)
+    private async Task GiveFirstMembershipAsync(Guid callerId, Guid userId, bool addMember, IInterceptor? interceptor = null)
     {
         var options = new DbContextOptionsBuilder<SheetMusicContext>()
             .UseSqlServer(db.Database.GetConnectionString(),
@@ -233,18 +234,19 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         if (interceptor is not null)
             options.AddInterceptors(interceptor);
         await using var context = new SheetMusicContext(options.Options);
+        var tenant = TestTenant.ForUser(callerId, TenantSeed.StavangerBrassBandOrganizationId);
 
         if (addMember)
         {
             using var scope = services.CreateScope();
             IRequestHandler<AddMember> handler = new AddMember.Handler(context,
-                scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(), TestAuditLog.For(context));
+                scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(), tenant, TestAuditLog.For(context));
 
             await handler.Handle(new AddMember(null, userId, TenantSeed.StavangerBrassBandOrganizationId, TenantSeed.SbbBandId), CancellationToken.None);
         }
         else
         {
-            IRequestHandler<AssignRole> handler = new AssignRole.Handler(context, TestAuditLog.For(context));
+            IRequestHandler<AssignRole> handler = new AssignRole.Handler(context, tenant, TestAuditLog.For(context));
 
             await handler.Handle(new AssignRole(userId, Roles.Arkivleser, TenantSeed.StavangerBrassBandOrganizationId, null), CancellationToken.None);
         }
@@ -270,11 +272,13 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         }
     }
 
+    /// <summary>The Admin being removed is also the caller.</summary>
     private async Task RemoveAdminAsync(Guid userId, Guid organizationId)
     {
         using var scope = services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
-        IRequestHandler<RemoveRole> handler = new RemoveRole.Handler(context, TestAuditLog.For(context));
+        IRequestHandler<RemoveRole> handler = new RemoveRole.Handler(context, TestTenant.ForUser(userId, organizationId),
+            TestAuditLog.For(context));
 
         await handler.Handle(new RemoveRole(userId, Roles.Admin, organizationId, null), CancellationToken.None);
     }
@@ -283,9 +287,9 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
     {
         using var scope = services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
-        // Admin everywhere the target is, so the account-action check passes and the last-Admin guard decides.
+        // Self-delete by an Admin everywhere the target is, so the account-action check passes and the last-Admin guard decides.
         var organizationIds = await context.Memberships.Where(m => m.UserId == userId).Select(m => m.OrganizationId).ToListAsync();
-        using var authorization = BuildAccess(context, [TenantSeed.StavangerBrassBandOrganizationId, .. organizationIds], out var access);
+        using var authorization = BuildAccess(context, userId, [TenantSeed.StavangerBrassBandOrganizationId, .. organizationIds], out var access);
         IRequestHandler<DeleteUser> handler = new DeleteUser.Handler(
             scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(),
             context,
@@ -293,12 +297,12 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
             blobClient.Object,
             NullLogger<DeleteUser.Handler>.Instance);
 
-        await handler.Handle(new DeleteUser(userId, Caller(), hardDelete: true), CancellationToken.None);
+        await handler.Handle(new DeleteUser(userId, TestCaller.Principal(userId), hardDelete: true), CancellationToken.None);
     }
 
-    private static ServiceProvider BuildAccess(SheetMusicContext context, Guid[] adminOrganizationIds, out UserAdministrationAccess access)
+    private static ServiceProvider BuildAccess(SheetMusicContext context, Guid callerId, Guid[] adminOrganizationIds, out UserAdministrationAccess access)
     {
-        var tenant = TestTenant.For([.. adminOrganizationIds.Distinct()]);
+        var tenant = TestTenant.ForUser(callerId, [.. adminOrganizationIds.Distinct()]);
         var provider = new ServiceCollection()
             .AddLogging()
             .AddAuthorizationCore()
@@ -307,8 +311,6 @@ public class LastAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         access = new UserAdministrationAccess(context, tenant, provider.GetRequiredService<IAuthorizationService>());
         return provider;
     }
-
-    private static ClaimsPrincipal Caller() => new(new ClaimsIdentity([new Claim(ClaimTypes.Name, Guid.NewGuid().ToString())], "Test"));
 
     private static Organization NewOrganization(string slug) => new() { Id = Guid.NewGuid(), Name = slug, ShortName = "O", Slug = slug };
 

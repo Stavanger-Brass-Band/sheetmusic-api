@@ -12,10 +12,13 @@ namespace SheetMusic.Api.Test.Infrastructure;
 public static class TestTenant
 {
     /// <summary>An organization-wide admin in each of <paramref name="organizationIds"/>.</summary>
-    public static TenantContext For(params Guid[] organizationIds)
+    public static TenantContext For(params Guid[] organizationIds) => ForUser(Guid.NewGuid(), organizationIds);
+
+    /// <summary>Like <see cref="For"/>, for tests where the admin is also a stored account.</summary>
+    public static TenantContext ForUser(Guid userId, params Guid[] organizationIds)
     {
         var tenant = new TenantContext();
-        tenant.Initialize(Guid.NewGuid(), organizationIds.Select(id => new TenantMembership(id, null, Roles.Admin)), new Dictionary<Guid, Guid>());
+        tenant.Initialize(userId, organizationIds.Select(id => new TenantMembership(id, null, Roles.Admin)), new Dictionary<Guid, Guid>());
         return tenant;
     }
 }

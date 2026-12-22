@@ -37,7 +37,8 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         collection.AddLogging();
         collection.AddDbContext<SheetMusicContext>(options => options.UseSqlServer(db.Database.GetConnectionString(),
             sql => sql.EnableRetryOnFailure(maxRetryCount: 5, maxRetryDelay: TimeSpan.FromSeconds(1), errorNumbersToAdd: null)));
-        collection.AddIdentityCore<ApplicationUser>().AddRoles<IdentityRole<Guid>>().AddEntityFrameworkStores<SheetMusicContext>();
+        collection.AddDataProtection();
+        collection.AddIdentityCore<ApplicationUser>().AddRoles<IdentityRole<Guid>>().AddEntityFrameworkStores<SheetMusicContext>().AddDefaultTokenProviders();
         services = collection.BuildServiceProvider();
     }
 
@@ -152,16 +153,36 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
         }
     }
 
-    private async Task AppointAsync(Guid organizationId, Guid userId)
+    [Fact]
+    public async Task ConcurrentInvitations_ShouldCreateOneAccountWithOneMembership()
+    {
+        for (var round = 0; round < 5; round++)
+        {
+            var organization = new Organization { Id = Guid.NewGuid(), Name = $"Organization {round}", ShortName = "O", Slug = $"org-{round}" };
+            db.Organizations.Add(organization);
+            await db.SaveChangesAsync();
+            var email = $"invitee-{round}@user.com";
+
+            var results = await Task.WhenAll(Enumerable.Range(0, 4)
+                .Select(_ => Task.Run(() => Record.ExceptionAsync(() => AppointAsync(organization.Id, null, email, "Invitee")))));
+
+            results.Should().OnlyContain(error => error == null, "each call after the first resends the invitation");
+            var account = await db.Users.SingleAsync(u => u.Email == email);
+            (await db.Memberships.CountAsync(m => m.OrganizationId == organization.Id && m.UserId == account.Id)).Should().Be(1);
+        }
+    }
+
+    private async Task AppointAsync(Guid organizationId, Guid? userId, string? email = null, string? name = null)
     {
         using var scope = services.CreateScope();
         IRequestHandler<AppointFirstAdmin> handler = new AppointFirstAdmin.Handler(
             scope.ServiceProvider.GetRequiredService<SheetMusicContext>(),
             scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(),
             new TenantContext(),
+            new FakeEmailSender(),
             NullLogger<AppointFirstAdmin.Handler>.Instance);
 
-        await handler.Handle(new AppointFirstAdmin(organizationId, null, userId), CancellationToken.None);
+        await handler.Handle(new AppointFirstAdmin(organizationId, email, userId, name), CancellationToken.None);
     }
 
     private async Task ActivateAsync(Guid organizationId, Guid userId)
@@ -198,6 +219,6 @@ public class AppointFirstAdminTests(SqlServerFixture sqlServer) : IAsyncLifetime
     private static ApplicationUser NewUser()
     {
         var id = Guid.NewGuid();
-        return new ApplicationUser { Id = id, UserName = $"{id:N}@user.com", Email = $"{id:N}@user.com", DisplayName = "Admin candidate", Inactive = false, SecurityStamp = Guid.NewGuid().ToString() };
+        return new ApplicationUser { Id = id, UserName = $"{id:N}@user.com", Email = $"{id:N}@user.com", DisplayName = "Admin candidate", Inactive = false, SecurityStamp = Guid.NewGuid().ToString(), PasswordHash = "not-verified" };
     }
 }

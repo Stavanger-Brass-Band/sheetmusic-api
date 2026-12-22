@@ -24,7 +24,6 @@ using System.Collections.Generic;
 using System.Data.Common;
 using System.IO;
 using System.Linq;
-using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -55,10 +54,12 @@ public class ProfilePictureTransactionTests(SqlServerFixture sqlServer) : IAsync
         ProfilePictureVersion = Guid.NewGuid()
     };
     private readonly HashSet<string> blobs = [OriginalBlob];
+    private Guid callerId;
 
     public async Task InitializeAsync()
     {
         await db.Database.MigrateAsync();
+        callerId = TestCaller.AddAdmin(db, TenantSeed.StavangerBrassBandOrganizationId).Id;
         db.AddRange(otherOrganization, target, new Membership
         {
             Id = Guid.NewGuid(),
@@ -127,7 +128,7 @@ public class ProfilePictureTransactionTests(SqlServerFixture sqlServer) : IAsync
 
     private async Task ChangeAsync(bool upload, IInterceptor interceptor)
     {
-        var tenant = TestTenant.For(TenantSeed.StavangerBrassBandOrganizationId);
+        var tenant = TestTenant.ForUser(callerId, TenantSeed.StavangerBrassBandOrganizationId);
         var collection = new ServiceCollection();
         collection.AddLogging();
         collection.AddAuthorizationCore();
@@ -144,7 +145,7 @@ public class ProfilePictureTransactionTests(SqlServerFixture sqlServer) : IAsync
         var context = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
         var userManager = scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>();
         var access = new UserAdministrationAccess(context, tenant, scope.ServiceProvider.GetRequiredService<IAuthorizationService>());
-        var caller = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Guid.NewGuid().ToString())], "Test"));
+        var caller = TestCaller.Principal(callerId);
 
         var blobClient = new Mock<IBlobClient>();
         blobClient.Setup(client => client.AddProfilePictureAsync(It.IsAny<string>(), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))

@@ -19,7 +19,6 @@ using SheetMusic.Api.Users.Errors;
 using System;
 using System.Data.Common;
 using System.Linq;
-using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
 using Xunit;
@@ -34,6 +33,7 @@ public class DeleteUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
 
     private readonly SheetMusicContext db = sqlServer.CreateContextForNewDatabase();
     private readonly Mock<IBlobClient> blobClient = new();
+    private Guid callerId;
     private readonly Organization otherOrganization = new() { Id = Guid.NewGuid(), Name = "Other", ShortName = "O", Slug = "other" };
     private readonly ApplicationUser target = new()
     {
@@ -49,6 +49,7 @@ public class DeleteUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
     public async Task InitializeAsync()
     {
         await db.Database.MigrateAsync();
+        callerId = TestCaller.AddAdmin(db, TenantSeed.StavangerBrassBandOrganizationId).Id;
         db.AddRange(otherOrganization, target, new Membership
         {
             Id = Guid.NewGuid(),
@@ -108,7 +109,7 @@ public class DeleteUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
 
     private async Task HardDeleteAsync(IInterceptor interceptor)
     {
-        var tenant = TestTenant.For(TenantSeed.StavangerBrassBandOrganizationId);
+        var tenant = TestTenant.ForUser(callerId, TenantSeed.StavangerBrassBandOrganizationId);
         var collection = new ServiceCollection();
         collection.AddLogging();
         collection.AddAuthorizationCore();
@@ -128,7 +129,7 @@ public class DeleteUserTransactionTests(SqlServerFixture sqlServer) : IAsyncLife
             new UserAdministrationAccess(context, tenant, scope.ServiceProvider.GetRequiredService<IAuthorizationService>()),
             blobClient.Object,
             NullLogger<DeleteUser.Handler>.Instance);
-        var caller = new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.Name, Guid.NewGuid().ToString())], "Test"));
+        var caller = TestCaller.Principal(callerId);
 
         await handler.Handle(new DeleteUser(target.Id, caller, hardDelete: true), CancellationToken.None);
     }

@@ -11,6 +11,7 @@ using SheetMusic.Api.Test.Infrastructure.Authentication;
 using SheetMusic.Api.Test.Utility;
 using SheetMusic.Api.Users.Authorization;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -295,9 +296,12 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
 
         (await OrganizationsClient(user).PostAsJsonAsync(url, new { UserId = user.Identifier })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await otherOrganizationAdmin.PostAsJsonAsync(url, new { UserId = user.Identifier })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        var invitee = $"refused-{Guid.NewGuid():N}@user.com";
+        (await OrganizationsClient(user).PostAsJsonAsync(url, new { Email = invitee, Name = "Refused" })).StatusCode.Should().Be(HttpStatusCode.Forbidden);
         (await AnonymousClient().PostAsJsonAsync(url, new { UserId = user.Identifier })).StatusCode.Should().Be(HttpStatusCode.Unauthorized);
 
         AdminIds(organization.Id).Should().BeEmpty();
+        Query(db => db.Users.Any(u => u.Email == invitee)).Should().BeFalse();
     }
 
     [Fact]
@@ -311,8 +315,11 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
         (await platformAdmin.PostAsJsonAsync(url, new { first.Email })).StatusCode.Should().Be(HttpStatusCode.NoContent);
         (await platformAdmin.PostAsJsonAsync(url, new { UserId = second.Identifier })).StatusCode.Should().Be(HttpStatusCode.Conflict);
         (await platformAdmin.PostAsJsonAsync(url, new { UserId = first.Identifier })).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await platformAdmin.PostAsJsonAsync(url, new { Email = $"late-{Guid.NewGuid():N}@user.com", Name = "Too late" }))
+            .StatusCode.Should().Be(HttpStatusCode.Conflict);
 
         AdminIds(organization.Id).Should().Equal(first.Identifier);
+        InvitationsTo(first.Email).Should().BeEmpty("an existing account is appointed without an invitation");
     }
 
     [Fact]
@@ -337,9 +344,142 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
         await ShouldReturnAsync(HttpStatusCode.Conflict, url, new { UserId = inactive.Identifier });
         await ShouldReturnAsync(HttpStatusCode.BadRequest, url, new { });
         await ShouldReturnAsync(HttpStatusCode.BadRequest, url, new { UserId = user.Identifier, user.Email });
+        await ShouldReturnAsync(HttpStatusCode.BadRequest, url, new { Email = "new@user.com", Name = new string('n', ApplicationUser.NameMaxLength + 1) });
+        await ShouldReturnAsync(HttpStatusCode.BadRequest, url, new { Email = $"{new string('e', 250)}@user.com", Name = "New admin" });
 
         AdminIds(organization.Id).Should().BeEmpty();
     }
+
+    [Fact]
+    public async Task InvitedAdmin_ShouldSetAPassword_LogIn_AndCreateABand()
+    {
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var email = $"invited-{Guid.NewGuid():N}@user.com";
+        var url = $"organizations/{organization.Id}/admins";
+
+        (await platformAdmin.PostAsJsonAsync(url, new { Email = email, Name = "Invited admin" })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var invitation = InvitationsTo(email).Should().ContainSingle().Subject;
+        invitation.DisplayName.Should().Be("Invited admin");
+        invitation.Subject.Should().Be($"Du er invitert som administrator for {organization.Name}");
+        (await LogInAsync(email, "IntgTest123!")).StatusCode.Should().NotBe(HttpStatusCode.OK, "no password is set yet");
+
+        (await SetPasswordAsync(email, invitation.ResetToken)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await LogInAsync(email, "IntgTest123!")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        // The test host accepts its own test tokens only, not the access token from the login above.
+        var admin = OrganizationsClient(new TestUser
+        {
+            Identifier = AdminIds(organization.Id).Single(),
+            Name = "Invited admin",
+            Email = email,
+            Password = "IntgTest123!"
+        });
+        await CreatedIdAsync(await admin.PostAsJsonAsync($"organizations/{organization.Id}/bands", new { Name = "Invited band", ShortName = "IB" }));
+        (await platformAdmin.PostAsJsonAsync(url, new { Email = email, Name = "Invited admin" }))
+            .StatusCode.Should().Be(HttpStatusCode.Conflict, "the Admin has taken up the role");
+    }
+
+    [Fact]
+    public async Task AppointFirstAdmin_ShouldResendTheInvitation_ForTheSameAddress()
+    {
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var email = $"resent-{Guid.NewGuid():N}@user.com";
+        var url = $"organizations/{organization.Id}/admins";
+
+        (await platformAdmin.PostAsJsonAsync(url, new { Email = email, Name = "Invited admin" })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await platformAdmin.PostAsJsonAsync(url, new { Email = email })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var invitations = InvitationsTo(email);
+        invitations.Should().HaveCount(2);
+        AdminIds(organization.Id).Should().ContainSingle();
+        (await SetPasswordAsync(email, invitations[^1].ResetToken)).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AppointFirstAdmin_ShouldReplaceAnAdminWhoNeverSetAPassword(bool existingAccount)
+    {
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var wrongEmail = $"wrong-{Guid.NewGuid():N}@user.com";
+        var url = $"organizations/{organization.Id}/admins";
+        (await platformAdmin.PostAsJsonAsync(url, new { Email = wrongEmail, Name = "Wrong address" })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var rightEmail = existingAccount ? (await CreateUserAsync(null, null)).Email : $"right-{Guid.NewGuid():N}@user.com";
+        (await platformAdmin.PostAsJsonAsync(url, new { Email = rightEmail, Name = "Right address" })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        var rightId = Query(db => db.Users.Single(u => u.Email == rightEmail).Id);
+        AdminIds(organization.Id).Should().Equal(rightId);
+        InvitationsTo(rightEmail).Should().HaveCount(existingAccount ? 0 : 1, "an account with a password needs no invitation");
+        (await SetPasswordAsync(wrongEmail, InvitationsTo(wrongEmail).Single().ResetToken))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "the invitation to the wrong address is withdrawn");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InvitedAddress_ShouldSetAPasswordThroughForgotPassword(bool replaced)
+    {
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var email = $"forgot-{Guid.NewGuid():N}@user.com";
+        var url = $"organizations/{organization.Id}/admins";
+        (await platformAdmin.PostAsJsonAsync(url, new { Email = email, Name = "Invited admin" })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var userId = AdminIds(organization.Id).Single();
+        if (replaced)
+        {
+            var replacement = await CreateUserAsync(null, null);
+            (await platformAdmin.PostAsJsonAsync(url, new { UserId = replacement.Identifier })).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        }
+
+        (await AnonymousClient().PostAsJsonAsync("users/forgot-password", new { Email = email })).StatusCode.Should().Be(HttpStatusCode.OK);
+        var emails = InvitationsTo(email);
+        emails.Should().HaveCount(2, "the invitation and the password reset");
+
+        (await SetPasswordAsync(email, emails[^1].ResetToken)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await LogInAsync(email, "IntgTest123!")).StatusCode.Should().Be(HttpStatusCode.OK);
+
+        var client = OrganizationsClient(new TestUser { Identifier = userId, Name = "Invited admin", Email = email, Password = "IntgTest123!" });
+        var createBand = await client.PostAsJsonAsync($"organizations/{organization.Id}/bands", new { Name = "Band", ShortName = "B" });
+
+        createBand.IsSuccessStatusCode.Should().Be(!replaced);
+        AdminIds(organization.Id).Contains(userId).Should().Be(!replaced);
+    }
+
+    [Fact]
+    public async Task ActivateAdmin_ShouldReplaceAPendingInvitee()
+    {
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var admin = await CreateUserAsync(organization, Roles.Admin);
+        SetUserInactive(admin.Identifier);
+        var email = $"pending-{Guid.NewGuid():N}@user.com";
+        (await platformAdmin.PostAsJsonAsync($"organizations/{organization.Id}/admins", new { Email = email, Name = "Pending admin" }))
+            .StatusCode.Should().Be(HttpStatusCode.NoContent);
+        var inviteeId = Query(db => db.Users.Single(u => u.Email == email).Id);
+        Task<HttpResponseMessage> ActivateAsync(Guid userId) =>
+            platformAdmin.PutAsync($"organizations/{organization.Id}/admins/{userId}/activate", null);
+
+        (await ActivateAsync(inviteeId)).StatusCode.Should().Be(HttpStatusCode.Conflict, "a pending invitee is not inactive");
+        (await ActivateAsync(admin.Identifier)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        IsInactive(admin.Identifier).Should().BeFalse();
+        AdminIds(organization.Id).Should().Equal(admin.Identifier);
+        (await SetPasswordAsync(email, InvitationsTo(email).Single().ResetToken))
+            .StatusCode.Should().Be(HttpStatusCode.BadRequest, "the invitation is withdrawn");
+    }
+
+    private SentEmail[] InvitationsTo(string email) => factory.FakeEmail.SentEmails.Where(e => e.ToEmail == email).ToArray();
+
+    private Task<HttpResponseMessage> SetPasswordAsync(string email, string token) =>
+        AnonymousClient().PostAsJsonAsync("users/reset-password", new { Email = email, Token = token, NewPassword = "IntgTest123!" });
+
+    private Task<HttpResponseMessage> LogInAsync(string email, string password) =>
+        AnonymousClient().PostAsync("token", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["grant_type"] = "password",
+            ["username"] = email,
+            ["password"] = password
+        }));
 
     [Theory]
     [InlineData(false)]
