@@ -27,6 +27,15 @@ public class SearchForPart(params string[] searchFragments) : IRequest<MusicPart
             var searchText = PartSearchQuery.Build(request.SearchFragments);
             if (searchText is null) return null;
 
+            // The index only ranks near matches, so it can put a similar part ahead of the exact one (#596).
+            var searchTerm = string.Join(' ', request.SearchFragments).Trim();
+            var exactPart = await FindExactMatchAsync(searchTerm, cancellationToken);
+            if (exactPart is not null)
+            {
+                logger.LogInformation("Search for '{SearchTerm}' exactly matched '{PartName}'", searchTerm, exactPart.Name);
+                return exactPart;
+            }
+
             // Search failures are deliberately not caught: ErrorHandlerMiddleware logs them and returns a server error.
             var client = indexAdminService.GetQueryClient<PartIndex>();
             var options = new SearchOptions { QueryType = SearchQueryType.Full, SearchMode = SearchMode.All, Filter = filter };
@@ -42,6 +51,23 @@ public class SearchForPart(params string[] searchFragments) : IRequest<MusicPart
             return await db.MusicParts
                 .Include(a => a.Aliases)
                 .FirstOrDefaultAsync(p => p.Id == foundPartId, cancellationToken: cancellationToken);
+        }
+
+        /// <summary>
+        /// An indexable part with this name or, failing that, this enabled alias; ignores case. Names and aliases are
+        /// only unique per organization, so a caller in several can have more than one match: the lowest id wins.
+        /// </summary>
+        private async Task<MusicPart?> FindExactMatchAsync(string searchTerm, CancellationToken cancellationToken)
+        {
+            var term = searchTerm.ToLower();
+            // The tenant query filters limit this to the same organizations as the index filter.
+            var indexableParts = db.MusicParts
+                .Include(p => p.Aliases)
+                .Where(p => p.Indexable)
+                .OrderBy(p => p.Id);
+
+            return await indexableParts.FirstOrDefaultAsync(p => p.Name.ToLower() == term, cancellationToken)
+                ?? await indexableParts.FirstOrDefaultAsync(p => p.Aliases.Any(a => a.Enabled && a.Alias.ToLower() == term), cancellationToken);
         }
     }
 }
