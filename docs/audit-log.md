@@ -32,12 +32,17 @@ Both endpoints are API version 2.0, read-only and return ids, role names and cod
 | Endpoint | Who | Returns |
 | --- | --- | --- |
 | `GET organizations/{organizationId}/audit-events` | Admin of the organization (other members get 403, everyone else 404) | That organization's events |
-| `GET platform/audit-events` | `PlatformAdmin` | Events without an organization, and platform-admin actions |
+| `GET platform/audit-events` | `PlatformAdmin` | Platform and account events, and platform-admin actions |
 
 Platform-admin actions are `organization.created`, `.deleted`, `.activated`, `.deactivated`,
 `organization.admin.appointed`, `.activated`, `.replaced` and `set.invalid-part-file.deleted`. A new action that
 only a platform admin can perform, on an organization, must be added to `GetPlatformAuditEvents`. Never add one that
 an organization's members can perform: that would show their activity to platform admins.
+
+An `endpoint.*` event without an organization is returned only for an endpoint that requires `PlatformAdmin`, listed in
+the same query. Other refusals can have no organization and still concern one (the caller is in several, or in none,
+and the request names no organization they belong to), so neither endpoint returns them; only direct database access
+shows them. A test fails if a new `PlatformAdmin` endpoint is missing from the list.
 
 Events come newest first. Query parameters, all optional: `from` (inclusive) and `to` (exclusive) with a time zone,
 e.g. `2026-01-31T12:00:00Z` (encode a `+` offset as `%2B`); `actorUserId`; `action`; `targetType`; `targetId`;
@@ -146,6 +151,10 @@ behaves like the two methods above.
 `RefusedRequestAuditMiddleware` records every authenticated request answered 403 as
 `endpoint.{controller}.{action}` with reason `forbidden` and the guid route values. If you call
 `RecordRefusedAsync` with a more specific action or reason, the generic event is skipped.
+
+The event gets the organization of the band or organization the request was about, if the caller belongs to it,
+otherwise the caller's only organization. With several or none it has no organization; see
+[Reading the log](#reading-the-log).
 
 Nothing is recorded for a 401, or for the 404 given for another organization's resources.
 

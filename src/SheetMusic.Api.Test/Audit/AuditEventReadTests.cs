@@ -1,5 +1,8 @@
 using FluentAssertions;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
@@ -98,6 +101,30 @@ public class AuditEventReadTests(SheetMusicWebAppFactory factory) : IClassFixtur
         var ids = await IdsAsync(platformAdmin, $"platform/audit-events?actorUserId={actor}&limit=200");
 
         ids.Should().BeEquivalentTo(visible.Select(e => e.Id));
+    }
+
+    /// <summary>Also fails when a platform-admin-only endpoint is added without listing it in the query.</summary>
+    [Fact]
+    public async Task PlatformEndpoint_ShouldOnlyExposeRefusalsOfPlatformAdminEndpoints_AmongThoseWithoutOrganization()
+    {
+        var platformAdmin = await CreatePlatformAdminAsync();
+        var actor = Guid.NewGuid();
+        var endpoints = factory.Services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items
+            .OfType<ControllerActionDescriptor>()
+            .GroupBy(a => $"endpoint.{a.ControllerName}.{a.ActionName}".ToLowerInvariant())
+            .Select(g => (
+                Event: Event(actor, g.Key, null, outcome: AuditOutcome.Refused),
+                PlatformOnly: g.All(a => a.EndpointMetadata.OfType<AuthorizeAttribute>().Any(x => x.Roles == Roles.PlatformAdmin))))
+            .ToList();
+        var unknown = Event(actor, "endpoint.unknown", null, outcome: AuditOutcome.Refused);
+        await SeedAsync([.. endpoints.Select(e => e.Event), unknown]);
+
+        var actions = (await PageAsync(platformAdmin, $"platform/audit-events?actorUserId={actor}&limit=200"))
+            .GetProperty("items").EnumerateArray().Select(e => e.GetProperty("action").GetString());
+
+        var expected = endpoints.Where(e => e.PlatformOnly).Select(e => e.Event.Action).ToList();
+        expected.Should().NotBeEmpty();
+        actions.Should().BeEquivalentTo(expected);
     }
 
     [Fact]
