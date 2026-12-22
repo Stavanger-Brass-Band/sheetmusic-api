@@ -4,12 +4,13 @@ Takes production from v0.3.7 to 1.0.0 (release PR #616): 11 migrations, a new
 blob layout and a changed search index, in one release. Rehearse it on Test with
 a production copy first (section 3).
 
-> **Status: draft.** Don't start section 4 before the open points marked
-> **Blocks go** are closed and the go/no-go checklist is complete.
+> **Status: approved for rehearsal on Test only. NOT approved for production.**
+> Merging this file does not change that. Don't start section 4 until the
+> rehearsal has passed, every open point marked **Blocks go** is closed, and the
+> reviewer has given a separate go for production in the run log.
 > `VERIFY:` marks something that could not be checked from source.
-
-**In a hurry?** Production steps: [section 4](#4-production). Rollback:
-[section 7](#7-rollback).
+>
+> During the rollout: [production steps](#4-production), [rollback](#7-rollback).
 
 ## Do this first
 
@@ -174,6 +175,7 @@ Then run this in every new window. It changes nothing in Azure.
 $repo = '<path to the repository, without spaces>'
 $blob = 'https://<storage>.blob.core.windows.net'
 $env:AZCOPY_AUTO_LOGIN_TYPE = 'AZCLI'
+$env:GH_REPO = 'Stavanger-Brass-Band/sheetmusic-api'
 Copy-Item "$repo\scripts\data-quality\494-find-duplicate-unique-keys.sql" q494.sql
 
 function Get-Blobs($container, $skip) {
@@ -209,7 +211,7 @@ only if both containers have the same files with the same sizes.
 
 - [ ] The `prod` environment has a required reviewer
 - [ ] Open points marked **Yes** are closed; O1 is decided
-- [ ] Runbook approved by the reviewer
+- [ ] The reviewer has approved the runbook **for production**, after the rehearsal
 - [ ] Rehearsal passed on the **same commit** that will be released, with nothing merged to `main` since, except #616
 - [ ] CI is green on that commit, including the cross-organization isolation tests
 - [ ] The rollback in R13 worked, with the image that production runs today
@@ -264,6 +266,13 @@ already runs the new version. That was tested locally (section 1).
 
 Do P2 now. The rehearsal must roll back to that exact image. If it is no longer in
 the registry, **stop**: there is no app rollback.
+
+Check that `gh` works in this window too. It must show a run, not an error:
+
+```powershell
+# PROD, read-only
+gh run list --workflow deploy.yml --event release --limit 1
+```
 
 ### R1. [TEST] Freeze `main`
 
@@ -842,6 +851,8 @@ time of every step in section 9.
   # PROD, read-only
   gh run list --workflow deploy.yml --event release --limit 1
   ```
+
+  The title must be `v1.0.0`. If it shows `v0.3.8`, wait and run it again.
 
 - **If it fails:** if there is no release, check the *Release Please* run.
   Production is unchanged.
@@ -1596,8 +1607,9 @@ connects by database name. After the swap, it would migrate the only backup.
 
 1. Tell people that the application is unavailable.
 
-2. Stop the deployment. If the run is already finished, the command says so, and
-   you can go on:
+2. Stop the deployment. If the run is already finished, the command gives an
+   error. Go on only if the message says that the run is already completed. For any
+   other error, stop and fix it.
 
    ```powershell
    # PROD
@@ -1814,6 +1826,7 @@ No names, e-mail addresses or user ids here, since the repository is public.
 | Step | Environment | Commit | Start (UTC) | End (UTC) | Result | Done by role |
 |------|-------------|--------|-------------|-----------|--------|--------------|
 | R0-R14 | Test | | | | | |
+| Go for production from Marsalis, after the rehearsal | Production | | | | | |
 | P1 Freeze | Production | | | | | |
 | P2 Current state (keep the image name internal) | Production | | | | | |
 | P3 Prechecks | Production | | | | | |
