@@ -267,6 +267,28 @@ public class BlobClientAzuriteTests(AzuriteFixture azurite)
         (await container.GetBlobClient(legacyPart.LegacyBlobPath).ExistsAsync()).Value.Should().BeFalse();
         (await container.GetBlobClient(otherSetPart.BlobPath).ExistsAsync()).Value.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task DeleteOrganizationContentAsync_RemovesEverythingUnderThatOrganizationOnly()
+    {
+        var serviceClient = azurite.CreateClientFromConnectionString();
+        var containerName = $"sheet-music-{Guid.NewGuid():N}";
+        var container = serviceClient.GetBlobContainerClient(containerName);
+        var blobClient = CreateBlobClient(serviceClient, containerName);
+        await blobClient.EnsureContainerExistsAsync();
+        var organizationId = Guid.NewGuid();
+        var other = $"{Guid.NewGuid()}/logo/other.png";
+        foreach (var name in new[] { $"{organizationId}/logo/logo.png", $"{organizationId}/{Guid.NewGuid()}/part.pdf", other })
+            await container.GetBlobClient(name).UploadAsync(BinaryData.FromString("content"));
+
+        await blobClient.DeleteOrganizationContentAsync(organizationId);
+
+        var names = new List<string>();
+        await foreach (var blob in container.GetBlobsAsync())
+            names.Add(blob.Name);
+        names.Should().Equal(other);
+    }
+
     private static async Task AssertRoundTripsContentAsync(IBlobClient blobClient)
     {
         await blobClient.EnsureContainerExistsAsync();

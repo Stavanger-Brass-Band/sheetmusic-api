@@ -63,6 +63,13 @@
   - No guard against removing or deactivating the last Admin; a platform admin could then appoint a new one and so reach existing data.
   - An organization whose only Admin is inactive is stuck.
 
+### 2026-12-22: Check-then-delete runs in a serializable transaction (#589)
+**By:** Gillespie
+**What:** "Delete only when empty" uses `db.ExecuteSerializableAsync` (retrying execution strategy + serializable
+transaction) around the explicit content checks and the delete. Don't rely on FKs: Organization -> Band/Membership
+cascades. The in-memory provider runs without a transaction, so concurrency can only be tested on SQL Server.
+**Why:** Range locks keep content from being added between check and delete; deadlocks are retried and re-checked.
+
 ## Governance
 
 - All meaningful changes require team consensus

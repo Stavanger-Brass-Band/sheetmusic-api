@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Moq;
 using SheetMusic.Api.Database;
@@ -436,6 +437,253 @@ public class OrganizationTests(SheetMusicWebAppFactory factory) : IClassFixture<
 
         response.StatusCode.Should().Be((HttpStatusCode)429);
     }
+
+    [Fact]
+    public async Task DeleteBand_ShouldRemoveEmptyBand()
+    {
+        var admin = await CreateClientAsync(organization, Roles.Admin);
+        var bandId = organization.Bands.Single().Id;
+        var url = $"organizations/{organization.Id}/bands/{bandId}";
+
+        (await admin.DeleteAsync(url)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await admin.GetStringAsync($"organizations/{organization.Id}/bands")).Should().NotContain(bandId.ToString());
+        (await admin.DeleteAsync(url)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+    }
+
+    [Theory]
+    [InlineData("projects", "2 projects")]
+    [InlineData("memberships", "1 member")]
+    public async Task DeleteBand_ShouldReturn409AndKeepEverything_WhenBandHasContent(string content, string expected)
+    {
+        var admin = await CreateClientAsync(organization, Roles.Admin);
+        var bandId = organization.Bands.Single().Id;
+        var musicianId = Guid.NewGuid();
+        if (content == "memberships")
+        {
+            // Two roles for one person count as one member.
+            var user = await CreateUserAsync(organization, Roles.Musikant, bandMembership: true);
+            await AddAsync(new Membership { Id = Guid.NewGuid(), UserId = user.Identifier, OrganizationId = organization.Id, BandId = bandId, Role = Roles.Prosjektleder });
+        }
+        else
+        {
+            await AddAsync(NewProject(bandId), NewProject(bandId));
+        }
+        await AddAsync(new Musician { Id = musicianId, Name = "Kept", BandId = bandId });
+
+        var response = await admin.DeleteAsync($"organizations/{organization.Id}/bands/{bandId}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(expected);
+        Query(db => db.Bands.Any(b => b.Id == bandId)).Should().BeTrue();
+        Query(db => db.Musicians.IgnoreQueryFilters().Any(m => m.Id == musicianId)).Should().BeTrue();
+        Query(db => content == "memberships"
+            ? db.Memberships.Count(m => m.BandId == bandId)
+            : db.Projects.IgnoreQueryFilters().Count(p => p.BandId == bandId)).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task DeleteBand_ShouldAlsoDeleteLeftoverMusiciansAndTheirParts_ButNotUsers()
+    {
+        var admin = await CreateClientAsync(organization, Roles.Admin);
+        var bandId = organization.Bands.Single().Id;
+        var formerMember = await CreateUserAsync(otherOrganization, Roles.Musikant, bandMembership: true);
+        var part = new MusicPart { Id = Guid.NewGuid(), Name = "Cornet", OrganizationId = organization.Id };
+        var leftover = new Musician { Id = Guid.NewGuid(), Name = "Former", BandId = bandId, ApplicationUserId = formerMember.Identifier };
+        var deletedUser = new Musician { Id = Guid.NewGuid(), Name = "Deleted user", BandId = bandId };
+        var elsewhere = new Musician { Id = Guid.NewGuid(), Name = "Elsewhere", BandId = otherOrganization.Bands.Single().Id, ApplicationUserId = formerMember.Identifier };
+        var assignment = new MusicianMusicPart { Id = Guid.NewGuid(), MusicianId = leftover.Id, MusicPartId = part.Id };
+        await AddAsync(part, leftover, deletedUser, elsewhere, assignment);
+
+        var response = await admin.DeleteAsync($"organizations/{organization.Id}/bands/{bandId}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        Query(db => db.Musicians.IgnoreQueryFilters().Any(m => m.BandId == bandId)).Should().BeFalse();
+        Query(db => db.Set<MusicianMusicPart>().IgnoreQueryFilters().Any(m => m.Id == assignment.Id)).Should().BeFalse();
+        Query(db => db.MusicParts.IgnoreQueryFilters().Any(p => p.Id == part.Id)).Should().BeTrue();
+        Query(db => db.Musicians.IgnoreQueryFilters().Any(m => m.Id == elsewhere.Id)).Should().BeTrue();
+        Query(db => db.Users.Any(u => u.Id == formerMember.Identifier)).Should().BeTrue();
+        Query(db => db.Memberships.Count(m => m.UserId == formerMember.Identifier)).Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData(Roles.Noteansvarlig, false)]
+    [InlineData(Roles.Arkivleser, false)]
+    [InlineData(Roles.Musikant, true)]
+    [InlineData(Roles.Prosjektleder, true)]
+    public async Task DeleteBand_ShouldReturn403_ForSameOrganizationNonAdmin(string role, bool bandMembership)
+    {
+        var client = await CreateClientAsync(organization, role, bandMembership);
+        var bandId = organization.Bands.Single().Id;
+
+        var response = await client.DeleteAsync($"organizations/{organization.Id}/bands/{bandId}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        Query(db => db.Bands.Any(b => b.Id == bandId)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task DeleteOrganization_ShouldRemoveEmptyOrganizationAndItsBlobs()
+    {
+        var empty = await AddEmptyOrganizationAsync();
+        SetLogoBlobName(empty.Id, $"{empty.Id}/logo/{Guid.NewGuid():N}.png");
+        var client = await CreatePlatformAdminClientAsync();
+
+        (await client.DeleteAsync($"organizations/{empty.Id}")).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        Query(db => db.Organizations.Any(o => o.Id == empty.Id)).Should().BeFalse();
+        (await AnonymousClient().GetAsync($"organizations/by-slug/{empty.Slug}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.DeleteAsync($"organizations/{empty.Id}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        factory.BlobMock.Verify(b => b.DeleteOrganizationContentAsync(empty.Id), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeleteOrganization_ShouldReturn204_WhenBlobCleanupFails()
+    {
+        var empty = await AddEmptyOrganizationAsync();
+        var client = await CreatePlatformAdminClientAsync();
+        factory.BlobMock.Setup(b => b.DeleteOrganizationContentAsync(empty.Id)).ThrowsAsync(new IOException("storage is down"));
+
+        var response = await client.DeleteAsync($"organizations/{empty.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.NoContent);
+        Query(db => db.Organizations.Any(o => o.Id == empty.Id)).Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData("band", "1 band")]
+    [InlineData("inactive band", "1 band")]
+    [InlineData("set", "1 set")]
+    [InlineData("part", "1 part")]
+    [InlineData("category", "1 category")]
+    [InlineData("inactive category", "1 category")]
+    [InlineData("membership", "1 member")]
+    public async Task DeleteOrganization_ShouldReturn409AndKeepEverything_WhenOrganizationHasContent(string content, string expected)
+    {
+        var target = await AddEmptyOrganizationAsync();
+        var id = Guid.NewGuid();
+        switch (content)
+        {
+            case "band" or "inactive band":
+                await AddAsync(new Band { Id = id, OrganizationId = target.Id, Name = "Band", ShortName = "B", Inactive = content != "band" });
+                break;
+            case "set":
+                await AddAsync(new SheetMusicSet(1, "Set") { Id = id, OrganizationId = target.Id });
+                break;
+            case "part":
+                await AddAsync(new MusicPart { Id = id, Name = "Part", OrganizationId = target.Id });
+                break;
+            case "category" or "inactive category":
+                await AddAsync(new Category { Id = id, Name = "Category", OrganizationId = target.Id, Inactive = content != "category" });
+                break;
+            default:
+                id = (await CreateUserAsync(target, Roles.Admin)).Identifier;
+                break;
+        }
+        var client = await CreatePlatformAdminClientAsync();
+
+        var response = await client.DeleteAsync($"organizations/{target.Id}");
+
+        response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await response.Content.ReadAsStringAsync()).Should().Contain(expected);
+        Query(db => db.Organizations.Any(o => o.Id == target.Id)).Should().BeTrue();
+        Query(db => content switch
+        {
+            "set" => db.SheetMusicSets.IgnoreQueryFilters().Any(s => s.Id == id),
+            "part" => db.MusicParts.IgnoreQueryFilters().Any(p => p.Id == id),
+            "category" or "inactive category" => db.Categories.IgnoreQueryFilters().Any(c => c.Id == id),
+            "membership" => db.Memberships.Any(m => m.UserId == id && m.OrganizationId == target.Id),
+            _ => db.Bands.Any(b => b.Id == id)
+        }).Should().BeTrue();
+        factory.BlobMock.Verify(b => b.DeleteOrganizationContentAsync(target.Id), Times.Never);
+    }
+
+    [Theory]
+    [InlineData("DELETE", "")]
+    [InlineData("PUT", "/deactivate")]
+    [InlineData("PUT", "/activate")]
+    public async Task PlatformOnlyEndpoints_ShouldReturn403ForOrganizationAdmin_And404ForUnknownId(string method, string suffix)
+    {
+        var target = await AddEmptyOrganizationAsync();
+        var admin = await CreateClientAsync(target, Roles.Admin);
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        if (suffix == "/activate")
+            Query(db =>
+            {
+                db.Organizations.Single(o => o.Id == target.Id).Inactive = true;
+                return db.SaveChanges();
+            });
+
+        var forbidden = await admin.SendAsync(new HttpRequestMessage(new HttpMethod(method), $"organizations/{target.Id}{suffix}"));
+        var unknown = await platformAdmin.SendAsync(new HttpRequestMessage(new HttpMethod(method), $"organizations/{Guid.NewGuid()}{suffix}"));
+
+        forbidden.StatusCode.Should().Be(HttpStatusCode.Forbidden);
+        unknown.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        Query(db => db.Organizations.Single(o => o.Id == target.Id).Inactive).Should().Be(suffix == "/activate");
+    }
+
+    [Fact]
+    public async Task DeactivateAndActivate_ShouldRemoveAndRestoreAccess_AndKeepData()
+    {
+        var member = await CreateUserAsync(organization, Roles.Admin);
+        await AddAsync(new Membership { Id = Guid.NewGuid(), UserId = member.Identifier, OrganizationId = otherOrganization.Id, Role = Roles.Arkivleser });
+        var set = new SheetMusicSet(1, "Kept set") { Id = Guid.NewGuid(), OrganizationId = organization.Id };
+        await AddAsync(set);
+        var client = OrganizationsClient(member);
+        var platformAdmin = await CreatePlatformAdminClientAsync();
+        var url = $"organizations/{organization.Id}";
+
+        (await platformAdmin.PutAsync($"{url}/deactivate", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await platformAdmin.PutAsync($"{url}/deactivate", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await client.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.GetAsync($"{url}/bands")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await AnonymousClient().GetAsync($"organizations/by-slug/{organization.Slug}")).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        (await client.GetAsync($"organizations/{otherOrganization.Id}")).StatusCode.Should().Be(HttpStatusCode.OK);
+        Query(db => db.Memberships.Count(m => m.UserId == member.Identifier)).Should().Be(2);
+        Query(db => db.Users.Single(u => u.Id == member.Identifier).Inactive).Should().BeFalse();
+        Query(db => db.Bands.Count(b => b.OrganizationId == organization.Id)).Should().Be(1);
+        Query(db => db.SheetMusicSets.IgnoreQueryFilters().Any(s => s.Id == set.Id)).Should().BeTrue();
+
+        (await platformAdmin.PutAsync($"{url}/activate", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+        (await platformAdmin.PutAsync($"{url}/activate", null)).StatusCode.Should().Be(HttpStatusCode.NoContent);
+
+        (await client.GetAsync(url)).StatusCode.Should().Be(HttpStatusCode.OK);
+        (await AnonymousClient().GetAsync($"organizations/by-slug/{organization.Slug}")).StatusCode.Should().Be(HttpStatusCode.OK);
+    }
+
+    [Theory]
+    [InlineData("/organizations/{organizationId}", "delete", "204,401,403,404,409")]
+    [InlineData("/organizations/{organizationId}/bands/{bandId}", "delete", "204,401,403,404,409")]
+    [InlineData("/organizations/{organizationId}/deactivate", "put", "204,401,403,404")]
+    [InlineData("/organizations/{organizationId}/activate", "put", "204,401,403,404")]
+    public async Task OpenApiDocument_ShouldListResponseCodes(string path, string method, string codes)
+    {
+        var document = await factory.CreateClient().GetFromJsonAsync<JsonElement>("openapi/2.0.json");
+
+        var responses = document.GetProperty("paths").GetProperty(path).GetProperty(method).GetProperty("responses");
+
+        responses.EnumerateObject().Select(r => r.Name).Should().Contain(codes.Split(','));
+    }
+
+    private async Task<Organization> AddEmptyOrganizationAsync()
+    {
+        var empty = NewOrganization();
+        empty.Bands = [];
+        await AddAsync(empty);
+        return empty;
+    }
+
+    private async Task AddAsync(params object[] entities)
+    {
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+        db.AddRange(entities);
+        await db.SaveChangesAsync();
+    }
+
+    private static Project NewProject(Guid bandId) =>
+        new() { Id = Guid.NewGuid(), Name = $"Project {Guid.NewGuid():N}", BandId = bandId, StartDate = DateTime.UtcNow, EndDate = DateTime.UtcNow.AddDays(1) };
 
     private HttpClient AnonymousClient()
     {

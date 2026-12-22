@@ -7,7 +7,6 @@ using SheetMusic.Api.Errors;
 using SheetMusic.Api.Organizations.Errors;
 using SheetMusic.Api.Users.Authorization;
 using System;
-using System.Data;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -26,26 +25,9 @@ public sealed class AppointFirstAdmin(Guid organizationId, string? email, Guid? 
 
     public sealed class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager) : IRequestHandler<AppointFirstAdmin>
     {
-        public async Task Handle(AppointFirstAdmin request, CancellationToken cancellationToken)
-        {
-            var strategy = db.Database.CreateExecutionStrategy();
-            await strategy.ExecuteAsync(async () =>
-            {
-                db.ChangeTracker.Clear();
-
-                // Serializable so concurrent requests cannot both see an organization without an Admin: one of them
-                // is rolled back as a deadlock victim, retried by the execution strategy and refused.
-                // The in-memory test provider has no transactions.
-                await using var transaction = db.Database.IsRelational()
-                    ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, cancellationToken)
-                    : null;
-
-                await AppointAsync(request, cancellationToken);
-
-                if (transaction is not null)
-                    await transaction.CommitAsync(cancellationToken);
-            });
-        }
+        // Serializable so concurrent requests cannot both see an organization without an Admin.
+        public Task Handle(AppointFirstAdmin request, CancellationToken cancellationToken) =>
+            db.ExecuteSerializableAsync(() => AppointAsync(request, cancellationToken), cancellationToken);
 
         private async Task AppointAsync(AppointFirstAdmin request, CancellationToken cancellationToken)
         {

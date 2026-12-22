@@ -17,7 +17,8 @@ namespace SheetMusic.Api.Organizations;
 
 /// <summary>
 /// Bands in an organization. Organizations the caller is not a member of are reported as 404.
-/// Creating and updating bands requires Admin in the organization. Bands are never hard-deleted; set Inactive instead.
+/// Creating, updating and deleting bands requires Admin in the organization. Only a band without projects and members
+/// can be deleted; set Inactive to retire a band that has history.
 /// </summary>
 [ApiVersion("2.0")]
 [Authorize]
@@ -87,5 +88,33 @@ public class OrganizationBandsController(IMediator mediator, IAuthorizationServi
         var band = await mediator.Send(new UpdateBand(organizationId, bandId, request));
 
         return new ApiBand(band);
+    }
+
+    /// <summary>
+    /// Permanently deletes a band without projects and members. Requires Admin in the organization.
+    /// </summary>
+    /// <param name="organizationId">The organization id</param>
+    /// <param name="bandId">The band id</param>
+    /// <param name="cancellationToken"></param>
+    /// <response code="204">The band was deleted</response>
+    /// <response code="401">Authorization header (bearer token) is invalid</response>
+    /// <response code="403">User is not Admin in the organization</response>
+    /// <response code="404">Organization or band not found</response>
+    /// <response code="409">The band is not empty; the problem detail lists what is still there</response>
+    [Authorize(AuthPolicy.Admin)]
+    [HttpDelete("organizations/{organizationId:guid}/bands/{bandId:guid}")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DeleteBand(Guid organizationId, Guid bandId, CancellationToken cancellationToken)
+    {
+        if (await this.AuthorizeTenantAsync(authorizationService, new OrganizationResource(organizationId), TenantRoleRequirement.Admin, $"organizations/{organizationId}") is { } denied)
+            return denied;
+
+        await mediator.Send(new DeleteBand(organizationId, bandId), cancellationToken);
+
+        return NoContent();
     }
 }
