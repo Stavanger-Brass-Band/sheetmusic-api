@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using SheetMusic.Api.Database;
 using SheetMusic.Api.Database.Entities;
 using SheetMusic.Api.Errors;
+using SheetMusic.Api.Organizations;
 using SheetMusic.Api.Users.Authorization;
 using System;
 using System.Threading;
@@ -24,7 +25,7 @@ public class AddMember(string? email, Guid? userId, Guid organizationId, Guid ba
     public Guid OrganizationId { get; } = organizationId;
     public Guid BandId { get; } = bandId;
 
-    public class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager) : IRequestHandler<AddMember>
+    public class Handler(SheetMusicContext db, UserManager<ApplicationUser> userManager, ITenantContext tenant) : IRequestHandler<AddMember>
     {
         public async Task Handle(AddMember request, CancellationToken cancellationToken)
         {
@@ -47,6 +48,8 @@ public class AddMember(string? email, Guid? userId, Guid organizationId, Guid ba
 
         private async Task AddAsync(AddMember request, Guid memberId, CancellationToken cancellationToken)
         {
+            await db.EnsureCallerStillAdminAsync(tenant.UserId, request.OrganizationId, cancellationToken);
+
             await db.MaterializeLegacyMembershipsAsync(memberId, cancellationToken);
 
             var exists = await db.Memberships.AnyAsync(m => m.UserId == memberId

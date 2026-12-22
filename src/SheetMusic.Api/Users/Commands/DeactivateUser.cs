@@ -20,9 +20,18 @@ public class DeactivateUser(Guid userId, ClaimsPrincipal authenticatedUser) : IR
 
     public class Handler(UserManager<ApplicationUser> userManager, SheetMusicContext db, UserAdministrationAccess access) : IRequestHandler<DeactivateUser>
     {
-        public Task Handle(DeactivateUser request, CancellationToken cancellationToken) =>
-            db.ExecuteSerializableAsync(async () =>
+        public Task Handle(DeactivateUser request, CancellationToken cancellationToken)
+        {
+            var written = false;
+            var isSelf = Guid.TryParse(request.AuthenticatedUser.FindFirstValue(ClaimTypes.Name), out var callerId)
+                && callerId == request.UserId;
+            return db.ExecuteSerializableAsync(async () =>
             {
+                // A retry after a commit that succeeded but was reported as failed: callers who deactivated
+                // themselves would now be refused (#662).
+                if (written && isSelf && await userManager.FindByIdAsync(request.UserId.ToString()) is { Inactive: true })
+                    return;
+
                 await access.EnsureAccountActionAllowedAsync(request.AuthenticatedUser, request.UserId, cancellationToken);
 
                 var user = await userManager.FindByIdAsync(request.UserId.ToString())
@@ -36,6 +45,8 @@ public class DeactivateUser(Guid userId, ClaimsPrincipal authenticatedUser) : IR
                     throw new IdentityOperationError(result.Errors.Select(e => e.Description));
 
                 await db.RevokeRefreshTokensAsync(user.Id, cancellationToken);
+                written = true;
             }, cancellationToken);
+        }
     }
 }

@@ -398,6 +398,59 @@ public class UserOrganizationScopeTests(SheetMusicWebAppFactory factory) : IClas
         (await userManager.UpdateAsync(user)).Succeeded.Should().BeTrue();
     }
 
+    [Fact]
+    public async Task AdminRevokedWhileTheRequestBodyIsSent_ShouldNotBeAbleToReGrantThemselves()
+    {
+        var user = await CreateUserAsync((Roles.Admin, OrgA), (Roles.Musikant, BandA));
+        var client = factory.CreateClientWithTestToken(user);
+        var json = JsonSerializer.SerializeToUtf8Bytes(new { roleName = Roles.Admin, organizationId = TenantSeed.StavangerBrassBandOrganizationId });
+        // The first read of the body happens in model binding, after the caller's roles have been resolved.
+        var body = new SlowRequestBody(json, async () =>
+        {
+            using var scope = factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            db.Memberships.RemoveRange(db.Memberships.Where(m => m.UserId == user.Identifier && m.Role == Roles.Admin));
+            await db.SaveChangesAsync();
+        });
+
+        var response = await factory.Server.SendAsync(context =>
+        {
+            context.Request.Method = "PUT";
+            context.Request.Path = $"/users/{user.Identifier}/roles";
+            context.Request.Headers.Authorization = client.DefaultRequestHeaders.GetValues("Authorization").Single();
+            context.Request.Headers["x-api-version"] = "2.0";
+            context.Request.ContentType = "application/json";
+            context.Request.ContentLength = json.Length;
+            context.Request.Body = body;
+        });
+
+        body.WasRead.Should().BeTrue();
+        response.Response.StatusCode.Should().Be((int)HttpStatusCode.Forbidden);
+        using var assertScope = factory.Services.CreateScope();
+        (await assertScope.ServiceProvider.GetRequiredService<SheetMusicContext>().Memberships
+            .AnyAsync(m => m.UserId == user.Identifier && m.Role == Roles.Admin)).Should().BeFalse();
+    }
+
+    /// <summary>Request body that runs a callback before the server receives its first byte.</summary>
+    private sealed class SlowRequestBody(byte[] content, Func<Task> beforeFirstRead) : MemoryStream(content)
+    {
+        public bool WasRead { get; private set; }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (!WasRead)
+            {
+                WasRead = true;
+                await beforeFirstRead();
+            }
+
+            return Read(buffer.Span);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+
     private async Task<HttpClient> CreateClientAsync(params (string Role, string Scope)[] memberships)
     {
         var user = await CreateUserAsync(memberships);
