@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using SheetMusic.Api.Versioning;
+using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Sets.Commands;
@@ -38,6 +39,7 @@ public class CategoriesController(IMediator mediator, IAuthorizationService auth
     /// <response code="200">A list of categories matching filter, or all categories. Empty list if no matching results</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     [HttpGet("categories")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.NarrowsToOrganization)]
     [ProducesResponseType<List<ApiCategory>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -80,6 +82,7 @@ public class CategoriesController(IMediator mediator, IAuthorizationService auth
     /// <response code="403">Forbidden. User is not Noteansvarlig or Administrator in the resource's organization</response>
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpPost("categories")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.PicksOrganization)]
     [ProducesResponseType<ApiCategory>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

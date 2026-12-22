@@ -241,6 +241,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="200">A privacy-reduced list of active musicians with assigned parts and roles</response>
     /// <response code="401">Authorization header is invalid or missing</response>
     [HttpGet("musicians")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.NarrowsToBand)]
     [ProducesResponseType<IReadOnlyList<ApiMusician>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<ActionResult<IReadOnlyList<ApiMusician>>> GetMusiciansAsync(CancellationToken cancellationToken)
@@ -260,6 +261,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="404">The X-Band-Id band is malformed, unknown or unreachable</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpGet("users")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.NarrowsUsers)]
     [ProducesResponseType<ApiUserDetail[]>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetAll()
@@ -347,6 +349,7 @@ public class UsersController(UserManager<ApplicationUser> userManager, IMediator
     /// <response code="404">The band, user or one or more parts were not found in the band's organization</response>
     [Authorize(AuthPolicy.Admin)]
     [HttpPut("users/{id}/parts")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.PicksBandUnlessBandIdQuery)]
     [ProducesResponseType(typeof(void), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
