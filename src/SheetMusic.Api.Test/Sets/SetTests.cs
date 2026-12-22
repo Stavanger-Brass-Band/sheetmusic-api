@@ -244,8 +244,8 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         var client = factory.CreateClientWithTestToken(TestUser.Administrator);
         var set = await new SetDataBuilder(client).ProvisionSingleSetAsync();
         var part = await new PartDataBuilder(client).ProvisionSinglePartAsync();
-        var uploaded = new byte[200_000];
-        Random.Shared.NextBytes(uploaded);
+        var uploaded = TestPdf.Create(paddingBytes: 200_000);
+        uploaded.Length.Should().BeGreaterThan(200_000);
         byte[]? stored = null;
         long? storedLength = null;
         factory.BlobMock.Setup(blob => blob.AddMusicPartContentAsync(It.Is<PartRelatedToSet>(relation => relation.SetId == set.Id), It.IsAny<Stream>(), It.IsAny<CancellationToken>()))
