@@ -59,6 +59,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     [Produces("application/json", Type = typeof(List<ApiSet>))]
     [HttpGet("sets")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.NarrowsToOrganization)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public Task<IActionResult> GetSetList(ODataQueryParams queryParams, string? category, CancellationToken cancellationToken) =>
@@ -494,6 +495,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     [Produces("application/json")]
     [HttpGet("sets/withoutFiles")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.NarrowsToOrganization)]
     [ProducesResponseType<List<ApiSet>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> GetSetsThatHasPartsButNoFiles(CancellationToken cancellationToken)
@@ -689,6 +691,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [RequestFormLimits(MultipartBodyLengthLimit = MaxFileSize)]
     [Consumes("multipart/form-data")]
     [HttpPost("sets/pdf")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.PicksOrganization)]
     [MapToApiVersion("2.0")]
     [ProducesResponseType<ApiSet>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -794,6 +797,7 @@ public class SheetMusicController(IBlobClient blobClient, IMemoryCache memoryCac
     [Produces("application/json", Type = typeof(ApiSet))]
     [Authorize(AuthPolicy.ManageMusic)]
     [HttpPost("sets")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.PicksOrganization)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]

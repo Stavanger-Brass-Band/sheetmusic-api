@@ -620,6 +620,40 @@ public class TenantIsolationTests : IClassFixture<SheetMusicWebAppFactory>, IAsy
     }
 
     [Fact]
+    public async Task PartSearch_ExactMatch_ShouldSkipOtherOrganizationsParts()
+    {
+        var orgAClient = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var name = $"Shared name {Guid.NewGuid():N}";
+        var alias = $"Shared alias {Guid.NewGuid():N}";
+        // Org B's part sorts first, so it would win the exact lookup if that were not tenant scoped.
+        var orgBPartId = Guid.Parse($"00000000{Guid.NewGuid().ToString()[8..]}");
+        var orgAPartId = Guid.Parse($"ffffffff{Guid.NewGuid().ToString()[8..]}");
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<SheetMusicContext>();
+            foreach (var (id, organizationId) in new[] { (orgBPartId, orgB.OrganizationId), (orgAPartId, orgA.OrganizationId) })
+            {
+                db.MusicParts.Add(new MusicPart
+                {
+                    Id = id,
+                    Name = name,
+                    Indexable = true,
+                    OrganizationId = organizationId,
+                    Aliases = [new MusicPartAlias { Id = Guid.NewGuid(), Alias = alias, Enabled = true }]
+                });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        foreach (var term in new[] { name, alias })
+        {
+            var body = await GetStringAsync(orgAClient, $"parts/index?searchTerm={Uri.EscapeDataString(term)}");
+
+            body.Should().Contain(orgAPartId.ToString()).And.NotContain(orgBPartId.ToString());
+        }
+    }
+
+    [Fact]
     public void PartSearchFilter_ShouldRestrictToTheGivenOrganizations_AndFailClosedWithoutAny()
     {
         var a = Guid.Parse("11111111-1111-1111-1111-111111111111");

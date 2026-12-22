@@ -135,6 +135,38 @@ public class SetTests(SheetMusicWebAppFactory factory) : IClassFixture<SheetMusi
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData(129)]
+    [InlineData(5000)]
+    public async Task Upload_ShouldReturnBadRequest_WhenBoundaryIsMissingOrTooLong(int? boundaryLength)
+    {
+        var client = factory.CreateClientWithTestToken(TestUser.Administrator);
+        var set = await new SetDataBuilder(client).ProvisionSingleSetAsync();
+        var part = await new PartDataBuilder(client).ProvisionSinglePartAsync();
+        var boundary = boundaryLength is { } length ? new string('a', length) : null;
+        var contentType = boundary is null ? "multipart/form-data" : $"multipart/form-data; boundary={boundary}";
+        string[] endpoints =
+        [
+            $"sheetmusic/sets/{set.Id}/parts/{part.Name}/content?api-version=2.0",
+            "sheetmusic/sets/pdf?api-version=2.0",
+            $"sheetmusic/sets/{set.Id}/parts/pdf?api-version=2.0",
+        ];
+
+        foreach (var endpoint in endpoints)
+        {
+            using var content = new StringContent($"--{boundary}--\r\n");
+            content.Headers.Remove("Content-Type");
+            content.Headers.TryAddWithoutValidation("Content-Type", contentType);
+
+            var response = await client.PostAsync(endpoint, content);
+
+            var body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, "{0} returned: {1}", endpoint, body);
+            body.Should().Contain("boundary");
+        }
+    }
+
     [Fact]
     public async Task CreateSetFromPdf_ShouldCreateSet_WhenNoteansvarlig()
     {

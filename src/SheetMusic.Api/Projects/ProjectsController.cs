@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Asp.Versioning;
 using Microsoft.AspNetCore.Mvc;
 using SheetMusic.Api.Versioning;
+using SheetMusic.Api.Configuration;
 using SheetMusic.Api.Errors;
 using SheetMusic.Api.OData.MVC;
 using SheetMusic.Api.Projects.Commands;
@@ -40,6 +41,7 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="200">A list of projects matching filter, or all projects. Empty list if no matching results</response>
     /// <response code="401">Authorization header (bearer token) is invalid</response>
     [HttpGet("projects")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.NarrowsToBand)]
     [ProducesResponseType<List<ApiProject>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
@@ -105,6 +107,7 @@ public class ProjectsController(IMediator mediator, CatalogAccessService catalog
     /// <response code="403">Forbidden. User is not Prosjektleder in the project's band, nor Noteansvarlig/Administrator in its organization</response>
     [Authorize(AuthPolicy.ManageProjects)]
     [HttpPost("projects")]
+    [ActiveBandHeader(ActiveBandHeaderEffect.PicksBand)]
     [ProducesResponseType<ApiProject>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]

@@ -238,6 +238,7 @@ public static class IServiceCollectionExtensions
                 options.AddOperationTransformer<HideApiVersionHeaderTransformer>();
                 options.AddOperationTransformer<ODataQueryParamsTransformer>();
                 options.AddOperationTransformer<PipelineResponsesOperationTransformer>();
+                options.AddOperationTransformer<ActiveBandHeaderTransformer>();
             });
         }
 
